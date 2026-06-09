@@ -571,16 +571,16 @@ QString GetAppDataDir()
 //applicationDirPath not end with '/'
 #ifdef Q_OS_LINUX
     QDir dir(QCoreApplication::applicationDirPath());
-    if (dir.cd("..") && dir.cd("share") && dir.cd("DSView"))
+    if (dir.cd("..") && dir.cd("share") && dir.cd("PXTOOL"))
     {
          return dir.absolutePath();        
     }
-    QDir dir1("/usr/local/share/DSView");
+    QDir dir1("/usr/local/share/PXTOOL");
     if (dir1.exists()){
         return dir1.absolutePath();
     }
 
-    dsv_err("Data directory is not exists: ../share/DSView");
+    dsv_err("Data directory is not exists: ../share/PXTOOL");
     assert(false);   
 #else
 
@@ -589,16 +589,16 @@ QString GetAppDataDir()
     // //"./res" is not exists
     // if (dir1.cd("res") == false){
     //     QDir dir(QCoreApplication::applicationDirPath());
-    //     // ../share/DSView
-    //     if (dir.cd("..") && dir.cd("share") && dir.cd("DSView"))
+    //     // ../share/PXTOOL
+    //     if (dir.cd("..") && dir.cd("share") && dir.cd("PXTOOL"))
     //     {
     //         return dir.absolutePath();
     //     }
     // }
 
     QDir dir1(QCoreApplication::applicationDirPath());
-    // "../Resources/share/DSView"
-    if (dir1.cd("..") && dir1.cd("Resources") && dir1.cd("share") && dir1.cd("DSView")){
+    // "../Resources/share/PXTOOL"
+    if (dir1.cd("..") && dir1.cd("Resources") && dir1.cd("share") && dir1.cd("PXTOOL")){
         return dir1.absolutePath();
     }
 
@@ -618,15 +618,15 @@ QString GetFirmwareDir()
     }
 
     QDir dir(QCoreApplication::applicationDirPath());
-    // ../share/DSView/res
-    if (dir.cd("..") && dir.cd("share") && dir.cd("DSView") && dir.cd("res"))
+    // ../share/PXTOOL/res
+    if (dir.cd("..") && dir.cd("share") && dir.cd("PXTOOL") && dir.cd("res"))
     {
          return dir.absolutePath();
     }
  
 #ifdef Q_OS_DARWIN
     // macOS bundle (../Resources/share/PXView/res)
-    if (dir.cd("..") && dir.cd("Resources") && dir.cd("share") && dir.cd("DSView") && dir.cd("res"))
+    if (dir.cd("..") && dir.cd("Resources") && dir.cd("share") && dir.cd("PXTOOL") && dir.cd("res"))
     {
          return dir.absolutePath();
     }
@@ -657,25 +657,25 @@ QString GetDecodeScriptDir()
     }
 
     // QDir dir(QCoreApplication::applicationDirPath());
-    // if (dir.cd("..") && dir.cd("share") && dir.cd("libsigrokdecode4DSL") && dir.cd("decoders"))
+    // if (dir.cd("..") && dir.cd("share") && dir.cd("libsigrokdecode") && dir.cd("decoders"))
     // {
     //      return dir.absolutePath();        
     // }
 
 #ifdef Q_OS_DARWIN
     dir1.cd(QCoreApplication::applicationDirPath());
-    //if (dir1.cd("..") && dir1.cd("Resources") && dir1.cd("share") && dir1.cd("DSView") &&
+    //if (dir1.cd("..") && dir1.cd("Resources") && dir1.cd("share") && dir1.cd("PXTOOL") &&
     if (dir1.cd("..") && dir1.cd("Resources") && dir1.cd("share") &&
-        dir1.cd("libsigrokdecode4DSL") && dir1.cd("decoders"))
+        dir1.cd("libsigrokdecode") && dir1.cd("decoders"))
     {
          return dir1.absolutePath();
     }
 
 #elif defined(Q_OS_UNIX)
     QDir dir(QCoreApplication::applicationDirPath());
-    // ../share/PXView/libsigrokdecode4DSL/decoders
-    //if (dir.cd("..") && dir.cd("share")&& dir.cd("PXView")  && dir.cd("libsigrokdecode4DSL") && dir.cd("decoders"))
-    if (dir.cd("..") && dir.cd("share") && dir.cd("libsigrokdecode4DSL") && dir.cd("decoders"))
+    // ../share/PXView/libsigrokdecode/decoders
+    //if (dir.cd("..") && dir.cd("share")&& dir.cd("PXView")  && dir.cd("libsigrokdecode") && dir.cd("decoders"))
+    if (dir.cd("..") && dir.cd("share") && dir.cd("libsigrokdecode") && dir.cd("decoders"))
     {
         return dir.absolutePath();        
     }
@@ -689,7 +689,7 @@ QString GetCDecodeDir()
     // without modifying the app bundle. The exact directory comes from Qt's
     // QStandardPaths::AppDataLocation, which expands to
     //   <OS user data root>/<QCoreApplication::organizationName()>/<applicationName()>/cdecoders
-    // For DSView/PXTOOL that resolves to (at runtime, may differ per build):
+    // For DreamSourceLab/PXTOOL that resolves to (at runtime, may differ per build):
     //   macOS:   ~/Library/Application Support/DreamSourceLab/PXTOOL/cdecoders
     //   Linux:   ~/.local/share/DreamSourceLab/PXTOOL/cdecoders
     //   Windows: %APPDATA%/DreamSourceLab/PXTOOL/cdecoders
@@ -700,12 +700,12 @@ QString GetCDecodeDir()
 QString GetBundledCDecodeDir()
 {
     // C decoders shipped with the app live next to res/, demo/, lang/ under the
-    // resource share/DSView directory. CMake installs them via:
-    //   install(TARGETS spi LIBRARY DESTINATION ${MAC_RES_PREFIX}share/DSView/cdecoders)
+    // resource share/PXTOOL directory. CMake installs them via:
+    //   install(TARGETS spi LIBRARY DESTINATION ${MAC_RES_PREFIX}share/PXTOOL/cdecoders)
     // So on macOS the dylib ends up at:
-    //   <App>.app/Contents/Resources/share/DSView/cdecoders/spi.dylib
+    //   <App>.app/Contents/Resources/share/PXTOOL/cdecoders/spi.dylib
     // and on Linux at:
-    //   <prefix>/share/DSView/cdecoders/spi.so
+    //   <prefix>/share/PXTOOL/cdecoders/spi.so
     // Both paths are reachable as GetAppDataDir() + "/cdecoders".
     QString path = GetAppDataDir() + "/cdecoders";
     if (QDir(path).exists())

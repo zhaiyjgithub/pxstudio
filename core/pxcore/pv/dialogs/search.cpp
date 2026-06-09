@@ -38,7 +38,7 @@ namespace pv {
 namespace dialogs {
 
 // SearchEdgeFlagEdit implementation moved to pv::widgets — see
-// DSView/pv/widgets/searchedgeflagedit.{h,cpp}. The `using` declaration in
+// PXTOOL/pv/widgets/searchedgeflagedit.{h,cpp}. The `using` declaration in
 // search.h keeps existing callers compiling.
 
 Search::Search(QWidget *parent, SigSession *session, std::map<uint16_t, QString> pattern) :

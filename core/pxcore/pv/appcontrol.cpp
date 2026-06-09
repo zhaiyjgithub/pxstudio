@@ -143,7 +143,7 @@ bool AppControl::Init()
 
     // Two-tier C decoder loading:
     //   1) Bundled decoders shipped inside the app (always loaded first).
-    //      On macOS: <App>.app/Contents/Resources/share/DSView/cdecoders/.
+    //      On macOS: <App>.app/Contents/Resources/share/PXTOOL/cdecoders/.
     //   2) User-installed decoders in the writable data directory
     //      (~/Library/Application Support/.../cdecoders on macOS, etc.).
     //      Any ID present here is skipped because the bundled one already
