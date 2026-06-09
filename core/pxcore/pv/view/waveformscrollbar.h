@@ -1,4 +1,4 @@
-// DSView/pv/view/waveformscrollbar.h
+// PXTOOL/pv/view/waveformscrollbar.h
 #ifndef DSVIEW_PV_VIEW_WAVEFORMSCROLLBAR_H
 #define DSVIEW_PV_VIEW_WAVEFORMSCROLLBAR_H
 

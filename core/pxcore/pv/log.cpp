@@ -168,15 +168,15 @@ QString get_dsv_log_path()
     QString lf;
 
     #ifdef Q_OS_LINUX
-        lf = QDir::homePath() + "/DSView.log";
+        lf = QDir::homePath() + "/PXTOOL.log";
     #endif
 
     #ifdef _WIN32
-        lf = GetUserDataDir() + "/DSView.log";
+        lf = GetUserDataDir() + "/PXTOOL.log";
     #endif
 
     #ifdef Q_OS_DARWIN
-        lf = GetUserDataDir() + "/DSView.log";
+        lf = GetUserDataDir() + "/PXTOOL.log";
     #endif
 
     return lf;
