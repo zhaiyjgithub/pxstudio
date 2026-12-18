@@ -226,14 +226,27 @@ static void irmp_start(struct srd_decoder_inst *di)
     s->samplerate = c_samplerate(di);
 }
 
+/*
+ * Consume the rest of the input without output. Returning from decode()
+ * early would leave the sample counter behind and make the next
+ * srd_session_send() fail.
+ */
+static void irmp_drain(struct srd_decoder_inst *di)
+{
+    while (c_wait(di, CW_SKIP(1 << 20), CW_END) == SRD_OK)
+        ;
+}
+
 static void irmp_decode(struct srd_decoder_inst *di)
 {
     irmp_priv *s = (irmp_priv *)c_decoder_get_private(di);
     if (!s->samplerate) {
         s->samplerate = c_samplerate(di);
     }
-    if (s->samplerate == 0)
+    if (s->samplerate == 0) {
+        irmp_drain(di);
         return;
+    }
 
     /* Try to load IRMP library */
     if (!s->lib_loaded) {
@@ -242,19 +255,23 @@ static void irmp_decode(struct srd_decoder_inst *di)
                 s->lib_error_reported = 1;
             }
             /* Library not available, just consume data silently */
-            c_wait(di, CW_SKIP(0), CW_END);
+            irmp_drain(di);
             return;
         }
     }
 
     /* Get library sample rate */
     uint32_t lib_rate = s->fn_get_sample_rate();
-    if (lib_rate == 0)
+    if (lib_rate == 0) {
+        irmp_drain(di);
         return;
+    }
 
     /* Verify samplerate is multiple of library rate */
-    if (s->samplerate % lib_rate != 0)
+    if (s->samplerate % lib_rate != 0) {
+        irmp_drain(di);
         return;
+    }
 
     s->rate_factor = s->samplerate / lib_rate;
 
