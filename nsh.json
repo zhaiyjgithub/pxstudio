@@ -1,0 +1,12 @@
+{
+  "name": "PXStudio",
+  "id": "com.pxlogic.pxstudio",
+  "version": "1.0.0",
+  "build": 1,
+  "dependencies": {
+    "pxstudio-core": {
+      "path": "ext/pxstudio-core"
+    },
+    "nsh-shadcn": "^0.1.3"
+  }
+}
