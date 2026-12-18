@@ -135,6 +135,7 @@ export { Input, type InputProps } from "./Input";
 export { AppMenuBar, type AppMenuBarProps } from "./AppMenuBar";
 export * from "./DataTable";
 export * from "./Dock";
+export { TitleBar, type TitleBarProps } from "./TitleBar";
 export { NumberInput, type NumberInputProps } from "./NumberInput";
 export {
   Toolbar,

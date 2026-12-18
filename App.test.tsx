@@ -4,20 +4,6 @@
 import { expect, open, test } from "nsh/test";
 import { App } from "pxstudio-core";
 
-test("the dev screen shows the devices and runs a capture", async () => {
-  const app = await open("./App.tsx");
-  // The first start of a freshly built runner can take a minute on macOS
-  // (the system scans the new binary before it runs).
-  await app.waitFor("Demo Device (open)", { timeout: 150000 });
-  await app.waitFor("Samples: 0");
-  await app.waitUntil(() => app.texts().some((t) => /^Channels: [1-9]/.test(t)), { timeout: 10000 });
-  await app.press("Capture");
-  await app.waitUntil(() => app.texts().some((t) => /^Samples: [1-9]/.test(t)), {
-    timeout: 20000,
-  });
-  await app.waitFor("Capture: stopped", { timeout: 20000 });
-}, 180000);
-
 test("the core lists the demo device and captures from it", async () => {
   await App.session(); // resolves once the core has started and the signals are written
   const devices = await App.devices();
@@ -45,17 +31,10 @@ test("the core lists the demo device and captures from it", async () => {
   await session.setTrace(0, { name });
 }, 60000);
 
-test("the dev screen opens the Gallery in a window of its own", async () => {
-  const app = await open("./App.tsx", { platform: "macos" });
-  await app.waitFor("Demo Device (open)", { timeout: 150000 });
-  await app.press("Gallery");
-  await app.waitUntil(() => app.windowIds().includes("gallery"));
-}, 180000);
-
 test("the waveform zooms, pans, moves a cursor and opens its menu", async () => {
   // A desktop, where a mouse wheel and a secondary button exist.
   const app = await open("./App.tsx", { platform: "macos", width: 1200, height: 800 });
-  await app.waitFor("Demo Device (open)", { timeout: 150000 });
+  await app.waitFor("id:status-bar", { timeout: 150000 });
   await app.waitFor("id:waveform");
   const session = await App.session();
   const view = await session.viewState();
@@ -64,7 +43,7 @@ test("the waveform zooms, pans, moves a cursor and opens its menu", async () => 
   await session.waitForCapture(20000);
 
   // The waveform reported its width; Fit shows the whole capture.
-  await app.press("Fit");
+  await app.press("Zoom to Fit");
   await app.waitUntil(() => view().width > 100, { timeout: 5000 });
   const fit = view().samplesPerPixel;
   expect(fit).toBeGreaterThan(0);
@@ -98,6 +77,6 @@ test("the waveform zooms, pans, moves a cursor and opens its menu", async () => 
   // Zoom Out and Fit animate back.
   await app.press("Zoom Out");
   await app.waitUntil(() => view().samplesPerPixel > zoomed.samplesPerPixel, { timeout: 5000 });
-  await app.press("Fit");
+  await app.press("Zoom to Fit");
   await app.waitUntil(() => view().samplesPerPixel === fit, { timeout: 5000 });
 }, 180000);

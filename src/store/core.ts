@@ -1,0 +1,69 @@
+// The core's state as the shell reads it. State lives in Rust (`ext/pxstudio-core`):
+// each accessor here follows a signal the core's pump keeps current, and
+// the app changes state only by calling `Session` methods. `createCore` is
+// called once, by the shell, while it renders.
+import { type Accessor, computed, resource } from "nsh";
+import {
+  App,
+  type CaptureStatus,
+  type CurrentDevice,
+  type DecoderState,
+  type DeviceInfo,
+  type Message,
+  type SampleConfig,
+  type Session,
+  type TraceInfo,
+  type ViewState,
+} from "pxstudio-core";
+export interface Core {
+  /** The session, once the core has started. */
+  session: Accessor<Session | undefined>;
+  devices: Accessor<DeviceInfo[]>;
+  device: Accessor<CurrentDevice | null | undefined>;
+  messages: Accessor<Message[]>;
+  capture: Accessor<CaptureStatus | undefined>;
+  sampleConfig: Accessor<SampleConfig | undefined>;
+  traces: Accessor<TraceInfo[]>;
+  viewState: Accessor<ViewState | undefined>;
+  decoders: Accessor<DecoderState[]>;
+  /** A capture is starting, recording or stopping. */
+  running: Accessor<boolean>;
+  /** Starts a capture, or stops the running one. */
+  toggleCapture: () => void;
+  /** Opens device `id` (from `devices`) in the session. */
+  openDevice: (id: string) => void;
+}
+export function createCore(): Core {
+  const devices = resource(() => App.devices());
+  const device = resource(() => App.device());
+  const messages = resource(() => App.messages());
+  const session = resource(() => App.session());
+  const live = <T,>(read: (s: Session) => Promise<Accessor<T>>) =>
+    resource(async () => read(await App.session()));
+  const capture = live((s) => s.capture());
+  const sampleConfig = live((s) => s.sampleConfig());
+  const traces = live((s) => s.traces());
+  const viewState = live((s) => s.viewState());
+  const decoders = live((s) => s.decoders());
+  const running = computed(() => {
+    const state = capture()?.()?.state;
+    return state === "starting" || state === "recording" || state === "stopping";
+  });
+  return {
+    session: () => session(),
+    devices: () => devices()?.() ?? [],
+    device: () => device()?.(),
+    messages: () => messages()?.() ?? [],
+    capture: () => capture()?.(),
+    sampleConfig: () => sampleConfig()?.(),
+    traces: () => traces()?.() ?? [],
+    viewState: () => viewState()?.(),
+    decoders: () => decoders()?.() ?? [],
+    running,
+    toggleCapture: () => {
+      const s = session();
+      if (s) void (running() ? s.stop() : s.start());
+    },
+    openDevice: (id) => void App.openDevice(id),
+  };
+}

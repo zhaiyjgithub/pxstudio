@@ -31,6 +31,11 @@ when its screen is built.
 | `protocollist` QTableView model | `DataTable`: virtualized both ways, rows paged from Rust by `rowCount` / `dataStart` / `onVisibleRowsChange`, keyboard selection, 28pt rows | A million decoded rows scroll as a small table; the view never holds the whole list |
 | `SideBar` icon strip with stacked docks | `Dock` (DockArea): tab groups the user drags, splits and docks at the edges, with the layout as saved data | The user arranges panels instead of switching one stack; layouts persist as JSON |
 | `QMenuBar` hidden behind the custom title bar on Windows | `AppMenuBar` draws the same `Menu.setApplicationMenu` definition in the app's title bar on Windows and Linux; macOS keeps the system menu bar | One menu definition, shown where each platform shows menus |
+| Multi-session tabs of the Qt `MainWindow` | One document tab in the title bar that names the open device and opens a device list (a radio menu) | The core has one session per app for now; the tab is where more sessions go when it has them, and the device switch is the thing the user does there |
+| `SamplingBar`, `TrigBar`, `FileBar` in three rows | One toolbar row under the title bar (capture, view groups; later groups join it) | Redesign table above; shell hosts it, features add groups |
+| `SideBar` icon strip with stacked panels | The dock's right and bottom docks, each panel a tab; the View menu and the two dock toggles in the title bar show and hide them | The icon strip could show one panel at a time and had no place for lists under the waveform |
+| Error popups (`QMessageBox`) | Toasts from `App.messages` (info, warning, error) | A transient message is not a decision; nothing blocks the capture |
+| Start/Stop and zoom reachable only from buttons and Qt shortcuts | One command list: the menu item, the toolbar action and the shortcut call the same function | A label, check or disabled state is defined once |
 
 ## Design system (P3)
 
@@ -189,6 +194,44 @@ notes below).
 
 Screenshots: `nsh test --target macos src/ui/Gallery.screenshots.test.tsx` writes
 `.nsh/screenshots/gallery-<section>-<light|dark>.png` (it skips quietly in headless runs).
+
+## Shell (P5, step 1)
+
+`App.tsx` mounts the main window (hidden system title bar, 40pt, 800×520 minimum, bounds restored) and `src/shell/Shell.tsx`.
+The window root sets `bg-background text-foreground`.
+
+| Part | What |
+|---|---|
+| Title bar (`src/shell/TitleBar.tsx`, `ui/TitleBar`) | App name, `AppMenuBar` (Windows and Linux; nothing on macOS), the device tab, and a `Toolbar` of two toggles (side panels, lists). Dragging moves the window; NSH pads it for the system's window buttons |
+| Toolbar | `Toolbar` under the title bar: capture group (Start/Stop, priority 3), view group (zoom out, in, fit, priority 1). Capture options, trigger and file groups join it in their steps |
+| Dock | `Dock`: the waveform is the center panel (not hideable); right dock holds Device, Trigger, Measure, Decoders, Search; the bottom dock (closed at first) holds Protocol and Log. Panels without a feature yet show a placeholder (`Empty`); a feature gives its panel a `render` in `src/shell/panels.tsx` |
+| Status bar | Capture state with a dot, sample count, sample rate, enabled channels, device |
+| Menu | `Menu.setApplicationMenu` rebuilt in an effect from the command list (`src/shell/commands.ts`, `menu.ts`): Capture, View (zoom, panels, docks, reset layout, appearance); File only off macOS (Quit; the system's app menu has it). Shortcuts: Start/Stop `mod+r`, Instant `mod+shift+r`, zoom `mod+plus`, `mod+minus`, `mod+0`, docks `mod+alt+r` and `mod+alt+b` |
+| Persistence (`src/store/prefs.ts`) | `Storage` keys `pxstudio.layout.v1`, `pxstudio.hidden.v1`, `pxstudio.appearance.v1`. A saved layout whose panels differ from the registered set is dropped for the default (a new panel resets the layout once) |
+| Messages | The core's messages become toasts (info, warning, error); the last three of a batch show |
+
+### Motion inventory: shell
+
+| Change | Motion | Reduced motion |
+|---|---|---|
+| Dock open and close (toggle, View menu) | NSH's own dock sizing (no `LayoutAnimation` yet; the design doc's `base` is to be added when the dock offers a hook) | Same |
+| Dock handle and tab hover | See the Dock rows above | Same |
+| Panel tab selection | Text color and fill, `instant` (Dock) | Instant |
+| Start ↔ Stop | The glyph and label are replaced in place. The design doc's shrink/fade swap is not built: nsh/base's Toolbar items have no keyed enter/leave. Open | Same |
+| Recording | The status dot breathes (`animate-pulse`); the percentage changes without animation | The dot is still (`motion-reduce:animate-none`) |
+| Status text and numbers | Replaced without animation: they change many times a second | Same |
+| Device menu, menus, toasts | nsh-shadcn's popup and Sonner transitions | NSH skips them |
+| Appearance change | Tokens switch natively | Same |
+
+### Redesign notes
+
+- The Qt toolbars hid actions by clipping; the shell's toolbar collapses whole groups into More, lowest priority first.
+- The waveform's tab bar ("Waveform") stays: DockArea draws a tab bar for every group and has no option to hide it for a lone, fixed panel. It costs 32pt of height; revisit when nsh/base offers one.
+- Panels cannot be closed from their tabs (`closable: false`); hiding goes through the View menu so the menu's check and the dock agree on one `visible` state.
+
+### Notes from the first real window (P4's waveform)
+
+`nsh run` on macOS (debug host) draws the P4 waveform correctly in the real window: channel rows, ruler, grid, cursor line, and the 16-channel demo capture. Wheel zoom and drag pan work with a mouse. The debug host logs "a signal was written" warnings (the known nsh/base ones), not from app code.
 
 ## Bridge surface (P2)
 
