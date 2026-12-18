@@ -7,6 +7,9 @@
     "pxstudio-core": {
       "path": "ext/pxstudio-core"
     },
+    "pxstudio-wave": {
+      "path": "ext/pxstudio-wave"
+    },
     "nsh-shadcn": "^0.1.3"
   }
 }

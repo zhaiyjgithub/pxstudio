@@ -1,0 +1,341 @@
+//! A frame as geometry: rectangles (one instanced draw) and text labels,
+//! in physical pixels. Pure: what [`build`] makes depends only on its input
+//! and the source's answers, so the pixel tests check it through the GPU.
+
+use std::collections::HashMap;
+
+use bytemuck::{Pod, Zeroable};
+
+use crate::{
+    props::{Color, Lane, LaneKind, Palette},
+    ruler,
+    source::{RenderView, Source, column},
+};
+
+/// One instance of the quad pipeline.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
+pub struct Rect {
+    /// x, y, width, height in pixels.
+    pub rect: [f32; 4],
+    /// Premultiplied sRGB.
+    pub color: [f32; 4],
+}
+
+/// How a label sits on its `x`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Align {
+    Left,
+    Center,
+}
+
+/// A line of text.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Label {
+    pub text: String,
+    /// Left edge (or centre) and top, in pixels.
+    pub x: f32,
+    pub y: f32,
+    pub align: Align,
+    /// Font size in pixels.
+    pub size: f32,
+    pub color: Color,
+    /// Clip: the label never draws outside `[clip_left, clip_right)`.
+    pub clip_left: f32,
+    pub clip_right: f32,
+}
+
+/// What a frame draws.
+#[derive(Debug, Default)]
+pub struct Scene {
+    pub rects: Vec<Rect>,
+    pub labels: Vec<Label>,
+    /// A query found the core busy: the lane kept its last geometry, and
+    /// another frame should follow.
+    pub busy: bool,
+}
+
+/// What [`build`] draws from.
+pub struct Input<'a> {
+    pub width: u32,
+    pub height: u32,
+    /// Pixels per point.
+    pub scale: f32,
+    pub view: &'a RenderView,
+    pub samplerate: f64,
+    pub lanes: &'a [Lane],
+    pub palette: &'a Palette,
+    /// Pointer position (points), when over the view.
+    pub hover_x: Option<f32>,
+    /// The ruler's height (points; 0: no ruler).
+    pub ruler: f32,
+}
+
+/// A lane's last geometry, for frames when the core is busy.
+#[derive(Default)]
+pub struct LaneCache {
+    lanes: HashMap<String, (Vec<Rect>, Vec<Label>)>,
+}
+
+/// Text size (points) of the ruler and annotations.
+pub const TEXT_POINTS: f32 = 11.0;
+/// Most spans a decode lane asks for per frame.
+const MAX_SPANS: u32 = 4096;
+
+fn push(rects: &mut Vec<Rect>, x: f32, y: f32, w: f32, h: f32, color: Color) {
+    if w > 0.0 && h > 0.0 && color.0[3] > 0.0 {
+        rects.push(Rect { rect: [x, y, w, h], color: color.0 });
+    }
+}
+
+/// Builds the frame.
+pub fn build(input: &Input<'_>, source: &dyn Source, cache: &mut LaneCache) -> Scene {
+    let mut scene = Scene::default();
+    let s = input.scale.max(0.01);
+    let (w, h) = (input.width as f32, input.height as f32);
+    let line = s.round().max(1.0);
+    let ruler = (input.ruler * s).round();
+    let view = input.view;
+    let spp = view.samples_per_point.max(1e-12);
+    // Samples per pixel column.
+    let spc = spp / s as f64;
+    let p = input.palette;
+
+    // ---- grid and ruler ----
+    if input.samplerate > 0.0 {
+        let spt = spp / input.samplerate; // seconds per point
+        let step = ruler::major_step(spt);
+        let offset_s = view.offset_samples / input.samplerate;
+        let width_pt = (w / s) as f64;
+        for (t, x_pt) in ruler::major_ticks(offset_s, spt, width_pt, step) {
+            let x = (x_pt as f32 * s).round();
+            if x < -1.0 || x > w {
+                continue;
+            }
+            push(&mut scene.rects, x, ruler, line, h - ruler, p.grid);
+            if ruler > 0.0 {
+                push(&mut scene.rects, x, ruler - 6.0 * s, line, 6.0 * s, p.fg);
+                for m in 1..ruler::MINORS {
+                    let xm = ((x_pt + m as f64 * step / spt / ruler::MINORS as f64) as f32 * s).round();
+                    push(&mut scene.rects, xm, ruler - 3.0 * s, line, 3.0 * s, p.fg.alpha(0.6));
+                }
+                scene.labels.push(Label {
+                    text: ruler::format_time(t, step),
+                    x: x + 3.0 * s,
+                    y: (2.0 * s).round(),
+                    align: Align::Left,
+                    size: TEXT_POINTS * s,
+                    color: p.fg,
+                    clip_left: 0.0,
+                    clip_right: w,
+                });
+            }
+        }
+    }
+    if ruler > 0.0 {
+        push(&mut scene.rects, 0.0, ruler - line, w, line, p.grid);
+    }
+
+    // ---- lanes ----
+    for lane in input.lanes {
+        let top = (lane.y * s).round();
+        let bottom = ((lane.y + lane.height) * s).round();
+        if bottom <= ruler || top >= h {
+            continue;
+        }
+        let key = format!("{:?}@{}", lane.kind, lane.y);
+        let mut rects = Vec::new();
+        let mut labels = Vec::new();
+        let ok = match &lane.kind {
+            LaneKind::Logic { channel } => logic_lane(
+                source,
+                *channel,
+                view.offset_samples,
+                spc,
+                input.width,
+                top,
+                bottom,
+                line,
+                lane.color.unwrap_or(p.fg),
+                &mut rects,
+            ),
+            LaneKind::Decode { decoder, row } => decode_lane(
+                source,
+                decoder,
+                *row,
+                view.offset_samples,
+                spc,
+                input.width,
+                top,
+                bottom,
+                line,
+                s,
+                p,
+                &mut rects,
+                &mut labels,
+            ),
+            // Drawn from P4's analog milestone on.
+            LaneKind::Analog { .. } => true,
+        };
+        if ok {
+            cache.lanes.insert(key, (rects.clone(), labels.clone()));
+        } else {
+            scene.busy = true;
+            if let Some((r, l)) = cache.lanes.get(&key) {
+                rects = r.clone();
+                labels = l.clone();
+            }
+        }
+        scene.rects.extend(rects);
+        scene.labels.extend(labels);
+        // The lane's bottom edge.
+        push(&mut scene.rects, 0.0, bottom - line, w, line, p.grid.alpha(0.5));
+    }
+
+    // ---- markers ----
+    let x_of = |sample: f64| (((sample - view.offset_samples) / spp) as f32 * s).round();
+    if let Some(t) = view.trigger {
+        let x = x_of(t as f64);
+        push(&mut scene.rects, x, ruler, line, h - ruler, p.trigger);
+    }
+    for (i, &(_, sample)) in view.cursors.iter().enumerate() {
+        let x = x_of(sample as f64);
+        if x < -20.0 * s || x > w + 20.0 * s {
+            continue;
+        }
+        push(&mut scene.rects, x, ruler, line, h - ruler, p.cursor);
+        if ruler > 0.0 {
+            let fw = (16.0 * s).round();
+            let fh = (14.0 * s).round();
+            push(&mut scene.rects, x - (fw / 2.0).floor(), ruler - fh, fw, fh, p.cursor);
+            scene.labels.push(Label {
+                text: (i + 1).to_string(),
+                x: x + line / 2.0,
+                y: ruler - fh + (1.0 * s).round(),
+                align: Align::Center,
+                size: TEXT_POINTS * s,
+                color: p.bg,
+                clip_left: 0.0,
+                clip_right: w,
+            });
+        }
+    }
+    if let Some(hx) = input.hover_x {
+        let x = (hx * s).round();
+        push(&mut scene.rects, x, ruler, line, h - ruler, p.fg.alpha(0.35));
+    }
+    scene
+}
+
+/// A logic channel: a horizontal run at the high or low level between
+/// edges, and a vertical line in each column with an edge. False when the
+/// core was busy.
+#[allow(clippy::too_many_arguments)]
+fn logic_lane(
+    source: &dyn Source,
+    channel: i32,
+    start: f64,
+    spc: f64,
+    columns: u32,
+    top: f32,
+    bottom: f32,
+    line: f32,
+    color: Color,
+    rects: &mut Vec<Rect>,
+) -> bool {
+    let cols = match source.logic_columns(channel, start, spc, columns) {
+        Ok(Some(c)) => c,
+        Ok(None) => return true,
+        Err(_) => return false,
+    };
+    let pad = ((bottom - top) * 0.2).round().max(line);
+    let high = top + pad;
+    let low = bottom - pad - line;
+    let level_y = |level: bool| if level { high } else { low };
+    let mut level = cols.first_level;
+    let mut run: Option<usize> = None;
+    for (i, &c) in cols.columns.iter().enumerate() {
+        if c & column::DATA == 0 {
+            if let Some(a) = run.take() {
+                push(rects, a as f32, level_y(level), (i - a) as f32, line, color);
+            }
+            continue;
+        }
+        let a = *run.get_or_insert(i);
+        if c & column::EDGE != 0 {
+            if i > a {
+                push(rects, a as f32, level_y(level), (i - a) as f32, line, color);
+            }
+            push(rects, i as f32, high, line, low - high + line, color);
+            run = Some(i);
+        }
+        level = c & column::LEVEL != 0;
+    }
+    if let Some(a) = run {
+        push(rects, a as f32, level_y(level), (cols.columns.len() - a) as f32, line, color);
+    }
+    true
+}
+
+/// A decoder row: a box per annotation with the longest of its texts that
+/// fits, and a solid band where annotations are narrower than a column.
+#[allow(clippy::too_many_arguments)]
+fn decode_lane(
+    source: &dyn Source,
+    decoder: &str,
+    row: i32,
+    start: f64,
+    spc: f64,
+    columns: u32,
+    top: f32,
+    bottom: f32,
+    line: f32,
+    scale: f32,
+    p: &Palette,
+    rects: &mut Vec<Rect>,
+    labels: &mut Vec<Label>,
+) -> bool {
+    let spans = match source.decode_spans(decoder, row, start, spc, columns, MAX_SPANS) {
+        Ok(Some(s)) => s,
+        Ok(None) => return true,
+        Err(_) => return false,
+    };
+    let w = columns as f32;
+    let pad = ((bottom - top) * 0.12).round().max(line);
+    let (y0, y1) = (top + pad, bottom - pad);
+    let size = TEXT_POINTS * scale;
+    for span in spans {
+        let color = p.decode[span.class.rem_euclid(8) as usize];
+        let x0 = (((span.start as f64 - start) / spc) as f32).round();
+        let x1 = ((((span.end as f64 + 1.0) - start) / spc) as f32).round().max(x0 + 1.0);
+        let (cx0, cx1) = (x0.max(-line), x1.min(w + line));
+        if cx1 <= cx0 {
+            continue;
+        }
+        if span.dense {
+            let mid = (y0 + y1) / 2.0;
+            push(rects, cx0, mid - line, cx1 - cx0, 2.0 * line, color);
+            continue;
+        }
+        push(rects, cx0, y0, cx1 - cx0, y1 - y0, color.alpha(0.28));
+        push(rects, cx0, y0, cx1 - cx0, line, color);
+        push(rects, cx0, y1 - line, cx1 - cx0, line, color);
+        push(rects, x0, y0, line, y1 - y0, color);
+        push(rects, x1 - line, y0, line, y1 - y0, color);
+        // The longest text whose estimated width fits the visible box.
+        let room = (cx1.min(w) - cx0.max(0.0)) - 6.0 * scale;
+        if let Some(text) = span.texts.iter().find(|t| t.chars().count() as f32 * size * 0.6 <= room) {
+            labels.push(Label {
+                text: text.clone(),
+                x: (cx0.max(0.0) + cx1.min(w)) / 2.0,
+                y: ((y0 + y1) / 2.0 - size * 0.62).round(),
+                align: Align::Center,
+                size,
+                color: p.fg,
+                clip_left: cx0.max(0.0),
+                clip_right: cx1.min(w),
+            });
+        }
+    }
+    true
+}
