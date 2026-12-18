@@ -2,20 +2,17 @@
 //! `App.tsx` imports from `pxstudio-core`. Their TypeScript declarations are
 //! generated from these types into `.nsh/types/pxstudio-core.d.ts`.
 
+pub mod api;
 pub mod core;
 pub mod error;
 mod ffi;
+pub mod model;
 pub mod paths;
+pub mod pump;
 
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
-pub use ffi::ffi::DeviceEntry;
-
-/// The devices libsigrok lists (the core thread answers).
-pub async fn device_entries() -> Result<Vec<DeviceEntry>, error::PxError> {
-    core::call(ffi::ffi::device_list).await
-}
 
 
 /// What the nshm exports to TSX, imported from `pxstudio-core`.

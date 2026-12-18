@@ -1,0 +1,788 @@
+//! The plain data TSX sees (design §5.1): `#[derive(JsObject)]` structs and
+//! `#[derive(PropEnum)]` enums, converted from the bridge's raw structs.
+//!
+//! Sample positions and counts cross as `number` (`f64`): exact up to 2^53
+//! samples. Values TSX passes in are range-checked by [`sample_arg`].
+
+use std::collections::BTreeMap;
+
+use nsh_core::{JsonValue, prelude::*};
+use serde::Deserialize;
+
+use crate::{error::PxError, ffi::ffi};
+
+/// The largest sample position a `number` holds exactly (2^53).
+pub const MAX_SAMPLE: f64 = 9_007_199_254_740_992.0;
+
+/// A sample position or count from TSX: finite, 0 ..= 2^53, rounded to the
+/// nearest sample.
+pub fn sample_arg(value: f64, what: &str) -> Result<u64, PxError> {
+    if !value.is_finite() || value < 0.0 || value > MAX_SAMPLE {
+        return Err(PxError::invalid(format!(
+            "`{what}` must be a sample position from 0 to 2^53, got {value}"
+        )));
+    }
+    Ok(value.round() as u64)
+}
+
+/// The device's work mode.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum)]
+pub enum WorkMode {
+    /// Logic analyzer.
+    #[default]
+    Logic,
+    /// Data acquisition (slow analog).
+    Analog,
+    /// Oscilloscope.
+    Dso,
+    /// No device, or a mode the bridge does not know.
+    Unknown,
+}
+
+impl WorkMode {
+    pub fn from_raw(mode: i32) -> Self {
+        match mode {
+            0 => WorkMode::Logic,
+            1 => WorkMode::Analog,
+            2 => WorkMode::Dso,
+            _ => WorkMode::Unknown,
+        }
+    }
+
+    pub fn raw(self) -> i32 {
+        match self {
+            WorkMode::Logic => 0,
+            WorkMode::Analog => 1,
+            WorkMode::Dso => 2,
+            WorkMode::Unknown => -1,
+        }
+    }
+}
+
+/// A device the app can open.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct DeviceInfo {
+    /// Its id, for `App.openDevice`.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// Whether it is the open device.
+    pub active: bool,
+}
+
+impl From<ffi::DeviceEntry> for DeviceInfo {
+    fn from(d: ffi::DeviceEntry) -> Self {
+        Self { id: d.id, name: d.name, active: d.active }
+    }
+}
+
+/// The open device.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct CurrentDevice {
+    /// Its id.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// The libsigrok driver.
+    pub driver: String,
+    /// The file it reads, for a file; else empty.
+    pub path: String,
+    /// The demo device.
+    pub is_demo: bool,
+    /// A data file opened as a device.
+    pub is_file: bool,
+    /// Real hardware.
+    pub is_hardware: bool,
+    /// Its work mode.
+    pub work_mode: WorkMode,
+}
+
+impl From<ffi::DeviceDetail> for CurrentDevice {
+    fn from(d: ffi::DeviceDetail) -> Self {
+        Self {
+            id: d.id,
+            name: d.name,
+            driver: d.driver,
+            path: d.path,
+            is_demo: d.is_demo,
+            is_file: d.is_file,
+            is_hardware: d.is_hardware,
+            work_mode: WorkMode::from_raw(d.work_mode),
+        }
+    }
+}
+
+/// Where a capture is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum)]
+pub enum CaptureState {
+    /// No data yet.
+    #[default]
+    Empty,
+    /// Starting.
+    Starting,
+    /// Receiving data.
+    Recording,
+    /// Stopping.
+    Stopping,
+    /// Stopped, with data.
+    Stopped,
+    /// Paused.
+    Paused,
+    /// Failed.
+    Error,
+}
+
+impl CaptureState {
+    pub fn from_raw(state: i32) -> Self {
+        match state {
+            1 => CaptureState::Starting,
+            2 => CaptureState::Recording,
+            3 => CaptureState::Stopping,
+            4 => CaptureState::Stopped,
+            5 => CaptureState::Paused,
+            6 => CaptureState::Error,
+            _ => CaptureState::Empty,
+        }
+    }
+
+    /// Starting, recording or stopping.
+    pub fn is_running(self) -> bool {
+        matches!(self, CaptureState::Starting | CaptureState::Recording | CaptureState::Stopping)
+    }
+}
+
+/// The capture's state and progress.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct CaptureStatus {
+    /// Where the capture is.
+    pub state: CaptureState,
+    /// Progress from 0 to 1 (trigger wait and transfer).
+    pub progress: f64,
+    /// The trigger fired.
+    pub triggered: bool,
+    /// The capture is an instant one (a file read, an instant start).
+    pub instant: bool,
+    /// There is data to show.
+    pub have_data: bool,
+    /// A decoder is running.
+    pub decoding: bool,
+    /// Samples in the snapshot.
+    pub samples: f64,
+    /// The snapshot's sample rate in Hz.
+    pub sample_rate: f64,
+    /// Bytes received in the running capture.
+    pub received_bytes: f64,
+}
+
+impl From<ffi::CaptureRaw> for CaptureStatus {
+    fn from(c: ffi::CaptureRaw) -> Self {
+        Self {
+            state: CaptureState::from_raw(c.state),
+            progress: c.progress,
+            triggered: c.triggered,
+            instant: c.instant,
+            have_data: c.have_data,
+            decoding: c.decoding,
+            samples: c.samples as f64,
+            sample_rate: c.sample_rate as f64,
+            received_bytes: c.received_bytes as f64,
+        }
+    }
+}
+
+/// How captures repeat.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum)]
+pub enum CollectMode {
+    /// One capture.
+    #[default]
+    Single,
+    /// Capture again after each one.
+    Repeat,
+    /// A rolling capture.
+    Loop,
+}
+
+impl CollectMode {
+    pub fn from_raw(mode: i32) -> Self {
+        match mode {
+            1 => CollectMode::Repeat,
+            2 => CollectMode::Loop,
+            _ => CollectMode::Single,
+        }
+    }
+}
+
+/// The device's sampling settings and their choices.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct SampleConfig {
+    /// Sample rate in Hz.
+    pub sample_rate: f64,
+    /// Samples per capture.
+    pub sample_limit: f64,
+    /// The sample rates the device offers, in Hz.
+    pub sample_rates: Vec<f64>,
+    /// The work mode.
+    pub work_mode: WorkMode,
+    /// The work modes the device offers.
+    pub work_modes: Vec<WorkMode>,
+    /// How captures repeat.
+    pub collect_mode: CollectMode,
+    /// The demo device's data pattern; `null` for other devices.
+    pub pattern: Option<String>,
+    /// The demo device's patterns.
+    pub patterns: Vec<String>,
+}
+
+impl From<ffi::SampleConfigRaw> for SampleConfig {
+    fn from(c: ffi::SampleConfigRaw) -> Self {
+        Self {
+            sample_rate: c.sample_rate as f64,
+            sample_limit: c.sample_limit as f64,
+            sample_rates: c.sample_rates.iter().map(|r| *r as f64).collect(),
+            work_mode: WorkMode::from_raw(c.work_mode),
+            work_modes: c.work_modes.iter().map(|m| WorkMode::from_raw(*m)).collect(),
+            collect_mode: CollectMode::from_raw(c.collect_mode),
+            pattern: (!c.pattern.is_empty()).then_some(c.pattern),
+            patterns: c.patterns,
+        }
+    }
+}
+
+/// What a channel carries.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum)]
+pub enum TraceKind {
+    /// Digital.
+    #[default]
+    Logic,
+    /// Oscilloscope.
+    Dso,
+    /// Slow analog.
+    Analog,
+}
+
+impl TraceKind {
+    pub fn from_raw(kind: i32) -> Self {
+        match kind {
+            10001 => TraceKind::Dso,
+            10002 => TraceKind::Analog,
+            _ => TraceKind::Logic,
+        }
+    }
+}
+
+/// A device channel and its trace.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct TraceInfo {
+    /// The channel's index.
+    pub index: i32,
+    /// Its name.
+    pub name: String,
+    /// What it carries.
+    pub kind: TraceKind,
+    /// Whether it is captured.
+    pub enabled: bool,
+    /// Its color, `#rrggbbaa` (data, not a theme token); empty before the
+    /// channel has a trace.
+    pub color: String,
+}
+
+impl From<ffi::TraceRaw> for TraceInfo {
+    fn from(t: ffi::TraceRaw) -> Self {
+        Self {
+            index: t.index,
+            name: t.name,
+            kind: TraceKind::from_raw(t.kind),
+            enabled: t.enabled,
+            color: if t.color == 0 { String::new() } else { format!("#{:08x}", t.color) },
+        }
+    }
+}
+
+/// Changes to a trace; what is left out stays.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct TracePatch {
+    /// A new name.
+    pub name: Option<String>,
+    /// Captured or not.
+    pub enabled: Option<bool>,
+    /// A new color, `#rrggbb` or `#rrggbbaa`.
+    pub color: Option<String>,
+}
+
+/// `#rrggbb` or `#rrggbbaa` as 0xRRGGBBAA.
+pub fn parse_color(text: &str) -> Result<u32, PxError> {
+    let hex = text.strip_prefix('#').unwrap_or(text);
+    let value = u32::from_str_radix(hex, 16)
+        .map_err(|_| PxError::invalid(format!("not a color: {text}")))?;
+    match hex.len() {
+        6 => Ok((value << 8) | 0xff),
+        8 => Ok(value),
+        _ => Err(PxError::invalid(format!("not a color: {text}"))),
+    }
+}
+
+/// A time cursor.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct Cursor {
+    /// Its key, stable while it exists.
+    pub key: f64,
+    /// Its sample position.
+    pub sample: f64,
+}
+
+/// Where pulse measurements are taken.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct MeasurePoint {
+    /// The channel's index.
+    pub channel: i32,
+    /// The sample position.
+    pub sample: f64,
+}
+
+/// The viewport, cursors and measure point.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct ViewState {
+    /// The waveform's width in pixels, as last reported.
+    pub width: f64,
+    /// Seconds per pixel.
+    pub scale: f64,
+    /// The left edge in pixels.
+    pub offset: f64,
+    /// Samples per pixel.
+    pub samples_per_pixel: f64,
+    /// The sample at the left edge.
+    pub offset_samples: f64,
+    /// The largest scale (the whole capture in the width).
+    pub max_scale: f64,
+    /// The trigger's sample, when there is one.
+    pub trigger_sample: Option<f64>,
+    /// The time cursors.
+    pub cursors: Vec<Cursor>,
+    /// Where pulses are measured, when set.
+    pub measure_point: Option<MeasurePoint>,
+}
+
+impl From<ffi::ViewRaw> for ViewState {
+    fn from(v: ffi::ViewRaw) -> Self {
+        Self {
+            width: v.width as f64,
+            scale: v.scale,
+            offset: v.offset as f64,
+            samples_per_pixel: v.samples_per_pixel,
+            offset_samples: v.offset_samples,
+            max_scale: v.max_scale,
+            trigger_sample: (v.trig_index > 0).then_some(v.trig_index as f64),
+            cursors: v
+                .cursors
+                .iter()
+                .map(|c| Cursor { key: c.key as f64, sample: c.sample as f64 })
+                .collect(),
+            measure_point: v.measure_valid.then_some(MeasurePoint {
+                channel: v.measure_channel,
+                sample: v.measure_sample as f64,
+            }),
+        }
+    }
+}
+
+/// What a measurement is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum)]
+pub enum MeasurementKind {
+    /// The pulse's width (s).
+    #[default]
+    Width,
+    /// The period (s).
+    Period,
+    /// The frequency (Hz).
+    Frequency,
+    /// The duty cycle (%).
+    Duty,
+    /// A kind the bridge does not know.
+    Other,
+}
+
+/// A measured value in base units.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct Measurement {
+    /// What it is.
+    pub kind: MeasurementKind,
+    /// The value in `unit`.
+    pub value: f64,
+    /// `"s"`, `"Hz"` or `"%"`.
+    pub unit: String,
+    /// Whether the value could be measured.
+    pub valid: bool,
+}
+
+impl From<ffi::MeasurementRaw> for Measurement {
+    fn from(m: ffi::MeasurementRaw) -> Self {
+        Self {
+            kind: match m.kind {
+                0 => MeasurementKind::Width,
+                1 => MeasurementKind::Period,
+                2 => MeasurementKind::Frequency,
+                3 => MeasurementKind::Duty,
+                _ => MeasurementKind::Other,
+            },
+            value: m.value,
+            unit: m.unit,
+            valid: m.valid,
+        }
+    }
+}
+
+/// A decoder's input channel.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct DecoderChannel {
+    /// Its id, the key of `DecoderSpec.channels`.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// A description.
+    pub desc: String,
+    /// Whether the decoder runs without it.
+    pub optional: bool,
+}
+
+/// One of a decoder's options.
+#[derive(Debug, Clone, Default, PartialEq, JsObject, Deserialize)]
+pub struct DecoderOption {
+    /// Its id, the key of `DecoderSpec.options`.
+    pub id: String,
+    /// A description.
+    #[serde(default)]
+    pub desc: String,
+    /// `"enum"`, `"int"`, `"double"`, `"string"` or `"bool"`.
+    #[serde(rename = "type", default)]
+    pub kind: String,
+    /// Its default value, when it has one.
+    #[serde(default)]
+    pub default: Option<JsonValue>,
+    /// The values an `"enum"` option takes.
+    #[serde(default)]
+    pub values: Vec<JsonValue>,
+}
+
+/// A decoder the app can add.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct DecoderInfo {
+    /// Its id (`"uart_c"`).
+    pub id: String,
+    /// Its short name.
+    pub name: String,
+    /// Its long name.
+    pub long_name: String,
+    /// Its input channels.
+    pub channels: Vec<DecoderChannel>,
+    /// Its options.
+    pub options: Vec<DecoderOption>,
+}
+
+impl From<ffi::DecoderDescRaw> for DecoderInfo {
+    fn from(d: ffi::DecoderDescRaw) -> Self {
+        #[derive(Deserialize)]
+        struct Options {
+            #[serde(default)]
+            options: Vec<DecoderOption>,
+        }
+        let options = serde_json::from_str::<Options>(&d.options_json)
+            .map(|o| o.options)
+            .unwrap_or_default();
+        Self {
+            id: d.id,
+            name: d.name,
+            long_name: d.long_name,
+            channels: d
+                .channels
+                .into_iter()
+                .map(|c| DecoderChannel { id: c.id, name: c.name, desc: c.desc, optional: c.optional })
+                .collect(),
+            options,
+        }
+    }
+}
+
+/// A decoder to add.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct DecoderSpec {
+    /// The decoder's id (`"uart_c"`).
+    pub id: String,
+    /// Channel id to channel index (`{ rxtx: 5 }`).
+    pub channels: BTreeMap<String, i32>,
+    /// Option id to value (`{ baudrate: 115200 }`); left out, the
+    /// decoder's defaults.
+    pub options: Option<BTreeMap<String, JsonValue>>,
+    /// The name shown for it; left out, the decoder's name.
+    pub label: Option<String>,
+}
+
+impl DecoderSpec {
+    /// The options as the core takes them: strings.
+    pub fn option_pairs(&self) -> Vec<ffi::KeyValue> {
+        self.options
+            .iter()
+            .flatten()
+            .map(|(key, value)| ffi::KeyValue {
+                key: key.clone(),
+                value: match value {
+                    JsonValue::String(s) => s.clone(),
+                    JsonValue::Bool(true) => "True".into(),
+                    JsonValue::Bool(false) => "False".into(),
+                    other => other.to_string(),
+                },
+            })
+            .collect()
+    }
+
+    pub fn channel_bindings(&self) -> Vec<ffi::ChannelBinding> {
+        self.channels
+            .iter()
+            .map(|(channel, index)| ffi::ChannelBinding { channel: channel.clone(), index: *index })
+            .collect()
+    }
+}
+
+/// A row of a decoder's annotations.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct DecoderRow {
+    /// Its index, for `AnnotationQuery.row`.
+    pub index: i32,
+    /// Its title.
+    pub title: String,
+    /// How many annotations it has.
+    pub count: f64,
+}
+
+/// A decoder of the session and its progress.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct DecoderState {
+    /// Its instance id.
+    pub instance_id: String,
+    /// The decoder's id.
+    pub decoder_id: String,
+    /// Its name.
+    pub name: String,
+    /// Whether it is decoding.
+    pub running: bool,
+    /// Progress from 0 to 1.
+    pub progress: f64,
+    /// Why it failed, when it did.
+    pub error: Option<String>,
+    /// A required channel is unassigned, so it does not decode.
+    pub missing_channels: bool,
+    /// Its annotation rows.
+    pub rows: Vec<DecoderRow>,
+}
+
+impl From<ffi::DecoderRaw> for DecoderState {
+    fn from(d: ffi::DecoderRaw) -> Self {
+        Self {
+            instance_id: d.instance_id,
+            decoder_id: d.decoder_id,
+            name: d.name,
+            running: d.running,
+            progress: d.progress as f64 / 100.0,
+            error: (!d.error.is_empty()).then_some(d.error),
+            missing_channels: d.missing_channels,
+            rows: d
+                .rows
+                .into_iter()
+                .map(|r| DecoderRow { index: r.index, title: r.title, count: r.count as f64 })
+                .collect(),
+        }
+    }
+}
+
+/// A page of a decoder's annotations.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct AnnotationQuery {
+    /// The decoder's instance id.
+    pub instance_id: String,
+    /// One row; left out, every row (row by row).
+    pub row: Option<i32>,
+    /// The first sample of the range; left out, 0.
+    pub start: Option<f64>,
+    /// The last sample of the range; left out, the end.
+    pub end: Option<f64>,
+    /// How many matching annotations to skip.
+    pub offset: Option<f64>,
+    /// How many to return (1 to 10000; left out, 1000).
+    pub limit: Option<u32>,
+}
+
+/// A decoded annotation.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct Annotation {
+    /// Its row.
+    pub row: i32,
+    /// Its first sample.
+    pub start: f64,
+    /// Its last sample.
+    pub end: f64,
+    /// The decoder's annotation class.
+    pub ann_class: i32,
+    /// Its texts, longest first.
+    pub texts: Vec<String>,
+}
+
+/// Annotations matching a query.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct AnnotationPage {
+    /// How many annotations match in all.
+    pub total: f64,
+    /// This page of them.
+    pub items: Vec<Annotation>,
+}
+
+impl From<ffi::AnnotationPageRaw> for AnnotationPage {
+    fn from(p: ffi::AnnotationPageRaw) -> Self {
+        Self {
+            total: p.total as f64,
+            items: p
+                .items
+                .into_iter()
+                .map(|a| Annotation {
+                    row: a.row,
+                    start: a.start as f64,
+                    end: a.end as f64,
+                    ann_class: a.ann_class,
+                    texts: a.texts,
+                })
+                .collect(),
+        }
+    }
+}
+
+/// How one saved decoder was restored.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct DecoderLoadResult {
+    /// The id in the file (`"0:uart"`).
+    pub saved_id: String,
+    /// The decoder used (`"uart_c"`).
+    pub resolved_id: String,
+    /// The restored decoder's instance id; `null` when it was skipped.
+    pub instance_id: Option<String>,
+    /// A required channel is unassigned.
+    pub missing_channels: bool,
+    /// Why it was skipped.
+    pub error: Option<String>,
+}
+
+impl From<ffi::DecoderLoadRaw> for DecoderLoadResult {
+    fn from(r: ffi::DecoderLoadRaw) -> Self {
+        Self {
+            saved_id: r.saved_id,
+            resolved_id: r.resolved_id,
+            instance_id: (!r.instance_id.is_empty()).then_some(r.instance_id),
+            missing_channels: r.missing_channels,
+            error: (!r.error.is_empty()).then_some(r.error),
+        }
+    }
+}
+
+/// A format the session exports to.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct ExportFormat {
+    /// Its id (`"csv"`), for `ExportOptions.format`.
+    pub id: String,
+    /// A description.
+    pub description: String,
+    /// Its file extensions.
+    pub extensions: Vec<String>,
+    /// It takes logic data.
+    pub logic: bool,
+    /// It takes analog data.
+    pub analog: bool,
+}
+
+impl From<ffi::ExportFormatRaw> for ExportFormat {
+    fn from(f: ffi::ExportFormatRaw) -> Self {
+        Self {
+            id: f.id,
+            description: f.description,
+            extensions: f.extensions,
+            logic: f.logic,
+            analog: f.analog,
+        }
+    }
+}
+
+/// An export.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct ExportOptions {
+    /// The file to write.
+    pub path: String,
+    /// The format's id; left out, from the path's extension.
+    pub format: Option<String>,
+}
+
+/// How serious a message is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum)]
+pub enum MessageLevel {
+    /// For information.
+    #[default]
+    Info,
+    /// Something went partly wrong.
+    Warning,
+    /// Something failed.
+    Error,
+}
+
+/// A message from the core for the user (it used to be a modal box); the
+/// UI decides how to show it.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct Message {
+    /// Increasing per message.
+    pub id: f64,
+    /// How serious it is.
+    pub level: MessageLevel,
+    /// The text (English, from the core).
+    pub text: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn samples_are_range_checked() {
+        assert_eq!(sample_arg(0.0, "s").unwrap(), 0);
+        assert_eq!(sample_arg(1234.4, "s").unwrap(), 1234);
+        assert_eq!(sample_arg(MAX_SAMPLE, "s").unwrap(), 1 << 53);
+        assert!(sample_arg(-1.0, "s").is_err());
+        assert!(sample_arg(f64::NAN, "s").is_err());
+        assert!(sample_arg(f64::INFINITY, "s").is_err());
+        assert!(sample_arg(MAX_SAMPLE * 2.0, "s").is_err());
+    }
+
+    #[test]
+    fn colors_parse() {
+        assert_eq!(parse_color("#ff8000").unwrap(), 0xff8000ff);
+        assert_eq!(parse_color("#11223344").unwrap(), 0x11223344);
+        assert!(parse_color("#123").is_err());
+        assert!(parse_color("red").is_err());
+    }
+
+    #[test]
+    fn decoder_options_become_strings() {
+        let spec = DecoderSpec {
+            id: "uart_c".into(),
+            channels: BTreeMap::from([("rxtx".into(), 5)]),
+            options: Some(BTreeMap::from([
+                ("baudrate".into(), JsonValue::from(115200)),
+                ("format".into(), JsonValue::from("hex")),
+                ("invert".into(), JsonValue::from(false)),
+            ])),
+            label: None,
+        };
+        let pairs: Vec<_> = spec.option_pairs().into_iter().map(|kv| (kv.key, kv.value)).collect();
+        assert_eq!(
+            pairs,
+            [
+                ("baudrate".to_string(), "115200".to_string()),
+                ("format".into(), "hex".into()),
+                ("invert".into(), "False".into())
+            ]
+        );
+    }
+}

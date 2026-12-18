@@ -7,6 +7,10 @@
 //! channel, which any executor can await: NSH tasks, or
 //! `futures_executor::block_on` in plain tests.
 //!
+//! Core callbacks push [`CoreEvent`]s from whatever thread they fire on;
+//! [`subscribe`] hands each listener (one pump per NSH surface, a test) its
+//! own unbounded channel.
+//!
 //! Nothing here touches NSH.
 
 use std::{
@@ -19,13 +23,43 @@ use std::{
     },
 };
 
-use futures_channel::oneshot;
+use futures_channel::{mpsc, oneshot};
 
 use crate::{
     error::{PxError, PxErrorCode},
     ffi::ffi,
     paths,
 };
+
+pub use crate::ffi::ffi::{CoreEvent, EventKind};
+
+static SUBSCRIBERS: Mutex<Vec<mpsc::UnboundedSender<CoreEvent>>> = Mutex::new(Vec::new());
+
+/// A channel of the core's events from now on.
+pub fn subscribe() -> mpsc::UnboundedReceiver<CoreEvent> {
+    let (tx, rx) = mpsc::unbounded();
+    SUBSCRIBERS.lock().unwrap().push(tx);
+    rx
+}
+
+/// Takes an event from a core callback (any thread, from C++).
+pub(crate) fn core_push_event(event: CoreEvent) {
+    let mut subscribers = SUBSCRIBERS.lock().unwrap();
+    subscribers.retain(|tx| tx.unbounded_send(event.clone()).is_ok());
+}
+
+/// Resolves after `ms` milliseconds, on any executor (a sleeping helper
+/// thread; for the occasional poll while waiting for the core).
+pub fn delay(ms: u64) -> impl Future<Output = ()> {
+    let (tx, rx) = oneshot::channel::<()>();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+        let _ = tx.send(());
+    });
+    async move {
+        let _ = rx.await;
+    }
+}
 
 type Job = Box<dyn FnOnce() + Send>;
 

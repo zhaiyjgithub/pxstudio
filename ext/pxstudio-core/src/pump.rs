@@ -1,0 +1,277 @@
+//! The event pump (design §4.1): core events → NSH signals.
+//!
+//! Core callbacks only push [`CoreEvent`]s into a channel
+//! ([`crate::core::subscribe`]). One task per NSH surface, started on the
+//! first export call, takes them on the engine thread, folds a batch into a
+//! [`Dirty`] set, reads only the dirty state from the core thread in one
+//! call, and writes the surface's signals (`global::<T>()`), each only when
+//! its value changed. High-frequency events (data updated, received length)
+//! hold the batch open for one display frame, so a running capture updates
+//! the signals at about 60 Hz.
+
+use std::time::Duration;
+
+use futures_util::StreamExt;
+use nsh_core::prelude::*;
+
+use crate::{
+    core::{self, CoreEvent, EventKind},
+    error::PxError,
+    ffi::ffi,
+    model::*,
+};
+
+/// How long a batch with high-frequency events stays open (~60 Hz).
+const FRAME: Duration = Duration::from_millis(16);
+/// Messages kept in `App.messages()`.
+const MESSAGE_LOG: usize = 100;
+
+// Interface messages (pv/interface/icallbacks.h).
+const MSG_CAPTURE_FIRST: i64 = 5001; // DSV_MSG_START_COLLECT_WORK_PREV
+const MSG_CAPTURE_LAST: i64 = 5007; // DSV_MSG_REV_END_PACKET
+const MSG_CLEAR_DECODE_DATA: i64 = 8001;
+const MSG_TRIG_NEXT_COLLECT: i64 = 7001;
+
+/// What a batch of events made stale.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Dirty {
+    pub capture: bool,
+    pub config: bool,
+    pub traces: bool,
+    pub view: bool,
+    pub decoders: bool,
+    pub device: bool,
+    pub devices: bool,
+    /// The batch has high-frequency events: hold it open for a frame.
+    pub high_rate: bool,
+}
+
+impl Dirty {
+    /// Everything (the first read, and after a call that changes much).
+    pub fn all() -> Self {
+        Self {
+            capture: true,
+            config: true,
+            traces: true,
+            view: true,
+            decoders: true,
+            device: true,
+            devices: true,
+            high_rate: false,
+        }
+    }
+
+    pub fn any(&self) -> bool {
+        self.capture || self.config || self.traces || self.view || self.decoders || self.device || self.devices
+    }
+
+    /// Folds `event` in.
+    pub fn add(&mut self, event: &CoreEvent) {
+        match event.kind {
+            EventKind::CoreMessage => {
+                self.capture = true;
+                match event.code {
+                    MSG_CAPTURE_FIRST..=MSG_CAPTURE_LAST | MSG_TRIG_NEXT_COLLECT => {
+                        self.view = true;
+                        self.decoders = true;
+                    }
+                    MSG_CLEAR_DECODE_DATA => self.decoders = true,
+                    // Device list, options, mode, current device, data pool.
+                    _ => {
+                        self.config = true;
+                        self.traces = true;
+                        self.view = true;
+                        self.decoders = true;
+                        self.device = true;
+                        self.devices = true;
+                    }
+                }
+            }
+            EventKind::DataUpdated | EventKind::ReceivedLength => {
+                self.capture = true;
+                self.decoders = true;
+                self.high_rate = true;
+            }
+            EventKind::TriggerReceived
+            | EventKind::FrameBegan
+            | EventKind::FrameEnded
+            | EventKind::RepeatHold => {
+                self.capture = true;
+                self.view = true;
+            }
+            EventKind::SignalsChanged => {
+                self.traces = true;
+                self.config = true;
+            }
+            EventKind::SessionError => self.capture = true,
+            EventKind::DecodeDone => {
+                self.decoders = true;
+                self.capture = true;
+            }
+            EventKind::ViewChanged => self.view = true,
+            _ => {}
+        }
+    }
+}
+
+/// The surface's pump has started (`global`: one per surface).
+#[derive(Clone, Default)]
+struct PumpStarted(bool);
+
+/// The message log's next id.
+#[derive(Clone, Default)]
+struct NextMessageId(u64);
+
+/// Starts this surface's pump once. Call where Rust's reactive runtime
+/// runs (a function with `cx`, an `async` export).
+pub fn ensure() {
+    let started = global::<PumpStarted>();
+    if started.with_untracked(|s| s.0) {
+        return;
+    }
+    started.update(|s| s.0 = true);
+    // Under no owner: the task lives as long as the surface.
+    Owner::detached().run(|| {
+        spawn(run());
+    });
+}
+
+async fn run() {
+    let mut events = core::subscribe();
+    if let Err(e) = refresh(Dirty::all()).await {
+        log_message(MessageLevel::Error, format!("The core did not start: {}", e.message));
+        return;
+    }
+    while let Some(first) = events.next().await {
+        let mut dirty = Dirty::default();
+        take(&first, &mut dirty);
+        while let Ok(event) = events.try_recv() {
+            take(&event, &mut dirty);
+        }
+        if dirty.high_rate {
+            timer(FRAME).await;
+            while let Ok(event) = events.try_recv() {
+                take(&event, &mut dirty);
+            }
+        }
+        if dirty.any() {
+            let _ = refresh(dirty).await;
+        }
+    }
+}
+
+fn take(event: &CoreEvent, dirty: &mut Dirty) {
+    if event.kind == EventKind::Message {
+        let level = match event.code {
+            2 => MessageLevel::Error,
+            1 => MessageLevel::Warning,
+            _ => MessageLevel::Info,
+        };
+        log_message(level, event.text.clone());
+    } else {
+        dirty.add(event);
+    }
+}
+
+fn log_message(level: MessageLevel, text: String) {
+    let next = global::<NextMessageId>();
+    let id = next.with_untracked(|n| n.0) + 1;
+    next.update(|n| n.0 = id);
+    global::<Vec<Message>>().update(|log| {
+        log.push(Message { id: id as f64, level, text });
+        let extra = log.len().saturating_sub(MESSAGE_LOG);
+        log.drain(..extra);
+    });
+}
+
+/// The state a [`Dirty`] set asks for, read in one core call.
+#[derive(Clone, Default)]
+struct Snapshot {
+    capture: Option<CaptureStatus>,
+    config: Option<SampleConfig>,
+    traces: Option<Vec<TraceInfo>>,
+    view: Option<ViewState>,
+    decoders: Option<Vec<DecoderState>>,
+    device: Option<Option<CurrentDevice>>,
+    devices: Option<Vec<DeviceInfo>>,
+}
+
+/// Reads what `dirty` names from the core and writes the changed signals.
+pub async fn refresh(dirty: Dirty) -> Result<(), PxError> {
+    let snapshot = core::call(move || {
+        let d = dirty;
+        Snapshot {
+            capture: d.capture.then(|| ffi::capture_status().into()),
+            config: d.config.then(|| ffi::sample_config().into()),
+            traces: d.traces.then(|| ffi::traces().into_iter().map(Into::into).collect()),
+            view: d.view.then(|| ffi::view_state().into()),
+            decoders: d.decoders.then(|| ffi::decoders().into_iter().map(Into::into).collect()),
+            device: d.device.then(|| {
+                let device = ffi::current_device();
+                (!device.id.is_empty()).then(|| device.into())
+            }),
+            devices: d.devices.then(|| ffi::device_list().into_iter().map(Into::into).collect()),
+        }
+    })
+    .await?;
+    put(snapshot.capture);
+    put(snapshot.config);
+    put(snapshot.traces);
+    put(snapshot.view);
+    put(snapshot.decoders);
+    put(snapshot.device);
+    put(snapshot.devices);
+    Ok(())
+}
+
+/// Writes `value` to the surface's `global::<T>()` when it differs.
+fn put<T: Default + PartialEq + 'static>(value: Option<T>) {
+    let Some(value) = value else { return };
+    let signal = global::<T>();
+    if signal.with_untracked(|old| *old != value) {
+        signal.set(value);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn event(kind: EventKind, code: i64) -> CoreEvent {
+        CoreEvent { kind, code, value: 0, text: String::new() }
+    }
+
+    #[test]
+    fn data_events_mark_the_capture_and_hold_the_batch() {
+        let mut d = Dirty::default();
+        for _ in 0..1000 {
+            d.add(&event(EventKind::ReceivedLength, 0));
+            d.add(&event(EventKind::DataUpdated, 0));
+        }
+        assert!(d.capture && d.decoders && d.high_rate);
+        assert!(!d.traces && !d.view && !d.device);
+    }
+
+    #[test]
+    fn device_messages_mark_everything() {
+        let mut d = Dirty::default();
+        d.add(&event(EventKind::CoreMessage, 6007)); // DSV_MSG_CURRENT_DEVICE_CHANGED
+        assert!(d.device && d.devices && d.traces && d.config && d.view);
+        assert!(!d.high_rate);
+    }
+
+    #[test]
+    fn capture_messages_mark_capture_view_and_decoders() {
+        let mut d = Dirty::default();
+        d.add(&event(EventKind::CoreMessage, 5006)); // DSV_MSG_END_COLLECT_WORK
+        assert!(d.capture && d.view && d.decoders);
+        assert!(!d.device && !d.traces);
+    }
+
+    #[test]
+    fn messages_are_not_state() {
+        let mut d = Dirty::default();
+        d.add(&event(EventKind::Message, 2));
+        assert!(!d.any());
+    }
+}

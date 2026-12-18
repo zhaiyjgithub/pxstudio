@@ -20,8 +20,13 @@
 
 /*
  * The C++ side of the Rust bridge (ext/pxstudio-core/src/ffi.rs): a thin
- * adapter over pxcore's service layer. Only cxx types and the shared
- * structs cross this header; pxcore and Qt stay in bridge.cpp.
+ * adapter over pxcore's service layer (pv::api::SessionService) plus the
+ * few session calls the service layer has no plain-data form for yet
+ * (view state, paged annotations, save/export). Only cxx types and the
+ * shared structs cross this header; pxcore and Qt stay in bridge.cpp.
+ *
+ * Every function runs on the core thread (the QCoreApplication's), except
+ * wake_core() and store_wait(), which any thread may call.
  */
 
 #pragma once
@@ -33,11 +38,79 @@ namespace pxbridge {
 
 struct CoreOptions;
 struct DeviceEntry;
+struct DeviceDetail;
+struct CaptureRaw;
+struct SampleConfigRaw;
+struct TraceRaw;
+struct ViewRaw;
+struct MeasurementRaw;
+struct DecoderDescRaw;
+struct KeyValue;
+struct ChannelBinding;
+struct DecoderRaw;
+struct AnnotationPageRaw;
+struct DecoderLoadRaw;
+struct ExportFormatRaw;
+struct StoreProgressRaw;
 
+// ---- lifecycle ----
 void init_core(const CoreOptions &options);
 int32_t exec_core();
 void wake_core();
 
+// ---- devices ----
 rust::Vec<DeviceEntry> device_list();
+DeviceDetail current_device();
+void open_device(rust::Str id);
+rust::Vec<DecoderLoadRaw> open_file(rust::Str path);
+
+// ---- capture ----
+CaptureRaw capture_status();
+void start_capture(bool instant);
+void stop_capture();
+SampleConfigRaw sample_config();
+void set_sample_rate(uint64_t rate);
+void set_sample_limit(uint64_t limit);
+void set_work_mode(int32_t mode);
+void set_demo_pattern(rust::Str pattern);
+
+// ---- traces ----
+rust::Vec<TraceRaw> traces();
+void set_trace_name(int32_t index, rust::Str name);
+void set_trace_enabled(int32_t index, bool enabled);
+void set_trace_color(int32_t index, uint32_t color);
+
+// ---- view state ----
+ViewRaw view_state();
+void set_view_width(int32_t width);
+void view_zoom(double steps, int32_t anchor);
+void view_fit();
+void view_show_region(uint64_t start, uint64_t end);
+void view_set_scale_offset(double scale, int64_t offset);
+uint64_t add_cursor(uint64_t sample);
+void move_cursor(uint64_t key, uint64_t sample);
+void remove_cursor(uint64_t key);
+void clear_cursors();
+void set_measure_point(int32_t channel, uint64_t sample);
+void clear_measure_point();
+rust::Vec<MeasurementRaw> measurements();
+
+// ---- decoders ----
+rust::Vec<DecoderDescRaw> available_decoders();
+rust::String add_decoder(rust::Str id, rust::Vec<KeyValue> options,
+                         rust::Vec<ChannelBinding> channels, rust::Str label);
+void remove_decoder(rust::Str instance_id);
+rust::Vec<DecoderRaw> decoders();
+AnnotationPageRaw annotations(rust::Str instance_id, int32_t row,
+                              uint64_t start, uint64_t end,
+                              uint64_t offset, uint32_t limit);
+rust::Vec<DecoderLoadRaw> load_decoders(rust::Str json);
+
+// ---- files ----
+rust::Vec<ExportFormatRaw> export_formats();
+void store_start(bool save, rust::Str path, rust::Str format);
+void store_wait();
+StoreProgressRaw store_progress();
+void store_finish();
 
 } // namespace pxbridge

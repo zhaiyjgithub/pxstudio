@@ -1,13 +1,16 @@
 //! The C++ ↔ Rust boundary (`cxx`). The C++ side is a thin adapter over
 //! pxcore's service layer (`cpp/bridge.{h,cpp}`); nothing of pxcore's
-//! internals crosses it.
+//! internals crosses it, only these plain structs.
 //!
 //! Threading: `init_core`, `exec_core` and every query or command run on
-//! the core thread (the one that owns the `QCoreApplication`). Only
-//! `wake_core` may be called from any thread. The C++ side calls
+//! the core thread (the one that owns the `QCoreApplication`). `wake_core`
+//! and `store_wait` may be called from any thread. The C++ side calls
 //! `core_push_event` from whichever thread a core callback fires on.
+//!
+//! Errors: a failing call throws `"<pv::api::ErrorCode>\x1f<message>"`,
+//! which [`crate::error::PxError::from_cxx`] turns back into a `PxError`.
 
-use crate::core::core_drain_jobs;
+use crate::core::{core_drain_jobs, core_push_event};
 
 #[cxx::bridge(namespace = "pxbridge")]
 pub mod ffi {
@@ -19,29 +22,308 @@ pub mod ffi {
         resource_dir: String,
     }
 
+    /// What a core callback reports. Events carry no state: the pump reads
+    /// the state it needs after a batch of them.
+    #[derive(Debug)]
+    enum EventKind {
+        /// A session message (`DSV_MSG_*` in `code`): capture start/end,
+        /// device changes, end of data.
+        CoreMessage,
+        /// New data in the snapshot (high frequency during a capture).
+        DataUpdated,
+        /// Bytes received so far in `value` (high frequency).
+        ReceivedLength,
+        /// The trigger fired at sample `value`.
+        TriggerReceived,
+        FrameBegan,
+        FrameEnded,
+        /// The signal list changed (device, mode, channels).
+        SignalsChanged,
+        /// The session failed (`code`: `SigSession::error_state`).
+        SessionError,
+        /// Every running decoder finished.
+        DecodeDone,
+        /// A message for the user: `code` is the level (0 info, 1 warning,
+        /// 2 error), `text` the message.
+        Message,
+        /// Viewport, cursors or measure point changed.
+        ViewChanged,
+        /// Repeat mode waits: `value` is the percentage of the hold.
+        RepeatHold,
+    }
+
+    #[derive(Debug, Clone)]
+    struct CoreEvent {
+        kind: EventKind,
+        code: i64,
+        value: u64,
+        text: String,
+    }
+
     /// A device libsigrok lists.
+    #[derive(Debug, Clone)]
     struct DeviceEntry {
         id: String,
         name: String,
         active: bool,
     }
 
+    /// The open device.
+    #[derive(Debug, Clone)]
+    struct DeviceDetail {
+        id: String,
+        name: String,
+        driver: String,
+        path: String,
+        is_demo: bool,
+        is_file: bool,
+        is_hardware: bool,
+        /// `pv::api::WorkMode`.
+        work_mode: i32,
+    }
+
+    #[derive(Debug, Clone)]
+    struct CaptureRaw {
+        /// `pv::api::CaptureState`.
+        state: i32,
+        /// 0..1.
+        progress: f64,
+        triggered: bool,
+        instant: bool,
+        have_data: bool,
+        decoding: bool,
+        samples: u64,
+        sample_rate: u64,
+        received_bytes: u64,
+    }
+
+    #[derive(Debug, Clone)]
+    struct SampleConfigRaw {
+        sample_rate: u64,
+        sample_limit: u64,
+        sample_rates: Vec<u64>,
+        /// `pv::api::WorkMode`.
+        work_mode: i32,
+        work_modes: Vec<i32>,
+        /// `pv::api::CollectMode`.
+        collect_mode: i32,
+        /// The demo's pattern; empty for other devices.
+        pattern: String,
+        patterns: Vec<String>,
+    }
+
+    #[derive(Debug, Clone)]
+    struct TraceRaw {
+        index: i32,
+        name: String,
+        /// libsigrok's channel type: 10000 logic, 10001 dso, 10002 analog.
+        kind: i32,
+        enabled: bool,
+        /// 0xRRGGBBAA.
+        color: u32,
+    }
+
+    #[derive(Debug, Clone)]
+    struct CursorRaw {
+        key: u64,
+        sample: u64,
+    }
+
+    #[derive(Debug, Clone)]
+    struct ViewRaw {
+        width: i32,
+        /// Seconds per pixel.
+        scale: f64,
+        /// Left edge in pixels.
+        offset: i64,
+        samples_per_pixel: f64,
+        offset_samples: f64,
+        max_scale: f64,
+        trig_index: i64,
+        cursors: Vec<CursorRaw>,
+        measure_valid: bool,
+        measure_channel: i32,
+        measure_sample: u64,
+    }
+
+    #[derive(Debug, Clone)]
+    struct MeasurementRaw {
+        kind: i32,
+        value: f64,
+        unit: String,
+        valid: bool,
+    }
+
+    #[derive(Debug, Clone)]
+    struct DecoderChannelRaw {
+        id: String,
+        name: String,
+        desc: String,
+        optional: bool,
+    }
+
+    #[derive(Debug, Clone)]
+    struct DecoderDescRaw {
+        id: String,
+        name: String,
+        long_name: String,
+        channels: Vec<DecoderChannelRaw>,
+        /// `SessionService::get_decoder_options`'s JSON.
+        options_json: String,
+    }
+
+    #[derive(Debug, Clone)]
+    struct KeyValue {
+        key: String,
+        value: String,
+    }
+
+    #[derive(Debug, Clone)]
+    struct ChannelBinding {
+        channel: String,
+        index: i32,
+    }
+
+    #[derive(Debug, Clone)]
+    struct RowRaw {
+        index: i32,
+        title: String,
+        count: u64,
+    }
+
+    #[derive(Debug, Clone)]
+    struct DecoderRaw {
+        instance_id: String,
+        decoder_id: String,
+        name: String,
+        running: bool,
+        progress: i32,
+        error: String,
+        missing_channels: bool,
+        rows: Vec<RowRaw>,
+    }
+
+    #[derive(Debug, Clone)]
+    struct AnnotationRaw {
+        row: i32,
+        start: u64,
+        end: u64,
+        ann_class: i32,
+        texts: Vec<String>,
+    }
+
+    #[derive(Debug, Clone)]
+    struct AnnotationPageRaw {
+        total: u64,
+        items: Vec<AnnotationRaw>,
+    }
+
+    #[derive(Debug, Clone)]
+    struct DecoderLoadRaw {
+        saved_id: String,
+        resolved_id: String,
+        instance_id: String,
+        missing_channels: bool,
+        error: String,
+    }
+
+    #[derive(Debug, Clone)]
+    struct ExportFormatRaw {
+        id: String,
+        description: String,
+        extensions: Vec<String>,
+        logic: bool,
+        analog: bool,
+    }
+
+    #[derive(Debug, Clone)]
+    struct StoreProgressRaw {
+        busy: bool,
+        written: u64,
+        total: u64,
+    }
+
     extern "Rust" {
         /// Runs the jobs Rust queued for the core thread.
         fn core_drain_jobs();
+        /// Takes an event from a core callback (any thread).
+        fn core_push_event(event: CoreEvent);
     }
 
     unsafe extern "C++" {
         include!("bridge.h");
 
-        /// Creates the QCoreApplication and initialises libsigrok,
-        /// libsigrokdecode and the session on the demo device.
+        // ---- lifecycle ----
         fn init_core(options: &CoreOptions) -> Result<()>;
-        /// Runs the core thread's event loop until `quit`.
         fn exec_core() -> i32;
-        /// Asks the core thread to call `core_drain_jobs` (any thread).
         fn wake_core();
 
+        // ---- devices ----
         fn device_list() -> Vec<DeviceEntry>;
+        fn current_device() -> DeviceDetail;
+        fn open_device(id: &str) -> Result<()>;
+        fn open_file(path: &str) -> Result<Vec<DecoderLoadRaw>>;
+
+        // ---- capture ----
+        fn capture_status() -> CaptureRaw;
+        fn start_capture(instant: bool) -> Result<()>;
+        fn stop_capture() -> Result<()>;
+        fn sample_config() -> SampleConfigRaw;
+        fn set_sample_rate(rate: u64) -> Result<()>;
+        fn set_sample_limit(limit: u64) -> Result<()>;
+        fn set_work_mode(mode: i32) -> Result<()>;
+        fn set_demo_pattern(pattern: &str) -> Result<()>;
+
+        // ---- traces ----
+        fn traces() -> Vec<TraceRaw>;
+        fn set_trace_name(index: i32, name: &str) -> Result<()>;
+        fn set_trace_enabled(index: i32, enabled: bool) -> Result<()>;
+        fn set_trace_color(index: i32, color: u32) -> Result<()>;
+
+        // ---- view state ----
+        fn view_state() -> ViewRaw;
+        fn set_view_width(width: i32);
+        fn view_zoom(steps: f64, anchor: i32);
+        fn view_fit();
+        fn view_show_region(start: u64, end: u64) -> Result<()>;
+        fn view_set_scale_offset(scale: f64, offset: i64) -> Result<()>;
+        fn add_cursor(sample: u64) -> Result<u64>;
+        fn move_cursor(key: u64, sample: u64) -> Result<()>;
+        fn remove_cursor(key: u64) -> Result<()>;
+        fn clear_cursors();
+        fn set_measure_point(channel: i32, sample: u64) -> Result<()>;
+        fn clear_measure_point();
+        fn measurements() -> Vec<MeasurementRaw>;
+
+        // ---- decoders ----
+        fn available_decoders() -> Vec<DecoderDescRaw>;
+        fn add_decoder(
+            id: &str,
+            options: Vec<KeyValue>,
+            channels: Vec<ChannelBinding>,
+            label: &str,
+        ) -> Result<String>;
+        fn remove_decoder(instance_id: &str) -> Result<()>;
+        fn decoders() -> Vec<DecoderRaw>;
+        fn annotations(
+            instance_id: &str,
+            row: i32,
+            start: u64,
+            end: u64,
+            offset: u64,
+            limit: u32,
+        ) -> Result<AnnotationPageRaw>;
+        fn load_decoders(json: &str) -> Result<Vec<DecoderLoadRaw>>;
+
+        // ---- files ----
+        fn export_formats() -> Vec<ExportFormatRaw>;
+        /// Starts saving (`save`) or exporting; the work runs on a thread
+        /// of StoreSession's.
+        fn store_start(save: bool, path: &str, format: &str) -> Result<()>;
+        /// Waits for the save or export (any thread but the core's).
+        fn store_wait();
+        fn store_progress() -> StoreProgressRaw;
+        /// Ends the save or export: its error, or `Ok`.
+        fn store_finish() -> Result<()>;
     }
 }

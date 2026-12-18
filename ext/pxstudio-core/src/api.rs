@@ -1,0 +1,335 @@
+//! The session as async Rust: each call runs on the core thread
+//! ([`crate::core::call`]) and converts the bridge's raw structs to the
+//! [`crate::model`] types. Executor-agnostic and free of NSH's runtime, so
+//! `cargo test` drives the same code the exports use.
+
+use futures_util::{FutureExt, StreamExt, future};
+
+use crate::{
+    core::{self, CoreEvent},
+    error::{PxError, PxErrorCode},
+    ffi::ffi,
+    model::*,
+};
+
+fn cxx<T>(r: Result<T, cxx::Exception>) -> Result<T, PxError> {
+    r.map_err(PxError::from)
+}
+
+// ---- devices ----
+
+/// The devices libsigrok lists.
+pub async fn devices() -> Result<Vec<DeviceInfo>, PxError> {
+    core::call(|| ffi::device_list().into_iter().map(Into::into).collect()).await
+}
+
+/// The open device, if any.
+pub async fn current_device() -> Result<Option<CurrentDevice>, PxError> {
+    core::call(|| {
+        let d = ffi::current_device();
+        (!d.id.is_empty()).then(|| d.into())
+    })
+    .await
+}
+
+/// Opens device `id` (from [`devices`]).
+pub async fn open_device(id: String) -> Result<(), PxError> {
+    core::try_call(move || cxx(ffi::open_device(&id))).await
+}
+
+/// Opens a data file as the session's device and reads it (an instant
+/// capture); restores the decoders saved in it.
+pub async fn open_file(path: String) -> Result<Vec<DecoderLoadResult>, PxError> {
+    core::try_call(move || cxx(ffi::open_file(&path)).map(|r| r.into_iter().map(Into::into).collect()))
+        .await
+}
+
+// ---- capture ----
+
+pub async fn capture_status() -> Result<CaptureStatus, PxError> {
+    core::call(|| ffi::capture_status().into()).await
+}
+
+pub async fn start_capture(instant: bool) -> Result<(), PxError> {
+    core::try_call(move || cxx(ffi::start_capture(instant))).await
+}
+
+pub async fn stop_capture() -> Result<(), PxError> {
+    core::try_call(|| cxx(ffi::stop_capture())).await
+}
+
+/// Waits for the running capture to end; its final status.
+pub async fn wait_for_capture(timeout_ms: u64) -> Result<CaptureStatus, PxError> {
+    wait_until(capture_status, |s: &CaptureStatus| !s.state.is_running(), timeout_ms).await
+}
+
+/// Waits until `done` holds of what `read` reads, reading again after each
+/// core event and every 100 ms (decoders start on a later turn of the
+/// core's loop, and not every end sends an event).
+async fn wait_until<T, F, Fut>(read: F, done: impl Fn(&T) -> bool, timeout_ms: u64) -> Result<T, PxError>
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = Result<T, PxError>>,
+{
+    let mut events = core::subscribe();
+    let started = std::time::Instant::now();
+    loop {
+        let value = read().await?;
+        if done(&value) {
+            return Ok(value);
+        }
+        if started.elapsed().as_millis() as u64 > timeout_ms {
+            return Err(PxError::new(PxErrorCode::SessionBusy, "timed out waiting for the core"));
+        }
+        let next = events.next().map(|_: Option<CoreEvent>| ());
+        future::select(Box::pin(next), Box::pin(core::delay(100))).await;
+        while events.try_recv().is_ok() {}
+    }
+}
+
+pub async fn sample_config() -> Result<SampleConfig, PxError> {
+    core::call(|| ffi::sample_config().into()).await
+}
+
+pub async fn set_sample_rate(rate: u64) -> Result<(), PxError> {
+    core::try_call(move || cxx(ffi::set_sample_rate(rate))).await
+}
+
+pub async fn set_sample_limit(limit: u64) -> Result<(), PxError> {
+    core::try_call(move || cxx(ffi::set_sample_limit(limit))).await
+}
+
+pub async fn set_work_mode(mode: WorkMode) -> Result<(), PxError> {
+    core::try_call(move || cxx(ffi::set_work_mode(mode.raw()))).await
+}
+
+pub async fn set_demo_pattern(pattern: String) -> Result<(), PxError> {
+    core::try_call(move || cxx(ffi::set_demo_pattern(&pattern))).await
+}
+
+// ---- traces ----
+
+pub async fn traces() -> Result<Vec<TraceInfo>, PxError> {
+    core::call(|| ffi::traces().into_iter().map(Into::into).collect()).await
+}
+
+/// Applies `patch` to channel `index`.
+pub async fn set_trace(index: i32, patch: TracePatch) -> Result<(), PxError> {
+    let color = patch.color.as_deref().map(parse_color).transpose()?;
+    core::try_call(move || {
+        if let Some(enabled) = patch.enabled {
+            cxx(ffi::set_trace_enabled(index, enabled))?;
+        }
+        if let Some(name) = &patch.name {
+            cxx(ffi::set_trace_name(index, name))?;
+        }
+        if let Some(color) = color {
+            cxx(ffi::set_trace_color(index, color))?;
+        }
+        Ok(())
+    })
+    .await
+}
+
+// ---- view state ----
+
+pub async fn view_state() -> Result<ViewState, PxError> {
+    core::call(|| ffi::view_state().into()).await
+}
+
+/// Changes the view on the core thread; the new view state.
+async fn change_view(
+    f: impl FnOnce() -> Result<(), cxx::Exception> + Send + 'static,
+) -> Result<ViewState, PxError> {
+    core::try_call(move || {
+        cxx(f())?;
+        Ok(ffi::view_state().into())
+    })
+    .await
+}
+
+/// The waveform's width in pixels (the UI reports it).
+pub async fn set_view_width(width: i32) -> Result<ViewState, PxError> {
+    change_view(move || {
+        ffi::set_view_width(width);
+        Ok(())
+    })
+    .await
+}
+
+/// Zooms by `steps` (positive: in) around pixel `anchor` (centre: `None`).
+pub async fn zoom(steps: f64, anchor: Option<i32>) -> Result<ViewState, PxError> {
+    if !steps.is_finite() {
+        return Err(PxError::invalid("`steps` must be a number"));
+    }
+    change_view(move || {
+        ffi::view_zoom(steps, anchor.unwrap_or(-1));
+        Ok(())
+    })
+    .await
+}
+
+/// Fits the whole capture into the width.
+pub async fn zoom_fit() -> Result<ViewState, PxError> {
+    change_view(|| {
+        ffi::view_fit();
+        Ok(())
+    })
+    .await
+}
+
+/// Shows samples `start..=end`.
+pub async fn show_region(start: u64, end: u64) -> Result<ViewState, PxError> {
+    change_view(move || ffi::view_show_region(start, end)).await
+}
+
+/// Sets the scale (seconds per pixel) and left edge (pixels).
+pub async fn set_scale_offset(scale: f64, offset: i64) -> Result<ViewState, PxError> {
+    change_view(move || ffi::view_set_scale_offset(scale, offset)).await
+}
+
+pub async fn move_cursor(key: u64, sample: u64) -> Result<ViewState, PxError> {
+    change_view(move || ffi::move_cursor(key, sample)).await
+}
+
+pub async fn remove_cursor(key: u64) -> Result<ViewState, PxError> {
+    change_view(move || ffi::remove_cursor(key)).await
+}
+
+pub async fn clear_cursors() -> Result<ViewState, PxError> {
+    change_view(|| {
+        ffi::clear_cursors();
+        Ok(())
+    })
+    .await
+}
+
+/// Measures pulses on `channel` at `sample`.
+pub async fn set_measure_point(channel: i32, sample: u64) -> Result<ViewState, PxError> {
+    change_view(move || ffi::set_measure_point(channel, sample)).await
+}
+
+pub async fn clear_measure_point() -> Result<ViewState, PxError> {
+    change_view(|| {
+        ffi::clear_measure_point();
+        Ok(())
+    })
+    .await
+}
+
+pub async fn add_cursor(sample: u64) -> Result<u64, PxError> {
+    core::try_call(move || cxx(ffi::add_cursor(sample))).await
+}
+
+pub async fn measurements() -> Result<Vec<Measurement>, PxError> {
+    core::call(|| ffi::measurements().into_iter().map(Into::into).collect()).await
+}
+
+// ---- decoders ----
+
+pub async fn available_decoders() -> Result<Vec<DecoderInfo>, PxError> {
+    core::call(|| ffi::available_decoders().into_iter().map(Into::into).collect()).await
+}
+
+/// Adds a decoder; its instance id. It decodes the data there is (and
+/// every capture after).
+pub async fn add_decoder(spec: DecoderSpec) -> Result<String, PxError> {
+    core::try_call(move || {
+        cxx(ffi::add_decoder(
+            &spec.id,
+            spec.option_pairs(),
+            spec.channel_bindings(),
+            spec.label.as_deref().unwrap_or(""),
+        ))
+    })
+    .await
+}
+
+pub async fn remove_decoder(instance_id: String) -> Result<(), PxError> {
+    core::try_call(move || cxx(ffi::remove_decoder(&instance_id))).await
+}
+
+pub async fn decoders() -> Result<Vec<DecoderState>, PxError> {
+    core::call(|| ffi::decoders().into_iter().map(Into::into).collect()).await
+}
+
+/// Waits until no decoder is running or about to run; their states.
+pub async fn wait_for_decoders(timeout_ms: u64) -> Result<Vec<DecoderState>, PxError> {
+    let settled = |list: &Vec<DecoderState>| {
+        list.iter().all(|d| !d.running && (d.progress >= 1.0 || d.error.is_some() || d.missing_channels))
+    };
+    wait_until(decoders, settled, timeout_ms).await
+}
+
+pub async fn annotations(query: AnnotationQuery) -> Result<AnnotationPage, PxError> {
+    let start = query.start.map(|s| sample_arg(s, "start")).transpose()?.unwrap_or(0);
+    let end = query.end.map(|s| sample_arg(s, "end")).transpose()?.unwrap_or(u64::MAX);
+    let offset = query.offset.map(|s| sample_arg(s, "offset")).transpose()?.unwrap_or(0);
+    let limit = query.limit.unwrap_or(1000);
+    if !(1..=10_000).contains(&limit) {
+        return Err(PxError::invalid("`limit` must be from 1 to 10000"));
+    }
+    let row = query.row.unwrap_or(-1);
+    let id = query.instance_id;
+    core::try_call(move || cxx(ffi::annotations(&id, row, start, end, offset, limit)).map(Into::into))
+        .await
+}
+
+/// Restores decoders from a session file's `decoders` JSON (PXTOOL's
+/// format, legacy ids included).
+pub async fn load_decoders(json: String) -> Result<Vec<DecoderLoadResult>, PxError> {
+    core::try_call(move || cxx(ffi::load_decoders(&json)).map(|r| r.into_iter().map(Into::into).collect()))
+        .await
+}
+
+// ---- files ----
+
+pub async fn export_formats() -> Result<Vec<ExportFormat>, PxError> {
+    core::call(|| ffi::export_formats().into_iter().map(Into::into).collect()).await
+}
+
+/// Saves (`save`) or exports to `path`; resolves when the file is written,
+/// calling `progress` (0..1) about every 100 ms meanwhile. The writing runs
+/// on StoreSession's thread and a helper thread waits for it, so neither
+/// the core thread nor the caller blocks.
+async fn store(
+    save: bool,
+    path: String,
+    format: String,
+    mut progress: impl FnMut(f64),
+) -> Result<(), PxError> {
+    core::try_call(move || cxx(ffi::store_start(save, &path, &format))).await?;
+    let (tx, rx) = futures_channel::oneshot::channel();
+    std::thread::spawn(move || {
+        ffi::store_wait();
+        let _ = tx.send(());
+    });
+    let mut rx = rx.fuse();
+    loop {
+        let tick = Box::pin(core::delay(100));
+        match future::select(&mut rx, tick).await {
+            future::Either::Left(_) => break,
+            future::Either::Right(_) => {
+                let p = core::call(ffi::store_progress).await?;
+                if p.total > 0 {
+                    progress((p.written as f64 / p.total as f64).min(1.0));
+                }
+            }
+        }
+    }
+    let result = core::try_call(|| cxx(ffi::store_finish())).await;
+    if result.is_ok() {
+        progress(1.0);
+    }
+    result
+}
+
+/// Saves the session (data and decoders) to `path` (`.dsl`).
+pub async fn save(path: String, progress: impl FnMut(f64)) -> Result<(), PxError> {
+    store(true, path, String::new(), progress).await
+}
+
+/// Exports the data to `options.path`.
+pub async fn export(options: ExportOptions, progress: impl FnMut(f64)) -> Result<(), PxError> {
+    store(false, options.path, options.format.unwrap_or_default(), progress).await
+}
