@@ -29,10 +29,18 @@ analyzer and oscilloscope capture, waveform viewing, measurement and protocol de
   Features import controls only from `src/ui/`, never from `nsh/base` or `nsh-shadcn` directly,
   and never write colors, radii or font sizes. Colors come from theme tokens (NSH default light/dark plus the app's waveform tokens).
   Every screen has a motion inventory in `DESIGN.md` before its code.
+- Redesign, don't port: PXTOOL (the DSView repo) is the reference for features and behaviour, not
+  for UI design. Where its UI is unreasonable (awkward flows, cluttered layouts, outdated controls,
+  inconsistent behaviour), redesign it with nsh-shadcn components through `src/ui/`, following the
+  NSH Design Guides, so it reads as a modern app. Record each redesign and its reason in `DESIGN.md`.
+  Core and Rust APIs expose plain data and events, not dialog- or dock-shaped calls, so the UI is
+  free to present them differently.
 - State ownership: device, session, capture, traces, viewport and cursors live in Rust;
   TSX reads them through accessors and changes them through Rust methods.
-- Look NSH APIs up in `.nsh/types` and the nsh crate sources at the pinned version (0.10);
-  never write an API by analogy with another framework.
+- Look NSH APIs up in `.nsh/types`, the nsh crate sources at the pinned version (0.10) and the
+  docs snapshot in `docs/nsh/` (start from `docs/nsh/llms.txt`); never write an API by analogy
+  with another framework. Don't use WebFetch for nsh.dev (its domain check fails) or the
+  `nsh-preview` MCP docs tool (it serves NSH 0.8, not 0.10).
 
 ## Commands
 
