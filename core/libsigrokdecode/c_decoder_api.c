@@ -10,7 +10,6 @@
 #else
 #include "libsigrokdecode-internal.h"
 #include "log.h"
-#include <Python.h>
 #define _srd_err srd_err
 #endif
 
@@ -263,13 +262,6 @@ SRD_API int c_decoder_register_output(struct srd_decoder_inst* di,
     pdo->output_type = output_type;
     pdo->di = di;
     pdo->proto_id = g_strdup(proto_id ? proto_id : "");
-
-    if (output_type == SRD_OUTPUT_PROTO) {
-        _srd_err("C decoder %s: Registering SRD_OUTPUT_PROTO output. "
-                 "This output type is for C-to-C decoder stacking only; "
-                 "upper-layer Python decoders cannot consume this output.",
-            di->c_dec_inst->name);
-    }
 
     di->pd_output = g_slist_append(di->pd_output, pdo);
 
@@ -549,7 +541,6 @@ SRD_API int c_proto(struct srd_decoder_inst *di,
                             cmd, fields, n_fields);
                     }
                 }
-                /* Python decoders receive data via the Python bridge in type_decoder.c */
             }
         }
     }

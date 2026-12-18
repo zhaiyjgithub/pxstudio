@@ -22,6 +22,7 @@
 #include "libsigrokdecode-internal.h" /* First, so we avoid a _POSIX_C_SOURCE warning. */
 #include "libsigrokdecode.h"
 #include "log.h"
+#include <assert.h>
 #include <glib.h>
 #include <inttypes.h>
 
@@ -122,42 +123,33 @@ SRD_API int srd_session_start(struct srd_session* sess, char** error)
     return ret;
 }
 
+static const char *output_type_name(unsigned int idx)
+{
+    static const char *names[] = {
+        "OUTPUT_ANN",
+        "OUTPUT_PROTO",
+        "OUTPUT_BINARY",
+        "OUTPUT_META",
+        "OUTPUT_LOGIC",
+    };
+
+    return idx < G_N_ELEMENTS(names) ? names[idx] : "(invalid)";
+}
+
 static int srd_inst_send_meta(struct srd_decoder_inst* di, int key,
     GVariant* data)
 {
-    PyObject* py_ret;
     GSList* l;
     struct srd_decoder_inst* next_di;
     int ret;
-    PyGILState_STATE gstate;
 
     if (key != SRD_CONF_SAMPLERATE)
         return SRD_OK;
 
-    if (di->is_c_inst) {
-        if (key == SRD_CONF_SAMPLERATE && data)
-            di->samplerate = g_variant_get_uint64(data);
-        if (di->c_dec_inst->metadata) {
-            di->c_dec_inst->metadata(di, key, di->samplerate);
-        }
-        for (l = di->next_di; l; l = l->next) {
-            next_di = l->data;
-            if ((ret = srd_inst_send_meta(next_di, key, data)) != SRD_OK)
-                return ret;
-        }
-        return SRD_OK;
-    }
-
-    gstate = PyGILState_Ensure();
-
-    if (PyObject_HasAttrString(di->py_inst, "metadata")) {
-        py_ret = PyObject_CallMethod(di->py_inst, "metadata", "lK",
-            (long)SRD_CONF_SAMPLERATE,
-            (unsigned long long)g_variant_get_uint64(data));
-        Py_XDECREF(py_ret);
-    }
-
-    PyGILState_Release(gstate);
+    if (data)
+        di->samplerate = g_variant_get_uint64(data);
+    if (di->c_dec_inst->metadata)
+        di->c_dec_inst->metadata(di, key, di->samplerate);
 
     for (l = di->next_di; l; l = l->next) {
         next_di = l->data;
@@ -383,8 +375,7 @@ SRD_API int srd_session_destroy(struct srd_session *sess)
  * Register/add a decoder output callback function.
  *
  * The function will be called when a protocol decoder sends output back
- * to the PD controller (except for Python objects, which only go up the
- * stack).
+ * to the PD controller.
  *
  * @param sess The output session in which to register the callback.
  *             Must not be NULL.
@@ -446,97 +437,47 @@ SRD_API int srd_session_end(struct srd_session* sess, char** error)
 {
     GSList* d;
     struct srd_decoder_inst* di;
-    PyGILState_STATE gstate;
-    PyObject* py_res;
     int ret;
 
     if (!sess || !sess->di_list) {
         return SRD_ERR;
     }
 
-    gstate = PyGILState_Ensure();
-
     for (d = sess->di_list; d; d = d->next) {
         di = d->data;
 
-        if (di->is_c_inst) {
-            di->last_samplenum = di->abs_cur_samplenum;
-            if (di->c_dec_inst->end) {
-                di->c_dec_inst->end(di);
-            }
-            if (di->next_di != NULL) {
-                ret = srd_call_sub_decoder_end(di, error);
-                if (ret != SRD_OK) {
-                    PyGILState_Release(gstate);
-                    return ret;
-                }
-            }
-            continue;
-        }
-
-        if (PyObject_HasAttrString(di->py_inst, "end")) {
-            PyObject* py_cur_samplenum = PyLong_FromUnsignedLongLong(di->abs_cur_samplenum);
-            PyObject_SetAttrString(di->py_inst, "last_samplenum", py_cur_samplenum);
-            Py_DECREF(py_cur_samplenum);
-
-            py_res = PyObject_CallMethod(di->py_inst, "end", NULL);
-
-            if (!py_res) {
-                srd_exception_catch(error, "Protocol decoder instance %s",
-                    di->inst_id);
-                PyGILState_Release(gstate);
-                return SRD_ERR_PYTHON;
-            }
-        }
+        di->last_samplenum = di->abs_cur_samplenum;
+        if (di->c_dec_inst->end)
+            di->c_dec_inst->end(di);
 
         if (di->next_di != NULL) {
             ret = srd_call_sub_decoder_end(di, error);
-            if (ret != SRD_OK) {
-                PyGILState_Release(gstate);
+            if (ret != SRD_OK)
                 return ret;
-            }
         }
     }
 
-    PyGILState_Release(gstate);
     return SRD_OK;
 }
 
 SRD_PRIV int srd_call_sub_decoder_end(struct srd_decoder_inst* di, char** error)
 {
-    assert(di && di->next_di);
-
     GSList* l;
     struct srd_decoder_inst* sub_dec;
-    PyObject* py_res;
+    int ret;
+
+    assert(di && di->next_di);
 
     for (l = di->next_di; l; l = l->next) {
         sub_dec = l->data;
 
-        if (sub_dec->is_c_inst) {
-            if (sub_dec->c_dec_inst->end) {
-                sub_dec->c_dec_inst->end(sub_dec);
-            }
-            if (sub_dec->next_di != NULL) {
-                if (srd_call_sub_decoder_end(sub_dec, error) != SRD_OK)
-                    return SRD_ERR_PYTHON;
-            }
-            continue;
-        }
-
-        if (PyObject_HasAttrString(sub_dec->py_inst, "end")) {
-            py_res = PyObject_CallMethod(sub_dec->py_inst, "end", NULL);
-
-            if (!py_res) {
-                srd_exception_catch(error, "Protocol decoder instance %s",
-                    sub_dec->inst_id);
-                return SRD_ERR_PYTHON;
-            }
-        }
+        if (sub_dec->c_dec_inst->end)
+            sub_dec->c_dec_inst->end(sub_dec);
 
         if (sub_dec->next_di != NULL) {
-            if (srd_call_sub_decoder_end(sub_dec, error) != SRD_OK)
-                return SRD_ERR_PYTHON;
+            ret = srd_call_sub_decoder_end(sub_dec, error);
+            if (ret != SRD_OK)
+                return ret;
         }
     }
 

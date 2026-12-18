@@ -26,7 +26,7 @@
 
 /** @cond PRIVATE */
 
-/* Python module search paths */
+/* Directories searched for C decoder plugins (each one's c_decoders/ too). */
 SRD_PRIV GSList *searchpaths = NULL;
 
 /* session.c */
@@ -50,7 +50,7 @@ extern SRD_PRIV int max_session_id;
  * protocol decoding functionality.
  *
  * The <a href="http://sigrok.org/wiki/Protocol_decoders">protocol decoders</a>
- * are written in Python (>= 3.0).
+ * are C plugins (shared libraries) loaded at run time; see c_decoder_api.h.
  *
  * @section sec_api API reference
  *
@@ -113,13 +113,13 @@ static int searchpath_add_xdg_dir(const char *datadir)
 	return ret;
 }
 
-static int print_searchpaths(void)
+static void print_searchpaths(void)
 {
-	PyObject *py_paths, *py_path, *py_bytes;
-	PyGILState_STATE gstate;
 	GString *s;
 	GSList *l;
-	int i;
+
+	if (!searchpaths)
+		return;
 
 	s = g_string_sized_new(500);
 	g_string_append(s, "Protocol decoder search paths:\n");
@@ -128,46 +128,14 @@ static int print_searchpaths(void)
 	s->str[s->len - 1] = '\0';
 	srd_dbg("%s", s->str);
 	g_string_free(s, TRUE);
-
-	gstate = PyGILState_Ensure();
-
-	py_paths = PySys_GetObject("path");
-	if (!py_paths)
-		goto err;
-
-	s = g_string_sized_new(500);
-	g_string_append(s, "Python system search paths:\n");
-	for (i = 0; i < PyList_Size(py_paths); i++) {
-		py_path = PyList_GetItem(py_paths, i);
-		py_bytes = PyUnicode_AsUTF8String(py_path);
-		g_string_append_printf(s, " - %s\n", PyBytes_AsString(py_bytes));
-		Py_DECREF(py_bytes);
-	}
-	s->str[s->len - 1] = '\0';
-	srd_dbg("%s", s->str);
-	g_string_free(s, TRUE);
-
-	PyGILState_Release(gstate);
-
-	return SRD_OK;
-
-err:
-	srd_err("Unable to query Python system search paths.");
-	PyGILState_Release(gstate);
-
-	return SRD_ERR_PYTHON;
 }
 
 /**
  * Initialize libsigrokdecode.
  *
- * This initializes the Python interpreter, and creates and initializes
- * a "sigrokdecode" Python module.
- *
- * Then, it searches for sigrok protocol decoders in the "decoders"
- * subdirectory of the the libsigrokdecode installation directory.
- * All decoders that are found are loaded into memory and added to an
- * internal list of decoders, which can be queried via srd_decoder_list().
+ * This records the directories to search for C decoder plugins. The
+ * plugins themselves are loaded by srd_decoder_load_all(), which adds them
+ * to an internal list of decoders that srd_decoder_list() returns.
  *
  * The caller is responsible for calling the clean-up function srd_exit(),
  * which will properly shut down libsigrokdecode and free its allocated memory.
@@ -175,12 +143,12 @@ err:
  * Multiple calls to srd_init(), without calling srd_exit() in between,
  * are not allowed.
  *
- * @param path Path to an extra directory containing protocol decoders
- *             which will be added to the Python sys.path. May be NULL.
+ * @param path Path to an extra directory whose c_decoders/ subdirectory
+ *             holds C decoder plugins. May be NULL.
  *
  * @return SRD_OK upon success, a (negative) error code otherwise.
- *         Upon Python errors, SRD_ERR_PYTHON is returned. If the decoders
- *         directory cannot be accessed, SRD_ERR_DECODERS_DIR is returned.
+ *         If the decoders directory cannot be accessed, SRD_ERR_DECODERS_DIR
+ *         is returned.
  *         If not enough memory could be allocated, SRD_ERR_MALLOC is returned.
  *
  * @since 0.1.0
@@ -201,20 +169,11 @@ SRD_API int srd_init(const char *path)
 
 	srd_dbg("Initializing libsigrokdecode.");
 
-	/* Add our own module to the list of built-in modules. */
-	PyImport_AppendInittab("sigrokdecode", PyInit_sigrokdecode);
 
-	/* The decoders live inside the app bundle on macOS. Do not let Python
-	 * mutate the signed bundle by writing bytecode cache files there. */
-	g_setenv("PYTHONDONTWRITEBYTECODE", "1", TRUE);
-
-	/* Initialize the Python interpreter. */
-    Py_InitializeEx(0); 
 
 #ifdef DECODERS_DIR
 	/* Hardcoded decoders install location, if defined. */
 	if ((ret = srd_decoder_searchpath_add(DECODERS_DIR)) != SRD_OK) {
-		Py_Finalize();
 		return ret;
 	}
 #endif 
@@ -222,8 +181,7 @@ SRD_API int srd_init(const char *path)
 	/* Path specified by the user. */
 	if (path) {
 		if ((ret = srd_decoder_searchpath_add(path)) != SRD_OK) {
-			Py_Finalize();
-			return ret;
+				return ret;
 		}
 	}
 	else{ 
@@ -234,8 +192,7 @@ SRD_API int srd_init(const char *path)
 			ret = searchpath_add_xdg_dir(sys_datadirs[i - 1]);
 			if (ret != SRD_OK)
 			{
-				Py_Finalize();
-				return ret;
+						return ret;
 			}
 		}
 
@@ -243,8 +200,7 @@ SRD_API int srd_init(const char *path)
 		ret = searchpath_add_xdg_dir(g_get_user_data_dir());
 		if (ret != SRD_OK)
 		{
-			Py_Finalize();
-			return ret;
+				return ret;
 		}
 
 		/* Environment variable overrides everything, for debugging. */
@@ -252,17 +208,11 @@ SRD_API int srd_init(const char *path)
 		{
 			if ((ret = srd_decoder_searchpath_add(env_path)) != SRD_OK)
 			{
-				Py_Finalize();
-				return ret;
+						return ret;
 			}
 		}
 	}
 
-	/* Initialize the Python GIL (this also happens to acquire it). */
-	PyEval_InitThreads();
-
-	/* Release the GIL (ignore return value, we don't need it here). */
-	PyEval_SaveThread();
 
 	max_session_id = 0;
 
@@ -280,8 +230,7 @@ static void srd_session_destroy_cb(void *arg, void *ignored)
 /**
  * Shutdown libsigrokdecode.
  *
- * This frees all the memory allocated for protocol decoders and shuts down
- * the Python interpreter.
+ * This frees all the memory allocated for sessions and protocol decoders.
  *
  * This function should only be called if there was a (successful!) invocation
  * of srd_init() before. Calling this function multiple times in a row, without
@@ -303,17 +252,6 @@ SRD_API int srd_exit(void)
 	g_slist_free_full(searchpaths, g_free);
 	searchpaths = NULL;
 
-	/*
-	 * Acquire the GIL, otherwise Py_Finalize() might have issues.
-	 * Ignore the return value, we don't need it here.
-	 */
-	if (Py_IsInitialized())
-		(void)PyGILState_Ensure();
-
-	/* Py_Finalize() returns void, any finalization errors are ignored. */
-	Py_Finalize();
-
-	/* Note: No need to release the GIL since Python is shut down now. */
 
 	max_session_id = -1;
 
@@ -325,15 +263,12 @@ SRD_API int srd_exit(void)
 /**
  * Add an additional search directory for the protocol decoders.
  *
- * The specified directory is prepended (not appended!) to Python's sys.path,
- * in order to search for sigrok protocol decoders in the specified
- * directories first, and in the generic Python module directories (and in
- * the current working directory) last. This avoids conflicts if there are
- * Python modules which have the same name as a sigrok protocol decoder in
- * sys.path or in the current working directory.
+ * The directory is prepended (not appended!), so directories added later
+ * are searched first. srd_c_decoder_load_all() looks for plugins in its
+ * c_decoders/ subdirectory (plugin directories added with
+ * srd_c_decoder_path_add() are searched as they are).
  *
- * @param path Path to the directory containing protocol decoders which shall
- *             be added to the Python sys.path, or NULL.
+ * @param path Path to a directory whose c_decoders/ holds C decoder plugins.
  *
  * @return SRD_OK upon success, a (negative) error code otherwise.
  *
@@ -343,40 +278,9 @@ SRD_API int srd_exit(void)
  */
 SRD_PRIV int srd_decoder_searchpath_add(const char *path)
 {
-	PyGILState_STATE gstate;
-
-	srd_dbg("Adding '%s' to module path.", path);
-
-	gstate = PyGILState_Ensure();
-	
-	PyObject *py_cur_path, *py_item;
-	py_cur_path = PySys_GetObject("path");
-	if (!py_cur_path)
-		goto err;
-
-	py_item = PyUnicode_FromString(path);
-	if (!py_item) {
-        srd_exception_catch(NULL, "Failed to create Unicode object");
-		goto err;
-	}
-	if (PyList_Insert(py_cur_path, 0, py_item) < 0) {
-        srd_exception_catch(NULL, "Failed to insert path element");
-		Py_DECREF(py_item);
-		goto err;
-	}
-	Py_DECREF(py_item);
-
-	PyGILState_Release(gstate);
-
-	//append the directory to search list
+	srd_dbg("Adding '%s' to the decoder search paths.", path);
 	searchpaths = g_slist_prepend(searchpaths, g_strdup(path));
-
 	return SRD_OK;
-
-err:
-	PyGILState_Release(gstate);
-
-	return SRD_ERR_PYTHON;
 }
 
 /**
@@ -396,10 +300,5 @@ SRD_API GSList *srd_searchpaths_get(void)
 	return paths;
 }
 
-//set python home directory
-SRD_API void srd_set_python_home(const wchar_t *path)
-{
-	Py_SetPythonHome((wchar_t*)path);
-}
 
 /** @} */

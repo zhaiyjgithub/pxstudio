@@ -78,7 +78,7 @@ SRD_API const char *srd_strerror(int error_code)
 		str = "internal error";
 		break;
 	case SRD_ERR_PYTHON:
-		str = "Python API error";
+		str = "Python API error (unused)";
 		break;
 	case SRD_ERR_DECODERS_DIR:
 		str = "decoders directory access error";

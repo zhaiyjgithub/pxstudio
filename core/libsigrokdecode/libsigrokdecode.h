@@ -86,7 +86,7 @@ enum srd_error_code {
   SRD_ERR_MALLOC = -2,       /**< Malloc/calloc/realloc error */
   SRD_ERR_ARG = -3,          /**< Function argument error */
   SRD_ERR_BUG = -4,          /**< Errors hinting at internal bugs */
-  SRD_ERR_PYTHON = -5,       /**< Python C API error */
+  SRD_ERR_PYTHON = -5,       /**< Unused; kept so error codes stay stable */
   SRD_ERR_DECODERS_DIR = -6, /**< Protocol decoder path invalid */
   SRD_ERR_TERM_REQ = -7,     /**< Termination requested */
 
@@ -127,10 +127,8 @@ enum srd_error_code {
 #endif
 
 /*
- * When adding an output type, don't forget to...
- *   - expose it to PDs in controller.c:PyInit_sigrokdecode()
- *   - add a check in module_sigrokdecode.c:Decoder_put()
- *   - add a debug string in type_decoder.c:OUTPUT_TYPES
+ * When adding an output type, also add its debug name to
+ * output_type_name() in session.c.
  */
 enum srd_output_type {
   SRD_OUTPUT_ANN,
@@ -288,12 +286,6 @@ struct srd_decoder {
   /** List of decoder options. */
   GSList *options;
 
-  /** Python module. */
-  void *py_mod;
-
-  /** sigrokdecode.Decoder class. */
-  void *py_dec;
-
   gboolean is_c_decoder;
   struct srd_c_decoder *c_dec;
 };
@@ -356,8 +348,6 @@ struct srd_decoder_runtime {
 struct srd_decoder_inst {
   struct srd_decoder *decoder;
   struct srd_session *sess;
-  void *py_inst;
-  void *py_pinvalues; /* is a python duple type, like (1,0,255,255)*/
   char *inst_id;
   GSList *pd_output; /* srd_pd_output* type */
   int dec_num_channels;
@@ -423,8 +413,6 @@ struct srd_decoder_inst {
   GCond handled_all_samples_cond;
   GMutex data_mutex;
 
-  char *python_proc_error;
-
   /** the task normal ends flag */
   int is_task_stop_signal;
 
@@ -441,8 +429,8 @@ struct srd_decoder_inst {
   const struct srd_decoder_runtime *runtime;
 };
 
-#define SRD_C_DECODER_API_VERSION 4
-#define SRD_C_DECODER_API_MIN_VERSION 4
+#define SRD_C_DECODER_API_VERSION 5
+#define SRD_C_DECODER_API_MIN_VERSION 5
 
 #ifdef _WIN32
 #define SRD_C_DECODER_EXPORT __declspec(dllexport)
@@ -554,7 +542,6 @@ struct srd_pd_callback {
 SRD_API int srd_init(const char *path);
 SRD_API int srd_exit(void);
 SRD_API GSList *srd_searchpaths_get(void);
-SRD_API void srd_set_python_home(const wchar_t *path);
 
 /* session.c */
 SRD_API int srd_session_new(struct srd_session **sess);

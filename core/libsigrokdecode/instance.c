@@ -236,134 +236,29 @@ static void oldpins_array_free(struct srd_decoder_inst* di)
 SRD_API int srd_inst_option_set(struct srd_decoder_inst* di,
     GHashTable* options)
 {
-    struct srd_decoder_option* sdo;
-    PyObject *py_di_options, *py_optval;
-    GVariant* value;
-    GSList* l;
-    double val_double;
-    gint64 val_int;
-    int ret;
-    const char* val_str;
-    PyGILState_STATE gstate;
+    GHashTableIter iter;
+    gpointer key, value;
 
     if (!di) {
         srd_err("Invalid decoder instance.");
         return SRD_ERR_ARG;
     }
 
-    if (di->is_c_inst) {
-        if (!di->c_options) {
-            di->c_options = g_hash_table_new_full(g_str_hash, g_str_equal,
-                g_free, (GDestroyNotify)g_variant_unref);
-        }
-        GHashTableIter iter;
-        gpointer key, value;
-        g_hash_table_iter_init(&iter, options);
-        while (g_hash_table_iter_next(&iter, &key, &value)) {
-            g_hash_table_insert(di->c_options,
-                g_strdup((const char*)key),
-                g_variant_ref((GVariant*)value));
-        }
+    if (!options)
         return SRD_OK;
+
+    if (!di->c_options) {
+        di->c_options = g_hash_table_new_full(g_str_hash, g_str_equal,
+            g_free, (GDestroyNotify)g_variant_unref);
+    }
+    g_hash_table_iter_init(&iter, options);
+    while (g_hash_table_iter_next(&iter, &key, &value)) {
+        g_hash_table_insert(di->c_options,
+            g_strdup((const char*)key),
+            g_variant_ref((GVariant*)value));
     }
 
-    gstate = PyGILState_Ensure();
-
-    if (!PyObject_HasAttrString(di->decoder->py_dec, "options")) {
-        /* Decoder has no options. */
-        PyGILState_Release(gstate);
-        if (g_hash_table_size(options) == 0) {
-            /* No options provided. */
-            return SRD_OK;
-        } else {
-            srd_err("Protocol decoder has no options.");
-            return SRD_ERR_ARG;
-        }
-        return SRD_OK;
-    }
-
-    ret = SRD_ERR_PYTHON;
-    py_optval = NULL;
-
-    /*
-     * The 'options' tuple is a class variable, but we need to
-     * change it. Changing it directly will affect the entire class,
-     * so we need to create a new object for it, and populate that
-     * instead.
-     */
-    if (!(py_di_options = PyObject_GetAttrString(di->py_inst, "options")))
-        goto err_out;
-    Py_DECREF(py_di_options);
-    py_di_options = PyDict_New();
-    PyObject_SetAttrString(di->py_inst, "options", py_di_options);
-
-    for (l = di->decoder->options; l; l = l->next) {
-        sdo = l->data;
-        value = NULL;
-        if (options) {
-            value = g_hash_table_lookup(options, sdo->id);
-        }
-        
-        if (value) {
-            /* A value was supplied for this option. */
-            if (!g_variant_type_equal(g_variant_get_type(value),
-                    g_variant_get_type(sdo->def))) {
-                srd_err("Option '%s' should have the same type "
-                        "as the default value.",
-                    sdo->id);
-                goto err_out;
-            }
-        } else {
-            /* Use default for this option. */
-            value = sdo->def;
-        }
-        if (g_variant_is_of_type(value, G_VARIANT_TYPE_STRING)) {
-            val_str = g_variant_get_string(value, NULL);
-            if (!(py_optval = PyUnicode_FromString(val_str))) {
-                /* Some UTF-8 encoding error. */
-                PyErr_Clear();
-                srd_err("Option '%s' requires a UTF-8 string value.", sdo->id);
-                goto err_out;
-            }
-        } else if (g_variant_is_of_type(value, G_VARIANT_TYPE_INT64)) {
-            val_int = g_variant_get_int64(value);
-            if (!(py_optval = PyLong_FromLongLong((long long)val_int))) {
-                /* ValueError Exception */
-                PyErr_Clear();
-                srd_err("Option '%s' has invalid integer value.", sdo->id);
-                goto err_out;
-            }
-        } else if (g_variant_is_of_type(value, G_VARIANT_TYPE_DOUBLE)) {
-            val_double = g_variant_get_double(value);
-            if (!(py_optval = PyFloat_FromDouble(val_double))) {
-                /* ValueError Exception */
-                PyErr_Clear();
-                srd_err("Option '%s' has invalid float value.",
-                    sdo->id);
-                goto err_out;
-            }
-        }
-        if (PyDict_SetItemString(py_di_options, sdo->id, py_optval) == -1)
-            goto err_out;
-        /* Not harmful even if we used the default. */
-        if (options) {
-            g_hash_table_remove(options, sdo->id);
-        }
-    }
-    if (options && g_hash_table_size(options) != 0)
-        srd_warn("Unknown options specified for '%s'", di->inst_id);
-
-    ret = SRD_OK;
-
-err_out:
-    Py_XDECREF(py_optval);
-    if (PyErr_Occurred()) {
-        srd_exception_catch(NULL, "Stray exception in srd_inst_option_set()");
-        ret = SRD_ERR_PYTHON;
-    }
-    PyGILState_Release(gstate);
-
-    return ret;
+    return SRD_OK;
 }
 
 /* Helper GComparefunc for g_slist_find_custom() in srd_inst_channel_set_all(). */
@@ -563,7 +458,6 @@ SRD_PRIV struct srd_decoder_inst* create_c_decoder_inst(struct srd_session* sess
     di->handled_all_samples = FALSE;
     di->want_wait_terminate = FALSE;
     di->decoder_state = SRD_OK;
-    di->python_proc_error = NULL;
     di->is_task_stop_signal = FALSE;
 
     di->is_c_inst = TRUE;
@@ -613,13 +507,7 @@ SRD_PRIV struct srd_decoder_inst* create_c_decoder_inst(struct srd_session* sess
 SRD_API struct srd_decoder_inst* srd_inst_new(struct srd_session* sess,
     const char* decoder_id, GHashTable* options)
 {
-    int i;
     struct srd_decoder* dec;
-    struct srd_decoder_inst* di;
-    char* inst_id;
-    PyGILState_STATE gstate;
-
-    i = 1;
 
     if (!sess)
         return NULL;
@@ -629,149 +517,34 @@ SRD_API struct srd_decoder_inst* srd_inst_new(struct srd_session* sess,
         return NULL;
     }
 
-    if (dec->is_c_decoder) {
-        return create_c_decoder_inst(sess, dec, options);
-    }
-
-    di = g_malloc0(sizeof(struct srd_decoder_inst));
-    if (di == NULL) {
-        srd_err("%s,ERROR:failed to alloc memory.", __func__);
-        return NULL;
-    }
-
-    di->decoder = dec;
-    di->sess = sess;
-
-    if (options) {
-        inst_id = g_hash_table_lookup(options, "id");
-        if (inst_id)
-            di->inst_id = g_strdup(inst_id);
-        g_hash_table_remove(options, "id");
-    }
-
-    /* Create a unique instance ID (as none was provided). */
-    if (!di->inst_id) {
-        di->inst_id = g_strdup_printf("%s-%d", decoder_id, i++);
-        while (srd_inst_find_by_id(sess, di->inst_id)) {
-            g_free(di->inst_id);
-            di->inst_id = g_strdup_printf("%s-%d", decoder_id, i++);
-        }
-    }
-
-    gstate = PyGILState_Ensure();
-
-    /*
-     * Prepare a default channel map, where samples come in the
-     * order in which the decoder class defined them.
-     */
-    di->py_pinvalues = PyTuple_New(0); /* Default to empty tuple */
-    di->dec_num_channels = g_slist_length(di->decoder->channels) + g_slist_length(di->decoder->opt_channels);
-
-    if (di->dec_num_channels > 0) {
-        di->dec_channelmap = g_malloc_n(di->dec_num_channels, sizeof(int));
-
-        if (di->dec_channelmap == NULL) {
-            PyGILState_Release(gstate);
-            srd_err("%s,ERROR:failed to alloc memory.", __func__);
-            return NULL;
-        }
-
-        for (i = 0; i < di->dec_num_channels; i++)
-            di->dec_channelmap[i] = i;
-
-        Py_DECREF(di->py_pinvalues);
-        di->py_pinvalues = PyTuple_New(di->dec_num_channels);
-    }
-
-    /* Default to the initial pins being the same as in sample 0. */
-    oldpins_array_seed(di);
-
-    /* Create a new instance of this decoder class. */
-    if (!(di->py_inst = PyObject_CallObject(dec->py_dec, NULL))) {
-        if (PyErr_Occurred())
-            srd_exception_catch(NULL, "Failed to create %s instance",
-                decoder_id);
-        goto err;
-    }
-
-    if (srd_inst_option_set(di, options) != SRD_OK) {
-        goto err;
-    }
-
-    PyGILState_Release(gstate);
-
-    di->condition_list = NULL;
-    di->match_array = 0;
-    di->abs_start_samplenum = 0;
-    di->abs_end_samplenum = 0;
-    di->inbuf = NULL;
-    di->inbuflen = 0;
-    di->abs_cur_samplenum = 0;
-    di->thread_handle = NULL;
-    di->got_new_samples = FALSE;
-    di->handled_all_samples = FALSE;
-    di->want_wait_terminate = FALSE;
-    di->decoder_state = SRD_OK;
-    di->python_proc_error = NULL;
-    di->is_task_stop_signal = FALSE;
-
-    /*
-     * Strictly speaking initialization of statically allocated
-     * condition and mutex variables (or variables allocated on the
-     * stack) is not required, but won't harm either. Explicitly
-     * running init() will better match subsequent clear() calls.
-     */
-    g_cond_init(&di->got_new_samples_cond);
-    g_cond_init(&di->handled_all_samples_cond);
-    g_mutex_init(&di->data_mutex);
-
-    /* Instance takes input from a frontend by default. */
-    sess->di_list = g_slist_append(sess->di_list, di);
-    srd_dbg("Creating new %s instance %s.", decoder_id, di->inst_id);
-
-    return di;
-
-err:
-    PyGILState_Release(gstate);
-    g_free(di->dec_channelmap);
-    g_free(di);
-    return NULL;
+    return create_c_decoder_inst(sess, dec, options);
 }
 
 static void srd_inst_join_decode_thread(struct srd_decoder_inst* di)
 {
-    if (!di)
+    if (!di || !di->thread_handle)
         return;
 
-    if (di->is_c_inst) {
-        if (!di->thread_handle)
-            return;
+    srd_dbg("%s: Joining decoder thread.", di->inst_id);
 
-        srd_dbg("%s: Joining C decoder thread.", di->inst_id);
+    srd_dbg("%s: Raising want_term, sending got_new.", di->inst_id);
+    g_mutex_lock(&di->data_mutex);
+    di->want_wait_terminate = TRUE;
+    di->is_task_stop_signal = TRUE;
+    g_cond_signal(&di->got_new_samples_cond);
+    g_mutex_unlock(&di->data_mutex);
 
-        srd_dbg("%s: Raising want_term, sending got_new.", di->inst_id);
-        g_mutex_lock(&di->data_mutex);
-        di->want_wait_terminate = TRUE;
-        di->is_task_stop_signal = TRUE;
-        g_cond_signal(&di->got_new_samples_cond);
-        g_mutex_unlock(&di->data_mutex);
+    srd_dbg("%s: Running join().", di->inst_id);
+    (void)g_thread_join(di->thread_handle);
+    srd_dbg("%s: Call to join() done.", di->inst_id);
+    di->thread_handle = NULL;
 
-        srd_dbg("%s: Running join().", di->inst_id);
-        (void)g_thread_join(di->thread_handle);
-        srd_dbg("%s: Call to join() done.", di->inst_id);
-        di->thread_handle = NULL;
-
-        g_cond_clear(&di->got_new_samples_cond);
-        g_cond_init(&di->got_new_samples_cond);
-        g_cond_clear(&di->handled_all_samples_cond);
-        g_cond_init(&di->handled_all_samples_cond);
-        g_mutex_clear(&di->data_mutex);
-        g_mutex_init(&di->data_mutex);
-    } else {
-        srd_dbg("%s: Python decoder runs synchronously, no thread to join.", di->inst_id);
-        di->want_wait_terminate = TRUE;
-        di->is_task_stop_signal = TRUE;
-    }
+    g_cond_clear(&di->got_new_samples_cond);
+    g_cond_init(&di->got_new_samples_cond);
+    g_cond_clear(&di->handled_all_samples_cond);
+    g_cond_init(&di->handled_all_samples_cond);
+    g_mutex_clear(&di->data_mutex);
+    g_mutex_init(&di->data_mutex);
 }
 
 static void srd_inst_reset_state(struct srd_decoder_inst* di)
@@ -817,14 +590,6 @@ SRD_API int srd_inst_stack(struct srd_session* sess,
 
     if (!di_bottom || !di_top) {
         srd_err("Invalid from/to instance pair.");
-        return SRD_ERR_ARG;
-    }
-
-    /* Prevent C→Python decoder stacking (Python→C is supported via decode_upper bridge) */
-    if (di_bottom->is_c_inst && !di_top->is_c_inst) {
-        srd_err("C→Python decoder stacking is not supported: "
-                "cannot stack Python decoder %s on top of C decoder %s.",
-            di_top->inst_id, di_bottom->inst_id);
         return SRD_ERR_ARG;
     }
 
@@ -979,62 +744,18 @@ SRD_API int srd_inst_initial_pins_set_all(struct srd_decoder_inst* di, GArray* i
 /** @private */
 SRD_PRIV int srd_inst_start(struct srd_decoder_inst* di, char** error)
 {
-    PyObject* py_res;
     GSList* l;
     struct srd_decoder_inst* next_di;
     int ret;
-    PyGILState_STATE gstate;
 
     srd_dbg("Calling start() of instance %s.", di->inst_id);
 
-    if (di->is_c_inst) {
-        di->first_pos = TRUE;
-        di->abs_cur_matched = FALSE;
-        di->skip_zero = FALSE;
-
-        if (di->c_dec_inst && di->c_dec_inst->start)
-            di->c_dec_inst->start(di);
-
-        for (l = di->next_di; l; l = l->next) {
-            next_di = l->data;
-            if ((ret = srd_inst_start(next_di, error)) != SRD_OK)
-                return ret;
-        }
-
-        return SRD_OK;
-    }
-
-    gstate = PyGILState_Ensure();
-
-    /* Run self.start(). */
-    if (!(py_res = PyObject_CallMethod(di->py_inst, "start", NULL))) {
-        srd_exception_catch(error, "Protocol decoder instance %s",
-            di->inst_id);
-        PyGILState_Release(gstate);
-        return SRD_ERR_PYTHON;
-    }
-    Py_DecRef(py_res);
-
-    /* first pos */
     di->first_pos = TRUE;
-
-    /* none matched */
     di->abs_cur_matched = FALSE;
-
-    /* skip zero flag */
     di->skip_zero = FALSE;
 
-    /* Set self.samplenum to 0. */
-    py_res = PyLong_FromLong(0);
-    PyObject_SetAttrString(di->py_inst, "samplenum", py_res);
-    Py_DECREF(py_res);
-
-    /* Set self.matched to 0. */
-    py_res = PyLong_FromLong(0);
-    PyObject_SetAttrString(di->py_inst, "matched", py_res);
-    Py_DECREF(py_res);
-
-    PyGILState_Release(gstate);
+    if (di->c_dec_inst && di->c_dec_inst->start)
+        di->c_dec_inst->start(di);
 
     /* Start all the PDs stacked on top of this one. */
     for (l = di->next_di; l; l = l->next) {
@@ -1375,72 +1096,6 @@ SRD_PRIV int process_samples_until_condition_match(struct srd_decoder_inst* di, 
  *
  * @return NULL if there was an error.
  */
-/**
- * Worker thread for C protocol decoders.
- *
- * @param data Pointer to the lowest-level PD's device instance.
- *             Must not be NULL.
- *
- * @return NULL.
- */
-static gpointer di_thread(gpointer data)
-{
-    PyObject* py_res;
-    struct srd_decoder_inst* di;
-    int wanted_term = 0;
-    PyGILState_STATE gstate;
-    int is_task_stop_signal = FALSE;
-
-    assert(data);
-
-    di = data;
-
-    srd_dbg("%s: Starting thread routine for decoder.", di->inst_id);
-
-    gstate = PyGILState_Ensure();
-
-    srd_dbg("%s: Calling decode().", di->inst_id);
-    py_res = PyObject_CallMethod(di->py_inst, "decode", NULL);
-    srd_dbg("%s: decode() terminated.", di->inst_id);
-
-    is_task_stop_signal = di->is_task_stop_signal;
-
-    if (py_res) {
-        di->decoder_state = SRD_ERR;
-
-        if (PyUnicode_Check(py_res)) {
-            PyObject* py_bytes = PyUnicode_AsUTF8String(py_res);
-            char* err_str = PyBytes_AsString(py_bytes);
-            srd_err("python method decode() returns an error:\n %s", err_str);
-            di->python_proc_error = g_strdup(err_str);
-        } else {
-            di->python_proc_error = g_strdup("python method decode() returns an unknown type error!");
-        }
-
-        Py_DecRef(py_res);
-    }
-
-    if (!py_res && !is_task_stop_signal) {
-        srd_exception_catch(&di->python_proc_error, "Protocol decoder instance %s: ", di->inst_id);
-    }
-
-    g_mutex_lock(&di->data_mutex);
-    wanted_term = di->want_wait_terminate;
-    di->want_wait_terminate = TRUE;
-    di->handled_all_samples = TRUE;
-    g_cond_signal(&di->handled_all_samples_cond);
-    g_mutex_unlock(&di->data_mutex);
-
-    if (!is_task_stop_signal)
-        srd_dbg("%s: decode() terminated (req %d).", di->inst_id, wanted_term);
-    (void)wanted_term;
-
-    PyErr_Clear();
-    PyGILState_Release(gstate);
-
-    return NULL;
-}
-
 static gpointer c_di_thread(gpointer data)
 {
     struct srd_decoder_inst* di;
@@ -1539,69 +1194,20 @@ SRD_PRIV int srd_inst_decode(struct srd_decoder_inst* di,
         return SRD_ERR_ARG;
     }
 
-    if (di->is_c_inst) {
-        if (di->first_pos) {
-            di->abs_cur_samplenum = abs_start_samplenum;
-        }
-
-        if (abs_start_samplenum != di->abs_cur_samplenum || abs_end_samplenum < abs_start_samplenum) {
-            return SRD_ERR_ARG;
-        }
-
-        if (!di->thread_handle) {
-            srd_dbg("No worker thread for this C decoder stack "
-                    "exists yet, creating one: %s.",
-                di->inst_id);
-            di->thread_handle = g_thread_new(di->inst_id,
-                c_di_thread, di);
-        }
-
-        g_mutex_lock(&di->data_mutex);
-        di->abs_start_samplenum = abs_start_samplenum & ~7ULL;
-        di->abs_end_samplenum = abs_end_samplenum;
-        di->inbuf = inbuf;
-        di->inbuf_const = inbuf_const;
-        di->inbuflen = inbuflen;
-        di->got_new_samples = TRUE;
-        di->handled_all_samples = FALSE;
-        g_cond_signal(&di->got_new_samples_cond);
-        g_mutex_unlock(&di->data_mutex);
-
-        g_mutex_lock(&di->data_mutex);
-        while (!di->handled_all_samples && !di->want_wait_terminate)
-            g_cond_wait(&di->handled_all_samples_cond, &di->data_mutex);
-        g_mutex_unlock(&di->data_mutex);
-
-        if (di->error_message) {
-            *error = di->error_message;
-            di->error_message = NULL;
-            return SRD_ERR_TERM_REQ;
-        }
-
-        return SRD_OK;
-    }
-
     if (di->first_pos) {
         di->abs_cur_samplenum = abs_start_samplenum;
     }
 
     if (abs_start_samplenum != di->abs_cur_samplenum || abs_end_samplenum < abs_start_samplenum) {
-        srd_dbg("Incorrect sample numbers: start=%" PRIu64 ", cur=%" PRIu64 ", end=%" PRIu64 ".", abs_start_samplenum,
-            di->abs_cur_samplenum, abs_end_samplenum);
         return SRD_ERR_ARG;
     }
 
-    srd_dbg("Decoding: abs start sample %" PRIu64 ", abs end sample %" PRIu64 " (%" PRIu64 " samples, %" PRIu64 " bytes), instance %s.",
-        abs_start_samplenum, abs_end_samplenum,
-        abs_end_samplenum - abs_start_samplenum, inbuflen, di->inst_id);
-
     if (!di->thread_handle) {
-        srd_dbg("No worker thread for this decoder stack "
+        srd_dbg("No worker thread for this C decoder stack "
                 "exists yet, creating one: %s.",
             di->inst_id);
-
         di->thread_handle = g_thread_new(di->inst_id,
-            di_thread, di);
+            c_di_thread, di);
     }
 
     g_mutex_lock(&di->data_mutex);
@@ -1620,9 +1226,9 @@ SRD_PRIV int srd_inst_decode(struct srd_decoder_inst* di,
         g_cond_wait(&di->handled_all_samples_cond, &di->data_mutex);
     g_mutex_unlock(&di->data_mutex);
 
-    if (di->python_proc_error) {
-        *error = di->python_proc_error;
-        di->python_proc_error = NULL;
+    if (di->error_message) {
+        *error = di->error_message;
+        di->error_message = NULL;
         return SRD_ERR_TERM_REQ;
     }
 
@@ -1649,8 +1255,6 @@ SRD_PRIV int srd_inst_decode(struct srd_decoder_inst* di,
  */
 SRD_PRIV int srd_inst_terminate_reset(struct srd_decoder_inst* di)
 {
-    PyGILState_STATE gstate;
-    PyObject* py_ret;
     GSList* l;
     int ret;
 
@@ -1661,18 +1265,8 @@ SRD_PRIV int srd_inst_terminate_reset(struct srd_decoder_inst* di)
     srd_inst_join_decode_thread(di);
     srd_inst_reset_state(di);
 
-    if (di->is_c_inst) {
-        if (di->c_dec_inst && di->c_dec_inst->reset)
-            di->c_dec_inst->reset(di);
-    } else {
-        gstate = PyGILState_Ensure();
-        if (PyObject_HasAttrString(di->py_inst, "reset")) {
-            srd_dbg("Calling reset() of instance %s", di->inst_id);
-            py_ret = PyObject_CallMethod(di->py_inst, "reset", NULL);
-            Py_XDECREF(py_ret);
-        }
-        PyGILState_Release(gstate);
-    }
+    if (di->c_dec_inst && di->c_dec_inst->reset)
+        di->c_dec_inst->reset(di);
 
     /* Pass the "restart" request to all stacked decoders. */
     for (l = di->next_di; l; l = l->next) {
@@ -1689,7 +1283,6 @@ SRD_PRIV void srd_inst_free(struct srd_decoder_inst* di)
 {
     GSList* l;
     struct srd_pd_output* pdo;
-    PyGILState_STATE gstate;
 
     srd_dbg("Freeing instance %s.", di->inst_id);
 
@@ -1699,28 +1292,19 @@ SRD_PRIV void srd_inst_free(struct srd_decoder_inst* di)
 
     srd_inst_reset_state(di);
 
-    if (di->is_c_inst) {
-        if (di->c_dec_inst && di->c_dec_inst->destroy)
-            di->c_dec_inst->destroy(di);
-        if (di->error_message) {
-            g_free(di->error_message);
-            di->error_message = NULL;
-        }
-        if (di->c_options) {
-            g_hash_table_destroy(di->c_options);
-            di->c_options = NULL;
-        }
-        if (di->c_pin_cache) {
-            g_free(di->c_pin_cache);
-            di->c_pin_cache = NULL;
-        }
-    } else {
-        gstate = PyGILState_Ensure();
-        Py_DecRef(di->py_inst);
-        if (di->py_pinvalues) {
-            Py_DecRef(di->py_pinvalues);
-        }
-        PyGILState_Release(gstate);
+    if (di->c_dec_inst && di->c_dec_inst->destroy)
+        di->c_dec_inst->destroy(di);
+    if (di->error_message) {
+        g_free(di->error_message);
+        di->error_message = NULL;
+    }
+    if (di->c_options) {
+        g_hash_table_destroy(di->c_options);
+        di->c_options = NULL;
+    }
+    if (di->c_pin_cache) {
+        g_free(di->c_pin_cache);
+        di->c_pin_cache = NULL;
     }
 
     g_free(di->inst_id);
