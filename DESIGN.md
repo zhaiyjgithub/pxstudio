@@ -22,7 +22,173 @@ when its screen is built.
 
 ## Redesigns
 
-None yet.
+| PXTOOL UI | Redesign | Reason |
+|---|---|---|
+| Themes `atom`, `ayu`, `*_cards` and the QSS ThemeManager | NSH's default light and dark only, following the system, with a pin to light or dark (`setColorScheme`); nsh.json adds only domain tokens | One semantic token set that every nsh-shadcn component already reads; no per-theme QSS to keep in step; decided in the design doc |
+| 55 icons drawn twice (`icons/dark`, `icons/light`), plus PNG measurement glyphs | One Lucide family from `nsh-icon-lucide`, tinted by the text color token | A themed copy of every glyph doubles the work and drifts; vector glyphs in `currentColor` follow both appearances and the density sizes |
+| Three fixed bars (`SamplingBar`, `TrigBar`, `FileBar`) of text-and-icon buttons that clip in a narrow window | One `Toolbar` of named groups; icon actions with hints that name the action and its shortcut; groups collapse into a "More" menu by priority, so Start/Stop and the sampling controls stay | The minimum window keeps the frequent actions reachable; one keyboard stop with arrow keys (WAI-ARIA toolbar) instead of a Tab stop per button |
+| `dsldial` knob for DSO settings | `NumberInput`: typed value, steps by buttons, Up/Down and Page Up/Down, unit suffix | A knob is hard to set exactly with a pointer and has no keyboard model; the spin button is screen reader friendly |
+| `protocollist` QTableView model | `DataTable`: virtualized both ways, rows paged from Rust by `rowCount` / `dataStart` / `onVisibleRowsChange`, keyboard selection, 28pt rows | A million decoded rows scroll as a small table; the view never holds the whole list |
+| `SideBar` icon strip with stacked docks | `Dock` (DockArea): tab groups the user drags, splits and docks at the edges, with the layout as saved data | The user arranges panels instead of switching one stack; layouts persist as JSON |
+| `QMenuBar` hidden behind the custom title bar on Windows | `AppMenuBar` draws the same `Menu.setApplicationMenu` definition in the app's title bar on Windows and Linux; macOS keeps the system menu bar | One menu definition, shown where each platform shows menus |
+
+## Design system (P3)
+
+Foundations live in `src/ui/` and are the only place controls come from (`src/ui/index.ts`). The Gallery
+(`src/ui/Gallery.tsx`, the dev screen's "Gallery" button, or `nsh run src/ui/Gallery.main.tsx`) shows every
+component in every variant, size and state; its appearance switch shows light and dark.
+
+Targets: desktop only (macOS, Windows, Linux), compact desktop density.
+
+### Themes and tokens
+
+The theme is NSH's default (shadcn's `neutral`) in light and dark. The app follows the system appearance and can pin
+light or dark with `setColorScheme` (the Gallery's switch; settings will persist it). nsh.json's `"theme"` overrides no
+default token; it only adds the domain tokens below. Presentation code uses token classes (`bg-wave-bg`,
+`text-warning`) or `token()`; no hex, rgb or palette class outside nsh.json.
+
+Semantic tokens (NSH default theme, not overridden):
+
+| Token | Light | Dark | Role |
+|---|---|---|---|
+| `background` / `foreground` | `oklch(1 0 0)` / `oklch(0.145 0 0)` | `oklch(0.145 0 0)` / `oklch(0.985 0 0)` | Window surface and its text |
+| `card`, `popover` (+ `-foreground`) | `oklch(1 0 0)` | `oklch(0.205 0 0)` | Grouped surfaces; popups, menus, tooltips |
+| `primary` / `primary-foreground` | `oklch(0.205 0 0)` / `oklch(0.985 0 0)` | `oklch(0.922 0 0)` / `oklch(0.205 0 0)` | The default commit of a decision area |
+| `secondary`, `muted`, `accent` | `oklch(0.97 0 0)` | `oklch(0.269 0 0)` | Quieter fills, hover washes, selected rows |
+| `muted-foreground` | `oklch(0.556 0 0)` | `oklch(0.708 0 0)` | Secondary text, units, captions |
+| `destructive` | `oklch(0.577 0.245 27.325)` | `oklch(0.704 0.191 22.216)` | Destructive actions and errors |
+| `border` / `input` | `oklch(0.922 0 0)` | `oklch(1 0 0 / 10%)` / `oklch(1 0 0 / 15%)` | Hairlines; field borders |
+| `ring` | `oklch(0.708 0 0)` | `oklch(0.556 0 0)` | Focus rings, drop and resize indicators |
+| `chart-1` … `chart-5` | `oklch(0.87 0 0)` … `oklch(0.269 0 0)` | same | Not used for waveforms (see `decode-*`) |
+| `radius` | `0.625rem` (10pt) | | nsh-shadcn's `rounded-md` etc. stay Tailwind's steps (no derived radii in the default theme) |
+
+Domain tokens (nsh.json, `src/ui/tokens.ts` types them):
+
+| Token | Light | Dark | Role |
+|---|---|---|---|
+| `wave-bg` | `oklch(0.985 0 0)` | `oklch(0.178 0 0)` | Waveform canvas, a step off `background` so the plot reads as a region |
+| `wave-grid` | `oklch(0.922 0 0)` | `oklch(1 0 0 / 10%)` | Grid lines and ruler ticks |
+| `wave-fg` | `oklch(0.269 0 0)` | `oklch(0.922 0 0)` | Default trace, axis labels |
+| `cursor` | `oklch(0.546 0.245 262.881)` | `oklch(0.707 0.165 254.624)` | Measurement cursors |
+| `trigger` | `oklch(0.646 0.222 41.116)` | `oklch(0.75 0.183 55.934)` | Trigger position and trigger marks |
+| `selection` | `oklch(0.623 0.214 259.815 / 16%)` | `oklch(0.707 0.165 254.624 / 20%)` | Selected time range (translucent) |
+| `decode-1` … `decode-8` | blue, emerald, amber, violet, rose, cyan, lime, fuchsia at L≈0.54–0.67 | the same hues at L≈0.70–0.84 | Decoder annotation colors, in order (`decodeToken(i)`) |
+| `warning` | `oklch(0.666 0.179 58.318)` | `oklch(0.828 0.189 84.429)` | Warnings only (with an icon or text, never color alone) |
+| `success` | `oklch(0.627 0.194 149.214)` | `oklch(0.792 0.209 151.711)` | Success only |
+
+The renderer's palette is `wavePalette()` from `src/ui/tokens.ts`: `token()` values as `#rrggbbaa`, reactive to the
+theme and the appearance. Channel colors are user data in the trace model, not tokens.
+
+### Density
+
+| Thing | Size |
+|---|---|
+| Controls (`size`) | `sm` 24pt, `md` 28pt (default), `lg` 32pt: height, padding, text and icon change together |
+| Icon buttons | Squares of the control height |
+| Table and list rows | 28pt, 14pt text, tabular numerals |
+| Icons | `sm` 14pt (in `sm` controls and dense rows), `md` 16pt |
+| Text | `text-xs` 12 (metadata, units), `text-sm` 14 (body, controls), `text-base` 16 (section titles), `text-xl` (window title) |
+| Numbers | `tabular-nums`; monospace only for hex data and identifiers |
+
+nsh-shadcn's own sizes are 24/32/36/40pt. `Button`, `IconButton`, `Input`, `NumberInput`, `Toolbar` and `DataTable`
+take the app's scale; the re-exported nsh-shadcn controls keep shadcn's (`Select size="sm"`, `Switch`, `Tabs`,
+`ToggleGroup size="sm"` are 32pt) until a feature needs them at 28pt, when they get a `ui` wrapper as `Button` has.
+
+### Icons
+
+- One family: Lucide 1.43.0 from the `nsh-icon-lucide` nshm (ISC), drawn by `nsh-icon` in the text color.
+- `src/ui/icons.ts` lists the icons the app uses (only those reach the bundle); features write
+  `<Icon name="zoom-in" />` or pass `icon="zoom-in"` to `Button`/`IconButton`/`Toolbar` actions. Add a glyph there first.
+- The `ui` wrappers never pass nsh-shadcn's own `icon` prop, so every icon the app chooses comes from one source.
+  Glyphs nsh-shadcn draws inside its components (a Select's chevron, a Checkbox's check, a Dialog's close) stay
+  nsh-shadcn's; they are the same Lucide drawings.
+- Icon-only controls always have a label (their screen reader name) and a hint with the shortcut.
+- Logic-analyzer glyphs: start `play`, stop `square`, single `step-forward`, repeat `repeat`, cursor `crosshair`,
+  measure `ruler`, trigger `flag-triangle-right`, glitch filter `funnel`, search `search`, open `folder-open`,
+  export `download`, zoom `zoom-in` / `zoom-out`, fit `maximize-2`.
+
+### Motion tokens
+
+Defined once in `src/ui/motion.ts`:
+
+| Token | ms | For | Class set |
+|---|---|---|---|
+| `instant` | 120 | Hover washes, color changes | `motionClass.wash` (ease-out) |
+| `fast` | 180 | Presses, control states | `motionClass.press` (soft settle `cubic-bezier(0.22,1,0.36,1)`), `motionClass.state` |
+| `base` | 240 | Moving into place, glyph swaps, popups leaving | `motionClass.move` (ease-in-out) |
+| `slow` | 360 | Reveals: menus and dialogs opening | `motionClass.reveal` (ease-out) |
+
+Distances 4 / 8 / 16pt; press scale 0.97 (buttons) and 0.95 (icon buttons). Every class set ends in
+`motion-reduce:transition-none` and presses in `motion-reduce:active:scale-100`; code that animates values uses
+`ms(token)`, which is 0 under reduced motion.
+
+### Motion inventory: gap components and the Gallery
+
+| Change | Motion | Reduced motion |
+|---|---|---|
+| Button / IconButton hover | Wash in, `instant` via shadcn's `transition-all` at `fast` timing | Instant |
+| Button / IconButton press | Scale 0.97 / 0.95 on the soft settle, `fast` | No scale |
+| Toolbar action hover and press | `accent` wash, scale 0.95, `fast` | Instant, no scale |
+| Toolbar toggle on/off | `accent` fill fades, `fast` | Instant |
+| Toolbar Start ↔ Stop glyph | Glyph replaced in place (no swap yet; P5 adds the shrink/fade swap, `base`, with the capture state) | Instant |
+| Toolbar groups collapse into More | No motion: it follows a window resize, which moves every frame | Same |
+| More menu, DropdownMenu, Select, Popover open/close | nsh-shadcn's popup transition: fade, 95% scale and 8pt slide from the trigger, 150ms (shadcn's) | NSH skips it |
+| AppMenuBar menus | NSH's menu popup (MenuBar takes classes only, no starting/ending styles) | Same |
+| NumberInput step buttons hover/press | `accent` / `muted` wash, `instant` | Instant |
+| NumberInput focus | Ring and border color, `instant` | Instant |
+| DataTable row hover | `muted/50` wash, `instant` | Instant |
+| DataTable selection and paging | No motion: rows are reused cells and data that changes on every scroll step | Same |
+| Dock tab hover and selection | Text color and fill, `instant` | Instant |
+| Dock handle hover / drag | Hairline turns `ring`, `instant`; drags follow the pointer 1:1 | Same, no transition |
+| Dock drop indicator and tab insertion line | NSH's native easing between targets | NSH snaps |
+| Dialog / AlertDialog | nsh-shadcn's modal transition (fade and zoom) | NSH skips it |
+| Toast | Sonner's slide from the bottom-right edge | NSH skips it |
+| Gallery section change | Content swaps (sibling sections, no slide); Tabs selection is nsh-shadcn's | Same |
+| Gallery appearance switch | Tokens switch natively, no cross-fade | Same |
+
+Verified in headless tests (states, not the animation curves); the curves need the running app (see the review
+notes below).
+
+### Decisions and departures from the design doc (§6.3)
+
+- Icons come from `nsh-icon-lucide` instead of SVG files copied into `src/ui/icons/`: same Lucide drawings, no
+  files to keep, and only the imported glyphs are bundled.
+- `Toolbar` actions are nsh/base `Button` / `Toggle` drawn with nsh-shadcn's ghost button classes, not nsh-shadcn
+  `Button`s inside a `ButtonGroup`: nsh-shadcn's `Button` is a view with a button role, not an nsh/base `Button`, so
+  nsh/base's `Toolbar` does not treat it as an item and the arrow keys skip it. Group separators are
+  `ToolbarSeparator` hairlines. `ButtonGroup` stays exported for joined segments (zoom out / fit / zoom in).
+- Overflow is by group, not by item: a group's actions belong together, and groups with their own controls
+  (sample rate) never collapse.
+- `DataTable`'s paging API in 0.10 is `rowCount` + `data` + `dataStart` + `onVisibleRowsChange({ range })` (as the
+  design doc assumed); a million rows are tested with keyboard End.
+- The Gallery shows one appearance at a time with a switch (NSH has no per-subtree appearance); screenshots are taken
+  per appearance.
+- The runtime text-size tokens of §6.3 (`text-body`, `control-h`, `icon` with `setTheme`) are not added: the theme
+  adds only domain tokens for now. They can be added when settings get a text-size option.
+- The design doc's popup motion (`slow` in, `base` out, 8pt) differs from nsh-shadcn's 150ms popups; the app keeps
+  nsh-shadcn's for its own popups rather than restyling every popup, and uses its tokens for the controls it owns.
+- `Menu.setApplicationMenu` is set by the shell (P5); the Gallery's Menus section sets a sample menu while it shows.
+
+### Known issues found in P3
+
+- nsh-shadcn 0.1.3 `Button` is `view().role(Button).on_press(..)`, not `nsh_base::button()`: inside an nsh/base
+  `Toolbar` it is not an item (Tab reaches it, the arrows do not move to the next), and it has no `selected` /
+  `expanded` / `busy` states. Repro: an nsh/base `Toolbar` with two nsh-shadcn `Button`s; Tab, Right, Space presses
+  the first. Upstream candidate: build `Button` on `nsh_base::button()`.
+- nsh-shadcn 0.1.3 `DropdownMenuTrigger` has no accessibility role and reports no expanded state, open or closed
+  (`app.accessibility("Menu")` is `{ name: "Menu" }`). The app's More button sets `role="button"`.
+- nsh-shadcn's Button sizes are 24/32/36/40pt; the app's 28pt `md` is a class override in `ui/Button.tsx`.
+- NSH 0.10 (debug builds): an nsh/base `Toolbar` with nsh/base `Button`s logs "a signal was written in a component
+  body" twice when it mounts, with no app code writing signals (repro: `<Toolbar><Button/><Button/></Toolbar>` in a
+  window). DockArea and MenuBar log the same. Harmless in release; worth an issue upstream.
+- NSH has no body text color and nsh-shadcn's outline/ghost Button, Toggle labels and `EmptyTitle` set none, so they
+  inherit black in dark mode. Every window root sets `bg-background text-foreground` (App, Gallery, the test
+  Fixture); the P5 shell must too.
+- nsh-shadcn `PopoverTrigger` / `DropdownMenuTrigger` render a 32pt outline button; in the app's density they take
+  `h-7 px-2.5` so they line up with the 28pt `md` controls.
+
+Screenshots: `nsh test --target macos src/ui/Gallery.screenshots.test.tsx` writes
+`.nsh/screenshots/gallery-<section>-<light|dark>.png` (it skips quietly in headless runs).
 
 ## Bridge surface (P2)
 

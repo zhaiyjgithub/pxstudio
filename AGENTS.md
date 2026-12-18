@@ -25,7 +25,8 @@ analyzer and oscilloscope capture, waveform viewing, measurement and protocol de
 - NSH: follow the `nsh` and `nsh-design-guides` skills. The component library is
   [nsh-shadcn](https://github.com/caoxing9/nsh-shadcn) (`nsh add nsh-shadcn`). `src/ui/` re-exports
   the nsh-shadcn components the app uses and fills its gaps from `nsh/base` (DockArea, virtualized
-  DataTable, title-bar MenuBar, NumberInput, extra Lucide icons) with shadcn tokens and classes.
+  DataTable, title-bar MenuBar, NumberInput, Toolbar) with shadcn tokens and classes. Icons are Lucide from the
+  `nsh-icon-lucide` nshm, listed in `src/ui/icons.ts` and drawn through `src/ui`'s `Icon` (never imported directly).
   Features import controls only from `src/ui/`, never from `nsh/base` or `nsh-shadcn` directly,
   and never write colors, radii or font sizes. Colors come from theme tokens (NSH default light/dark plus the app's waveform tokens).
   Every screen has a motion inventory in `DESIGN.md` before its code.
