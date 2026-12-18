@@ -25,24 +25,20 @@
 #include <libsigrokdecode.h>
 #include <QDir>
 #include <QCoreApplication>
-#include <QWidget>
 #include <string>
 #include <assert.h>
 #include "sigsession.h"
 #include "api/iapp_service.h"
 #include "api/app_service.h"
-#include "api/mcp_transport.h"
 #include "api/rpc_dispatcher.h"
 #include "dsvdef.h"
 #include "config/appconfig.h"
 #include "log.h"
 #include "utility/path.h"
 #include "utility/encoding.h"
-#include "c_decoder_registry.h"
 
 AppControl::AppControl()
 {
-    _topWindow = NULL; 
     _session = new pv::SigSession();
 }
 
@@ -118,25 +114,6 @@ bool AppControl::Init()
         return false;
     }
 
-    // Two-tier C decoder loading:
-    //   1) Bundled decoders shipped inside the app (always loaded first).
-    //      On macOS: <App>.app/Contents/Resources/share/PXTOOL/cdecoders/.
-    //   2) User-installed decoders in the writable data directory
-    //      (~/Library/Application Support/.../cdecoders on macOS, etc.).
-    //      Any ID present here is skipped because the bundled one already
-    //      registered it — but a user may add new IDs the app didn't ship.
-    QString bundled_cdir = GetBundledCDecodeDir();
-    if (!bundled_cdir.isEmpty()) {
-        std::string s = pv::path::ConvertPath(bundled_cdir);
-        dsv_info("Loading bundled C decoders from: %s", s.c_str());
-        pv::cdecoders::CDecoderRegistry::instance().load_c_decoders(s);
-    }
-
-    QString cdir = GetCDecodeDir();
-    std::string cdir_str = pv::path::ConvertPath(cdir);
-    dsv_info("Loading user C decoders from: %s", cdir_str.c_str());
-    pv::cdecoders::CDecoderRegistry::instance().load_c_decoders(cdir_str);
-
     return true;
 }
 
@@ -145,19 +122,14 @@ bool AppControl::Start()
     _session->Open();
     _app_service = new pv::api::AppService(this);
     _app_service->initialize();
+    // The MCP transport (HTTP/SSE) lives in the Rust host; it feeds
+    // JSON-RPC requests to this dispatcher.
     _rpc_dispatcher = new pv::api::RpcDispatcher(_app_service);
-    _mcp_transport = new pv::api::McpTransport(_rpc_dispatcher, 10110);
-    _mcp_transport->start();
     return true;
 }
 
  void AppControl::Stop()
  {
-    if (_mcp_transport) {
-        _mcp_transport->stop();
-        delete _mcp_transport;
-        _mcp_transport = nullptr;
-    }
     delete _rpc_dispatcher;
     _rpc_dispatcher = nullptr;
     if (_app_service) {
@@ -170,20 +142,10 @@ bool AppControl::Start()
 
 void AppControl::UnInit()
 {
-    pv::cdecoders::CDecoderRegistry::instance().unload_all();
-
     // Destroy libsigrokdecode
     srd_exit();
 
     _session->uninit();
-}
-
-bool AppControl::TopWindowIsMaximized()
-{
-    if (_topWindow != NULL){
-        return _topWindow->isMaximized();
-    }
-    return false;
 }
 
 pv::api::IAppService* AppControl::GetAppService()

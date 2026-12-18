@@ -35,7 +35,6 @@
 #include "decode/row.h" 
 #include "../data/signaldata.h"
 #include "decode/decoderstatus.h"
-#include "c_decoder_registry.h"
  
 
 namespace DecoderStackTest {
@@ -79,13 +78,6 @@ private:
 	static const int64_t DecodeChunkLength;
 	static const unsigned int DecodeNotifyPeriod;
     static const uint64_t MaxChunkSize = 1024 * 16;
-    // libsigrokdecode's global `sessions` list has no internal locking.
-    // Running multiple srd_sessions concurrently causes data races inside
-    // srd_inst_find_by_obj() (the "performance shortcut" reads sessions->data
-    // without any lock). Serialise all Python-decoder execute_decode_stack()
-    // calls with this mutex. C-decoder paths bypass libsigrokdecode entirely
-    // and are not affected.
-    static std::mutex s_srd_session_mutex;
 
 public:
     enum decode_state {
@@ -207,19 +199,12 @@ public:
         return _task_active.exchange(false);
     }
 
-    inline void set_use_c_decoder(bool use_c) { _use_c_decoder = use_c; }
-    inline bool use_c_decoder() const { return _use_c_decoder; }
-
 public:
-    // Called from c_put_annotation_cb (free function in pv::data namespace)
     static void annotation_callback(srd_proto_data *pdata, void *self);
 
 private:
     void decode_data(const uint64_t decode_start, const uint64_t decode_end, srd_session *const session);
 	void execute_decode_stack();
-    void execute_c_decode_stack();
-    void execute_c_decode_stack_batch(CDecoderDef *c_def);
-    void execute_c_decode_stack_streaming(CDecoderDef *c_def);
     void do_decode_work();
     void join_own_thread();
   
@@ -258,8 +243,6 @@ private:
     int             _progress;
     bool            _is_decoding;
     uint64_t        _result_count;
-
-    std::atomic<bool> _use_c_decoder{false};
 
 	friend class DecoderStackTest::TwoDecoderStack;
 };

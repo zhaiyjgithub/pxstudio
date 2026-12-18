@@ -1648,7 +1648,7 @@ Result<uint64_t> SessionService::find_pattern(
 std::vector<DecoderDescriptor> SessionService::get_available_decoders() const {
     std::vector<DecoderDescriptor> result;
 
-    // Python decoders
+    // C decoders (libsigrokdecode runs C plugins only)
     const GSList *decoders = srd_decoder_list();
     for (const GSList *l = decoders; l; l = l->next) {
         auto *dec = static_cast<srd_decoder *>(l->data);

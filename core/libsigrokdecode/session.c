@@ -76,9 +76,9 @@ SRD_API int srd_session_new(struct srd_session** sess)
         return SRD_ERR;
     }
 
-    se->session_id = ++max_session_id;
-
+    /* Decoder stacks create sessions from their own threads. */
     g_rw_lock_writer_lock(&sessions_rwlock);
+    se->session_id = ++max_session_id;
     sessions = g_slist_append(sessions, se);
     g_rw_lock_writer_unlock(&sessions_rwlock);
 
