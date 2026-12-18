@@ -26,7 +26,6 @@ extern "C" {
 }
 
 #include "sigsession.h"
-#include "mainwindow.h"
 
 #include "data/analogsnapshot.h"
 #include "data/dsosnapshot.h"
@@ -38,14 +37,13 @@ extern "C" {
 #include "data/mathstack.h"
 #include "data/spillmanager.h"
 
-#include "view/analogsignal.h"
-#include "view/dsosignal.h"
-#include "view/logicsignal.h"
-#include "view/groupsignal.h"
-#include "view/decodetrace.h"
-#include "view/spectrumtrace.h"
-#include "view/lissajoustrace.h"
-#include "view/mathtrace.h"
+#include "model/analogsignal.h"
+#include "model/dsosignal.h"
+#include "model/logicsignal.h"
+#include "model/decodetrace.h"
+#include "model/spectrumtrace.h"
+#include "model/lissajoustrace.h"
+#include "model/mathtrace.h"
 
 #include <assert.h>
 #include <stdexcept>
@@ -58,7 +56,6 @@ extern "C" {
 #include "log.h"
 #include "config/appconfig.h"
 #include "utility/path.h"
-#include "ui/msgbox.h"
 #include <QStandardPaths>
 
 namespace pv
@@ -82,6 +79,7 @@ namespace pv
     SigSession *SigSession::_session = NULL;
 
     SigSession::SigSession()
+        : _view_state(this)
     {
         // TODO: This should not be necessary
         _session = this; 
@@ -121,6 +119,7 @@ namespace pv
         _math_trace = NULL;
         _bClose = false;
         _callback = NULL;
+        _message_sink = NULL;
         _work_time_id = 0;
         _capture_times = 0;
         _confirm_store_time_id = 0;
@@ -137,6 +136,7 @@ namespace pv
     }
 
     SigSession::SigSession(SigSession &o)
+        : _view_state(this)
     {
         (void)o;
     }
@@ -318,7 +318,7 @@ namespace pv
         {
             QString strMsg = QObject::tr("Device is busy!");
             if (old_dev != NULL_HANDLE)
-                MsgBox::Show(strMsg);
+                post_message(MSG_LEVEL_ERROR, strMsg);
             else
                 _callback->delay_prop_msg(strMsg);
             return false;
@@ -444,7 +444,7 @@ namespace pv
         { 
             for(auto s : _signals){
                 if (s->get_type() == SR_CHANNEL_DSO){
-                    view::DsoSignal *ch = (view::DsoSignal*)s;
+                    model::DsoSignal *ch = (model::DsoSignal*)s;
                     uint64_t k = ch->get_vDial()->get_value();
                     _capture_data->get_dso()->set_measure_voltage_factor(k, ch->get_index()); 
                     _capture_data->get_dso()->set_data_scale(ch->get_scale(), ch->get_index());                                                 
@@ -524,19 +524,15 @@ namespace pv
             }
         }   
 
-        // Signal visual state requires an attached waveform view. Headless
-        // import/export sessions still need to acquire their data without it.
         for (auto s : _signals)
         {
-            if (!s->get_view())
-                continue;
             if (s->signal_type() == SR_CHANNEL_DSO){
-                auto sig = (view::DsoSignal*)s;
+                auto sig = (model::DsoSignal*)s;
                 sig->set_zero_ratio(sig->get_zero_ratio());
                 sig->set_stop_scale(1);
             }
             else if (s->signal_type() == SR_CHANNEL_ANALOG){
-                auto sig = (view::AnalogSignal*)s;
+                auto sig = (model::AnalogSignal*)s;
                 sig->set_zero_ratio(sig->get_zero_ratio());
             }
         }
@@ -702,7 +698,7 @@ namespace pv
         if (_device_agent.have_enabled_channel() == false)
         {
             QString err_str(QObject::tr("No channels enabled!"));
-            MsgBox::Show(err_str);
+            post_message(MSG_LEVEL_ERROR, err_str);
             return false;
         }
         
@@ -722,7 +718,7 @@ namespace pv
             // reset measure of dso signal
             for (auto s : _signals){ 
                 if (s->signal_type() == SR_CHANNEL_DSO){
-                    view::DsoSignal *dsoSig = (view::DsoSignal*)s;
+                    model::DsoSignal *dsoSig = (model::DsoSignal*)s;
                     dsoSig->set_mValid(false);
                 }
             }   
@@ -916,14 +912,14 @@ namespace pv
         return false;
     }
 
-    std::vector<view::Signal *> &SigSession::get_signals()
+    std::vector<model::Signal *> &SigSession::get_signals()
     {
         return _signals;
     } 
 
-    std::vector<view::Signal*> SigSession::decoder_input_signals() const
+    std::vector<model::Signal*> SigSession::decoder_input_signals() const
     {
-        std::vector<view::Signal*> result;
+        std::vector<model::Signal*> result;
         for (auto *signal : _signals) {
             if (signal->signal_type() == SR_CHANNEL_LOGIC && signal->enabled())
                 result.push_back(signal);
@@ -961,7 +957,7 @@ namespace pv
             assert(false);
         }
 
-        std::vector<view::Signal *> sigs;
+        std::vector<model::Signal *> sigs;
         unsigned int logic_probe_count = 0;
         unsigned int dso_probe_count = 0;
         unsigned int analog_probe_count = 0;
@@ -1015,20 +1011,20 @@ namespace pv
             {
             case SR_CHANNEL_LOGIC:
                 if (probe->enabled){
-                    view::Signal *signal = new view::LogicSignal(_view_data->get_logic(), probe);
+                    model::Signal *signal = new model::LogicSignal(this, _view_data->get_logic(), probe);
                     sigs.push_back(signal);
                 }
                 break;
 
             case SR_CHANNEL_DSO:{
-                    view::Signal *signal = new view::DsoSignal(_view_data->get_dso(), probe);
+                    model::Signal *signal = new model::DsoSignal(this, _view_data->get_dso(), probe);
                     sigs.push_back(signal);
                 }
                 break;
 
             case SR_CHANNEL_ANALOG:
                 if (probe->enabled){
-                    view::Signal *signal = new view::AnalogSignal(_view_data->get_analog(), probe);
+                    model::Signal *signal = new model::AnalogSignal(this, _view_data->get_analog(), probe);
                     sigs.push_back(signal);
                 }
                 break;
@@ -1036,7 +1032,7 @@ namespace pv
         }
  
         clear_signals();
-        std::vector<view::Signal *>().swap(_signals);
+        std::vector<model::Signal *>().swap(_signals);
         _signals = sigs;
         make_channels_view_index();
 
@@ -1110,8 +1106,7 @@ namespace pv
             }
         }
         if (!signal_exists) {
-            _signals.push_back(new view::LogicSignal(
-                derived.snapshot.get(), derived.channel));
+            _signals.push_back(new model::LogicSignal(this, derived.snapshot.get(), derived.channel));
             make_channels_view_index();
         }
         return true;
@@ -1171,8 +1166,8 @@ namespace pv
         if (_is_working)
             return;
 
-        std::vector<view::Signal *> sigs;
-        view::Signal *signal = NULL;
+        std::vector<model::Signal *> sigs;
+        model::Signal *signal = NULL;
         int logic_chan_num = 0;
         int dso_chan_num = 0; 
         int start_view_dex = -1;
@@ -1207,8 +1202,8 @@ namespace pv
                         if ((*i)->get_index() == probe->index)
                         {                            
                             if ((*i)->signal_type() == SR_CHANNEL_LOGIC){
-                                view::LogicSignal *logicSig = (view::LogicSignal*)(*i);
-                                signal = new view::LogicSignal(logicSig, _view_data->get_logic(), probe);
+                                model::LogicSignal *logicSig = (model::LogicSignal*)(*i);
+                                signal = new model::LogicSignal(logicSig, _view_data->get_logic(), probe);
                                 if (logicSig->get_view_index() < start_view_dex || start_view_dex == -1)
                                     start_view_dex = logicSig->get_view_index();
                             }
@@ -1220,7 +1215,7 @@ namespace pv
 
                     if (signal == NULL)
                     {
-                        signal = new view::LogicSignal(_view_data->get_logic(), probe);
+                        signal = new model::LogicSignal(this, _view_data->get_logic(), probe);
                     }
                 }
                 break;
@@ -1236,8 +1231,8 @@ namespace pv
                         if ((*i)->get_index() == probe->index)
                         {
                             if ((*i)->signal_type() == SR_CHANNEL_ANALOG){
-                                view::AnalogSignal *analogSig = (view::AnalogSignal*)(*i);
-                                signal = new view::AnalogSignal(analogSig, _view_data->get_analog(), probe);
+                                model::AnalogSignal *analogSig = (model::AnalogSignal*)(*i);
+                                signal = new model::AnalogSignal(analogSig, _view_data->get_analog(), probe);
                             }                               
                             break;
                         }
@@ -1245,7 +1240,7 @@ namespace pv
                     }
                     if (signal == NULL)
                     {
-                        signal = new view::AnalogSignal(_view_data->get_analog(), probe);
+                        signal = new model::AnalogSignal(this, _view_data->get_analog(), probe);
                     }
                 }
                 break;
@@ -1263,7 +1258,7 @@ namespace pv
 
             dsv_info("SigSession::reload(), clear signals");
             clear_signals();
-            std::vector<view::Signal *>().swap(_signals);
+            std::vector<model::Signal *>().swap(_signals);
             _signals = sigs;
             make_channels_view_index(start_view_dex);
 
@@ -1505,8 +1500,8 @@ namespace pv
             for (auto s : _signals)
             { 
                 if (s->signal_type() == SR_CHANNEL_DSO){   
-                    view::DsoSignal *dsoSig = (view::DsoSignal*)s;
-                    dsoSig->set_scale(dsoSig->get_view_rect().height()); 
+                    model::DsoSignal *dsoSig = (model::DsoSignal*)s;
+                    dsoSig->update_scale();
                 }
             }
 
@@ -1526,8 +1521,9 @@ namespace pv
         for (auto s : _signals)
         { 
             if (s->signal_type() == SR_CHANNEL_DSO && (s->enabled())){
-                view::DsoSignal *dsoSig = (view::DsoSignal*)s;
-                dsoSig->paint_prepare();
+                // Formerly done in DsoSignal::paint_prepare() by the view.
+                model::DsoSignal *dsoSig = (model::DsoSignal*)s;
+                dsoSig->prepare_frame();
             }                
         }
 
@@ -1595,15 +1591,6 @@ namespace pv
         bool accepted = false;
         if (_capture_data->get_analog()->last_ended())
         {
-            // reset scale of analog signal
-            for (auto s : _signals)
-            { 
-                if (s->signal_type() == SR_CHANNEL_ANALOG){   
-                    view::AnalogSignal *analogSig = (view::AnalogSignal*)s;
-                    analogSig->set_scale(analogSig->get_totalHeight());
-                }
-            }
-
             // first payload
             accepted = _capture_data->get_analog()->first_payload(
                 compatible, _device_agent.get_sample_limit(),
@@ -1794,7 +1781,7 @@ namespace pv
     }
 
     bool SigSession::add_decoder(srd_decoder *const dec, bool silent, DecoderStatus *dstatus,
-                                 std::list<pv::data::decode::Decoder *> &sub_decoders, view::Trace* &out_trace)
+                                 std::list<pv::data::decode::Decoder *> &sub_decoders, model::Trace* &out_trace)
     {
         if (dec == NULL)
         {
@@ -1829,7 +1816,7 @@ namespace pv
             decoder_stack->stack().front()->set_probes(probes);
 
             // Create the decode signal
-            view::DecodeTrace *trace = new view::DecodeTrace(this, decoder_stack, _decode_traces.size());
+            model::DecodeTrace *trace = new model::DecodeTrace(this, decoder_stack, _decode_traces.size());
             assert(trace);
 
             // add sub decoder
@@ -1848,31 +1835,26 @@ namespace pv
 
             sub_decoders.clear();
 
-            // set view early for decode start/end region setting
-            for (auto s : _signals)
-            {
-                if (s->get_view())
-                {
-                    trace->set_view(s->get_view());
-                    break;
-                }
-            }
+            // Redraw whenever the decoder produces annotations.
+            QObject::connect(decoder_stack, &data::DecoderStack::new_decode_data,
+                             decoder_stack, [this]() { data_updated(); },
+                             Qt::QueuedConnection);
 
-            if (silent)
-            {
-                ret = true;
-            }
-            else if (trace->create_popup(true))
-            {
-                ret = true;
-            }
+            // The old flow opened a modal options dialog here. The core takes
+            // the decoder as configured by the caller (options already set on
+            // the stack) and only refuses to start decoding while a required
+            // channel is unassigned; the UI reads that state and asks for it.
+            bool missing_channels = false;
+            if (!silent)
+                trace->apply_options(&missing_channels);
+            ret = true;
 
             if (ret)
             {
                 _decode_traces.push_back(trace);
 
                 // add decode task from ui
-                if (!silent && have_view_data())
+                if (!silent && !missing_channels && have_view_data())
                 {
                     add_decode_task(trace);
                 }
@@ -1938,7 +1920,11 @@ namespace pv
     {
         auto trace = get_decoder_trace(index);
 
-        if (trace && trace->create_popup(false))
+        bool missing_channels = true;
+        if (trace)
+            trace->apply_options(&missing_channels);
+
+        if (trace && !missing_channels)
         {
             remove_decode_task(trace); // remove old task
             trace->decoder()->clear();
@@ -1973,7 +1959,7 @@ namespace pv
                 if (iter == _spectrum_traces.end())
                 {
                     auto spectrum_stack = new data::SpectrumStack(this, s->get_index());
-                    auto spectrum_trace = new view::SpectrumTrace(this, spectrum_stack, s->get_index());
+                    auto spectrum_trace = new model::SpectrumTrace(this, spectrum_stack, s->get_index());
                     _spectrum_traces.push_back(spectrum_trace);
                 }
             }
@@ -1990,7 +1976,7 @@ namespace pv
     void SigSession::lissajous_rebuild(bool enable, int xindex, int yindex, double percent)
     {
         DESTROY_OBJECT(_lissajous_trace);
-        _lissajous_trace = new view::LissajousTrace(enable, _view_data->get_dso(), xindex, yindex, percent);
+        _lissajous_trace = new model::LissajousTrace(enable, _view_data->get_dso(), xindex, yindex, percent);
         signals_changed();
     }
 
@@ -2000,8 +1986,8 @@ namespace pv
             _lissajous_trace->set_enable(false);
     }
 
-    void SigSession::math_rebuild(bool enable, view::DsoSignal *dsoSig1,
-                                  view::DsoSignal *dsoSig2,
+    void SigSession::math_rebuild(bool enable, model::DsoSignal *dsoSig1,
+                                  model::DsoSignal *dsoSig2,
                                   data::MathStack::MathType type)
     {
         ds_lock_guard lock(_data_mutex);
@@ -2012,7 +1998,7 @@ namespace pv
         DESTROY_OBJECT(_math_trace);
 
         auto math_stack = new data::MathStack(this, dsoSig1, dsoSig2, type);        
-        _math_trace = new view::MathTrace(enable, math_stack, dsoSig1, dsoSig2);
+        _math_trace = new model::MathTrace(this, enable, math_stack, dsoSig1, dsoSig2);
 
         if (_math_trace && _math_trace->enabled())
         {
@@ -2085,10 +2071,17 @@ namespace pv
         { 
             if (s->signal_type() == SR_CHANNEL_DSO)
             {
-                view::DsoSignal *dsoSig = (view::DsoSignal*)s;
+                model::DsoSignal *dsoSig = (model::DsoSignal*)s;
                 dsoSig->auto_end();
             }
         }
+    }
+
+    void SigSession::post_message(int level, const QString &text)
+    {
+        dsv_info("Session message(%d): %s", level, text.toUtf8().data());
+        if (_message_sink)
+            _message_sink->post_message(level, text);
     }
 
     void SigSession::Open()
@@ -2112,7 +2105,7 @@ namespace pv
         _session = NULL;
     }
 
-    void SigSession::add_decode_task(view::DecodeTrace *trace)
+    void SigSession::add_decode_task(model::DecodeTrace *trace)
     {
         _running_decoder_count.fetch_add(1);
         pv::data::DecoderStack *ds = trace->decoder();
@@ -2144,7 +2137,7 @@ namespace pv
         ds->begin_decode_work();
     }
 
-    void SigSession::remove_decode_task(view::DecodeTrace *trace)
+    void SigSession::remove_decode_task(model::DecodeTrace *trace)
     {
         pv::data::DecoderStack *ds = trace->decoder();
 
@@ -2217,7 +2210,7 @@ namespace pv
         }
     }
 
-    view::DecodeTrace *SigSession::get_decoder_trace(int index)
+    model::DecodeTrace *SigSession::get_decoder_trace(int index)
     {
         if (index >= 0 && index < (int)_decode_traces.size())
         {
@@ -2860,23 +2853,23 @@ namespace pv
     {
         assert(data);
 
-        view::LogicSignal *s1;
-        view::AnalogSignal *s2;
-        view::DsoSignal *s3;
+        model::LogicSignal *s1;
+        model::AnalogSignal *s2;
+        model::DsoSignal *s3;
 
         for (auto sig : _signals){
             int type = sig->signal_type();
             switch(type){
                 case SR_CHANNEL_LOGIC:
-                    s1 = (view::LogicSignal*)sig;
+                    s1 = (model::LogicSignal*)sig;
                     s1->set_data(data->get_logic());
                     break;
                 case SR_CHANNEL_ANALOG:
-                    s2 = (view::AnalogSignal*)sig;
+                    s2 = (model::AnalogSignal*)sig;
                     s2->set_data(data->get_analog());
                     break;
                 case SR_CHANNEL_DSO:
-                    s3 = (view::DsoSignal*)sig;
+                    s3 = (model::DsoSignal*)sig;
                     s3->set_data(data->get_dso());
                     break;
             }
@@ -2890,9 +2883,7 @@ namespace pv
         for (int i=0; i< (int)_signals.size(); i++)
         {
             auto *p = _signals[i];
-            p->sig_released(p);
-            
-            DESTROY_QT_LATER(p);
+            delete p;
         }
         _signals.clear();
     }
@@ -2901,8 +2892,7 @@ namespace pv
     {
         for (auto it = _signals.begin(); it != _signals.end(); ++it) {
             if ((*it)->get_index() == index) {
-                (*it)->sig_released(*it);
-                DESTROY_QT_LATER(*it);
+                delete *it;
                 _signals.erase(it);
                 return;
             }
@@ -2913,8 +2903,7 @@ namespace pv
     {
         for (auto it = _signals.begin(); it != _signals.end();) {
             if ((*it)->get_index() >= DerivedLogicIndexBase) {
-                (*it)->sig_released(*it);
-                DESTROY_QT_LATER(*it);
+                delete *it;
                 it = _signals.erase(it);
             } else {
                 ++it;
@@ -2922,7 +2911,7 @@ namespace pv
         }
     }
 
-    view::Signal* SigSession::get_signal_by_index(int index)
+    model::Signal* SigSession::get_signal_by_index(int index)
     {
         for (int i=0; i< (int)_signals.size(); i++)
         {
@@ -2959,7 +2948,7 @@ namespace pv
         data_updated();
     }
 
-    void SigSession::set_trace_name(view::Trace *trace, QString name)
+    void SigSession::set_trace_name(model::Trace *trace, QString name)
     {
         // assert() alone is not a guard here: release builds define NDEBUG, and
         // Trace::set_name is virtual, so a null trace faults on the vtable load.
@@ -2992,7 +2981,7 @@ namespace pv
         }
     }
 
-    view::Trace* SigSession::get_channel_by_index(int orgIndex)
+    model::Trace* SigSession::get_channel_by_index(int orgIndex)
     {
         for(auto t : _signals){
             if (t->get_index() == orgIndex){
@@ -3040,7 +3029,7 @@ namespace pv
         { 
             for(auto s : _signals){
                 if (s->get_type() == SR_CHANNEL_DSO){
-                    view::DsoSignal *ch = (view::DsoSignal*)s;
+                    model::DsoSignal *ch = (model::DsoSignal*)s;
                     _capture_data->get_dso()->set_data_scale(ch->get_scale(), ch->get_index());                                                 
                 }
             }
@@ -3061,12 +3050,6 @@ namespace pv
         }
     }
 
-    void SigSession::update_lang_text()
-    {
-        for (auto trace : _spectrum_traces){
-            trace->update_lang_text();
-        }
-    }
 
     bool SigSession::have_decoded_result()
     {

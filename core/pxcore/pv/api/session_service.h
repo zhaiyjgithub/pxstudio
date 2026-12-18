@@ -31,9 +31,6 @@
 namespace pv {
 
 class SigSession;
-namespace view {
-class View;
-}
 
 } // namespace pv
 
@@ -51,9 +48,6 @@ public:
     // Disable copy
     SessionService(const SessionService &) = delete;
     SessionService &operator=(const SessionService &) = delete;
-
-    // View binding for cursor/measure/zoom operations
-    void set_view(view::View *view);
 
     // ---- ISessionService: 1. Capture control ----
     Result<void> start_capture(bool instant = false) override;
@@ -270,7 +264,6 @@ private:
 private:
     SigSession *_session;
     DeviceAgent *_device;
-    view::View *_view;
     std::vector<IServiceEventListener *> _listeners;
     mutable std::mutex _listeners_mutex;
     int _capture_id;

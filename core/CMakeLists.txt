@@ -233,6 +233,10 @@ endforeach()
 #===============================================================================
 #= pxcore
 #-------------------------------------------------------------------------------
+if(PXCORE_BUILD_TESTS)
+    enable_testing()
+endif()
+
 if(PXCORE_BUILD_PXCORE AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/pxcore/CMakeLists.txt)
     add_subdirectory(pxcore)
 endif()
@@ -241,6 +245,5 @@ endif()
 #= Tests
 #-------------------------------------------------------------------------------
 if(PXCORE_BUILD_TESTS)
-    enable_testing()
     add_subdirectory(tests)
 endif()

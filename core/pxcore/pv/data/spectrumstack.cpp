@@ -23,7 +23,7 @@
 #include <math.h>
 #include "dsosnapshot.h"
 #include "../sigsession.h"
-#include "../view/dsosignal.h"
+#include "../model/dsosignal.h"
 
 
 #define PI 3.1415
@@ -135,11 +135,11 @@ void SpectrumStack::calc_fft()
     _spectrum_state = Running;
     // Get the dso data
     pv::data::DsoSnapshot *data = NULL;
-    pv::view::DsoSignal *dsoSig = NULL;
+    pv::model::DsoSignal *dsoSig = NULL;
 
     for(auto s : _session->get_signals()) {
         if (s->signal_type() == SR_CHANNEL_DSO) {
-            dsoSig = (view::DsoSignal*)s;
+            dsoSig = (model::DsoSignal*)s;
             if (dsoSig->get_index() == _index && dsoSig->enabled()) {
                 data = dsoSig->data();
                 break;

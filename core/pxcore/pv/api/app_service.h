@@ -29,10 +29,6 @@ namespace pv {
 
 class SigSession;
 
-namespace view {
-class View;
-}
-
 namespace api {
 
 class SessionService;
@@ -76,7 +72,6 @@ public:
     // 6. GUI integration callback
     // Set by MainWindow to allow API layer to request new tabs
     void set_new_tab_callback(std::function<void()> callback);
-    void set_active_view(view::View* view);
 
 private:
     DeviceInfo translate_device_info(void* base_info,

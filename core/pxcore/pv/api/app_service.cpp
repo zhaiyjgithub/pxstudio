@@ -355,13 +355,6 @@ void AppService::set_new_tab_callback(std::function<void()> callback)
     _on_new_tab_requested = std::move(callback);
 }
 
-void AppService::set_active_view(view::View* view)
-{
-    auto* session = dynamic_cast<SessionService*>(get_active_session());
-    if (session)
-        session->set_view(view);
-}
-
 // ---- Internal helpers ----
 
 void AppService::notify_event(

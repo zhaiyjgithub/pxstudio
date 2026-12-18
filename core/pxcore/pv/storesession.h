@@ -45,11 +45,25 @@ class Snapshot;
 class LogicSnapshot;
 class AnalogSnapshot;
 class DsoSnapshot;
+namespace decode {
+class Decoder;
+}
 }
 
-namespace dock {
-class ProtocolDock;
-}
+/**
+ * Outcome of restoring one decoder entry from a session file.
+ * saved_id is the id in the file, resolved_id the decoder actually used
+ * (legacy ids such as "0:i2c" map to "i2c_c"); trace_index is the index
+ * in SigSession::get_decode_signals(), or -1 when the entry was skipped.
+ */
+struct DecoderLoadResult
+{
+    QString saved_id;
+    QString resolved_id;
+    int     trace_index = -1;
+    bool    missing_channels = false;
+    QString error;
+};
 
 class StoreSession : public QObject
 {
@@ -80,13 +94,17 @@ private:
     void export_proc(pv::data::Snapshot *snapshot);
     void export_exec(pv::data::Snapshot *snapshot);
     bool decoders_gen(std::string &str);
+    bool add_saved_decoder(const QString &saved_id,
+                           std::list<pv::data::decode::Decoder*> &sub_decoders,
+                           DecoderLoadResult &result);
  
 
 public:    
     bool gen_decoders_json(QJsonArray &array);
-    bool load_decoders(dock::ProtocolDock *widget, QJsonArray &dec_array);
-    QString MakeSaveFile(bool bDlg);
-    QString MakeExportFile(bool bDlg);
+    bool load_decoders(QJsonArray &dec_array,
+                       std::vector<DecoderLoadResult> *results = nullptr);
+    QString MakeSaveFile();
+    QString MakeExportFile();
     void setOutputFileName(const QString &fileName)
     {
         _file_name = fileName;

@@ -37,7 +37,8 @@
 #include <QMetaObject>
 #include <memory>
 
-#include "view/mathtrace.h"
+#include "model/mathtrace.h"
+#include "model/viewstate.h"
 #include "data/mathstack.h"
 #include "interface/icallbacks.h"
 #include "dstimer.h"
@@ -76,9 +77,10 @@ namespace decode {
   }
 }
 
-namespace view {
+namespace model {
+class Trace;
 class Signal;
-class GroupSignal;
+class DsoSignal;
 class DecodeTrace;
 class SpectrumTrace;
 class LissajousTrace;
@@ -171,6 +173,20 @@ public:
         _callback = callback;
     }
 
+    // Receives user-facing messages (formerly modal MsgBox popups).
+    // Without a sink the message is only logged.
+    inline void set_message_sink(IMessageSink *sink){
+        _message_sink = sink;
+    }
+
+    void post_message(int level, const QString &text);
+
+    // Horizontal view state (scale/offset, cursors, trigger position)
+    // shared by the session and its clients; replaces pv::view::View.
+    inline model::ViewState* view_state(){
+        return &_view_state;
+    }
+
     bool init();
     void uninit();
     void Open();
@@ -237,8 +253,8 @@ public:
         _confirm_store_time_id = _work_time_id;
     }
 
-	std::vector<view::Signal*>& get_signals(); 
-    std::vector<view::Signal*> decoder_input_signals() const;
+	std::vector<model::Signal*>& get_signals(); 
+    std::vector<model::Signal*> decoder_input_signals() const;
 
     static constexpr int DerivedLogicIndexBase = 1000000;
     bool set_analog_logic_conversion(int analog_index,
@@ -252,12 +268,12 @@ public:
     std::vector<int> get_derived_logic_indices() const;
 
     bool add_decoder(srd_decoder *const dec, bool silent, DecoderStatus *dstatus, 
-                        std::list<pv::data::decode::Decoder*> &sub_decoders, view::Trace* &out_trace);
+                        std::list<pv::data::decode::Decoder*> &sub_decoders, model::Trace* &out_trace);
     int get_trace_index_by_key_handel(void *handel);
     void remove_decoder(int index);
     void remove_decoder_by_key_handel(void *handel); 
 
-    inline std::vector<view::DecodeTrace*>& get_decode_signals(){
+    inline std::vector<model::DecodeTrace*>& get_decode_signals(){
         return _decode_traces;
     }
 
@@ -268,15 +284,15 @@ public:
          return _decoder_model;
     }
 
-    inline std::vector<view::SpectrumTrace*>& get_spectrum_traces(){
+    inline std::vector<model::SpectrumTrace*>& get_spectrum_traces(){
         return _spectrum_traces;
     }
 
-    inline view::LissajousTrace* get_lissajous_trace(){
+    inline model::LissajousTrace* get_lissajous_trace(){
         return _lissajous_trace;
     }
 
-    inline view::MathTrace* get_math_trace(){
+    inline model::MathTrace* get_math_trace(){
         return _math_trace;
     }
  
@@ -293,8 +309,8 @@ public:
     void lissajous_rebuild(bool enable, int xindex, int yindex, double percent);
     void lissajous_disable();
 
-    void math_rebuild(bool enable,pv::view::DsoSignal *dsoSig1,
-                      pv::view::DsoSignal *dsoSig2,
+    void math_rebuild(bool enable,pv::model::DsoSignal *dsoSig1,
+                      pv::model::DsoSignal *dsoSig2,
                       data::MathStack::MathType type);
 
     inline bool trigd(){
@@ -412,6 +428,7 @@ public:
     }
 
     inline void show_region(uint64_t start, uint64_t end, bool keep){
+        _view_state.show_region(start, end, keep);
         _callback->show_region(start, end, keep);
     }
 
@@ -477,8 +494,8 @@ public:
     bool is_channel_enabled(int ch_index);
     void broadcast_msg(int msg);    
     bool have_new_realtime_refresh(bool keep);
-    view::DecodeTrace* get_decoder_trace(int index);
-    view::Signal* get_signal_by_index(int index);
+    model::DecodeTrace* get_decoder_trace(int index);
+    model::Signal* get_signal_by_index(int index);
 
     inline bool have_view_data(){
         return get_signal_snapshot()->have_data();
@@ -519,7 +536,7 @@ public:
     // the pointer across thread boundaries must guarantee no such mutation
     // happens during use.
     data::LogicSnapshot* get_view_logic_snapshot();
-    void set_trace_name(view::Trace *trace, QString name);
+    void set_trace_name(model::Trace *trace, QString name);
     void set_decoder_row_label(int index, QString label);
 
     inline void set_decoder_pannel(IDecoderPannel *pannel){
@@ -560,7 +577,6 @@ public:
 
     DiskCacheStatus disk_cache_status() const;
 
-    void update_lang_text();
 
     bool have_decoded_result();
 
@@ -586,8 +602,8 @@ private:
         _callback->receive_data_len(len);
     }
   
-    void add_decode_task(view::DecodeTrace *trace);
-    void remove_decode_task(view::DecodeTrace *trace);
+    void add_decode_task(model::DecodeTrace *trace);
+    void remove_decode_task(model::DecodeTrace *trace);
     void clear_all_decode_task();
 
     inline void clear_all_decode_task2(){
@@ -658,7 +674,7 @@ private:
         _data_lock = false;
     }
 
-    view::Trace* get_channel_by_index(int orgIndex);
+    model::Trace* get_channel_by_index(int orgIndex);
     void make_channels_view_index(int start_dex = -1);
  
 private:
@@ -674,7 +690,7 @@ private:
     // so we can disconnect precisely without disturbing other slots (e.g. DecodeTrace).
     QHash<pv::data::DecoderStack*, QMetaObject::Connection> _decode_connections;
 
-	std::vector<view::Signal*>      _signals; 
+	std::vector<model::Signal*>      _signals; 
     struct DerivedLogic {
         std::unique_ptr<data::LogicSnapshot> snapshot;
         sr_dev_inst *device = nullptr;
@@ -683,11 +699,11 @@ private:
     };
     std::map<int, DerivedLogic> _derived_logic;
     std::map<int, data::AnalogToLogic::Config> _analog_logic_configs;
-    std::vector<view::DecodeTrace*> _decode_traces;
+    std::vector<model::DecodeTrace*> _decode_traces;
     pv::data::DecoderModel          *_decoder_model;
-    std::vector<view::SpectrumTrace*> _spectrum_traces;
-    view::LissajousTrace            *_lissajous_trace;
-    view::MathTrace                 *_math_trace;
+    std::vector<model::SpectrumTrace*> _spectrum_traces;
+    model::LissajousTrace            *_lissajous_trace;
+    model::MathTrace                 *_math_trace;
   
     DsTimer     _feed_timer;
     DsTimer     _out_timer;
@@ -735,6 +751,8 @@ private:
  
 
     ISessionCallback *_callback;
+    IMessageSink    *_message_sink;
+    model::ViewState _view_state;
     DeviceAgent   _device_agent;
     std::vector<IMessageListener*> _msg_listeners;
     DeviceEventObject   _device_event;

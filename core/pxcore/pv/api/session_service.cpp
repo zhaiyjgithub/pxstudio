@@ -22,16 +22,18 @@
 
 #include "../sigsession.h"
 #include "../deviceagent.h"
-#include "../view/view.h"
-#include "../view/signal.h"
-#include "../view/logicsignal.h"
-#include "../view/analogsignal.h"
-#include "../view/dsosignal.h"
-#include "../view/decodetrace.h"
-#include "../view/spectrumtrace.h"
-#include "../view/lissajoustrace.h"
-#include "../view/mathtrace.h"
-#include "../view/cursor.h"
+#include "../model/signal.h"
+#include "../model/logicsignal.h"
+#include "../model/analogsignal.h"
+#include "../model/dsosignal.h"
+#include "../model/decodetrace.h"
+#include "../model/spectrumtrace.h"
+#include "../model/lissajoustrace.h"
+#include "../model/mathtrace.h"
+#include "../model/viewstate.h"
+#include "../dsvdef.h"
+#include "../model/measure.h"
+#include "../model/color.h"
 #include "../data/logicsnapshot.h"
 #include "../data/analogsnapshot.h"
 #include "../data/dsosnapshot.h"
@@ -45,9 +47,7 @@
 #include <libsigrok.h>
 #include <libsigrokdecode/libsigrokdecode.h>
 
-#include <QApplication>
 #include <QDebug>
-#include <QColor>
 #include <QDateTime>
 #include <QTimeZone>
 #include <QDir>
@@ -126,7 +126,7 @@ static std::string ensure_utf8(const char *str) {
 // ---------------------------------------------------------------------------
 
 SessionService::SessionService(SigSession *session, DeviceAgent *device)
-    : _session(session), _device(device), _view(nullptr),
+    : _session(session), _device(device),
       _capture_id(0), _wait_capture_stop_flag(false) {
     if (_session) {
         _session->add_msg_listener(this);
@@ -137,10 +137,6 @@ SessionService::~SessionService() {
     if (_session) {
         _session->remove_msg_listener(this);
     }
-}
-
-void SessionService::set_view(view::View *view) {
-    _view = view;
 }
 
 // ---------------------------------------------------------------------------
@@ -533,22 +529,22 @@ Result<int> SessionService::configure_and_start(
         auto sigs = _session->get_signals();
         for (auto s : sigs) {
             if (s->signal_type() == SR_CHANNEL_LOGIC) {
-                auto *logicSig = static_cast<view::LogicSignal*>(s);
+                auto *logicSig = static_cast<model::LogicSignal*>(s);
                 auto indices = logicSig->get_index_list();
                 if (!indices.empty() && indices.front() == trigger_channel_index) {
-                    int trig_type = view::LogicSignal::NONTRIG;
-                    if (trigger_type == "rising") trig_type = view::LogicSignal::POSTRIG;
-                    else if (trigger_type == "falling") trig_type = view::LogicSignal::NEGTRIG;
-                    else if (trigger_type == "pulse_high") trig_type = view::LogicSignal::HIGTRIG;
-                    else if (trigger_type == "pulse_low") trig_type = view::LogicSignal::LOWTRIG;
-                    else trig_type = view::LogicSignal::EDGTRIG;
+                    int trig_type = model::LogicSignal::NONTRIG;
+                    if (trigger_type == "rising") trig_type = model::LogicSignal::POSTRIG;
+                    else if (trigger_type == "falling") trig_type = model::LogicSignal::NEGTRIG;
+                    else if (trigger_type == "pulse_high") trig_type = model::LogicSignal::HIGTRIG;
+                    else if (trigger_type == "pulse_low") trig_type = model::LogicSignal::LOWTRIG;
+                    else trig_type = model::LogicSignal::EDGTRIG;
                     logicSig->set_trig(trig_type);
                 }
                 // Also sync linked channels
                 for (const auto &lc : linked_channels) {
                     if (!indices.empty() && indices.front() == lc.first) {
                         int trig_type = (lc.second == "high") ?
-                            view::LogicSignal::HIGTRIG : view::LogicSignal::LOWTRIG;
+                            model::LogicSignal::HIGTRIG : model::LogicSignal::LOWTRIG;
                         logicSig->set_trig(trig_type);
                     }
                 }
@@ -1474,7 +1470,10 @@ std::vector<SignalInfo> SessionService::get_signal_list() const {
         info.name = sig->get_name().toStdString();
         info.type = sr_channel_type_to_api(sig->signal_type());
         info.enabled = sig->enabled();
-        info.color = sig->get_colour().name(QColor::HexRgb).toStdString();
+        char colour[10];
+        model::rgba_to_string(sig->get_colour(), colour);
+        // Lower-case "#rrggbb", as QColor::name() produced before.
+        info.color = QString(colour).left(7).toLower().toStdString();
 
         // Probe config for analog/dso signals
         if (info.type == ChannelType::Analog ||
@@ -1934,7 +1933,7 @@ Result<std::string> SessionService::add_decoder(
             // Find the parent DecodeTrace by converting the analyzer ID
             // (which is the string representation of the trace pointer)
             auto &traces = _session->get_decode_signals();
-            view::DecodeTrace *parent_trace = nullptr;
+            model::DecodeTrace *parent_trace = nullptr;
             for (auto *trace : traces) {
                 if (!trace) continue;
                 std::string tid =
@@ -2098,7 +2097,7 @@ Result<std::string> SessionService::add_decoder(
         // Start decode if data is ready and copy is not in progress
         {
             std::string instance_id = result.value();
-            auto *decode_trace = reinterpret_cast<view::DecodeTrace*>(
+            auto *decode_trace = reinterpret_cast<model::DecodeTrace*>(
                 std::stoll(instance_id));
             auto *decoder_stack = decode_trace->decoder();
 
@@ -2212,7 +2211,7 @@ Result<std::string> SessionService::add_decoder(
         // If copy is NOT in progress, we defer the decode start to after
         // do_add() returns using QTimer::singleShot.
 
-        view::Trace *out_trace = nullptr;
+        model::Trace *out_trace = nullptr;
         std::list<pv::data::decode::Decoder *> sub_decoders;
         // DecoderStatus must be heap-allocated; DecoderStack stores the pointer
         // and uses it for the lifetime of the decode trace.
@@ -2230,7 +2229,7 @@ Result<std::string> SessionService::add_decoder(
             return Result<std::string>::Fail(ErrorCode::DecoderError,
                                              "No trace created");
 
-        auto *decode_trace = static_cast<view::DecodeTrace*>(out_trace);
+        auto *decode_trace = static_cast<model::DecodeTrace*>(out_trace);
         auto *decoder_stack = decode_trace->decoder();
 
         if (!label.empty()) {
@@ -2519,7 +2518,7 @@ Result<std::string> SessionService::add_decoder(
     // get a duplicate decode task.
     {
         std::string instance_id = result.value();
-        auto *decode_trace = reinterpret_cast<view::DecodeTrace*>(
+        auto *decode_trace = reinterpret_cast<model::DecodeTrace*>(
             std::stoll(instance_id));
         auto *decoder_stack = decode_trace->decoder();
 
@@ -2542,7 +2541,7 @@ Result<std::string> SessionService::add_decoder(
     // Wait for decoder completion if requested
     if (wait_for_completion && result.ok()) {
         std::string instance_id = result.value();
-        auto *decode_trace = reinterpret_cast<view::DecodeTrace*>(
+        auto *decode_trace = reinterpret_cast<model::DecodeTrace*>(
             std::stoll(instance_id));
         auto *decoder_stack = decode_trace->decoder();
 
@@ -2718,7 +2717,7 @@ Result<std::vector<DecoderAnnotation>> SessionService::get_decoder_annotations(
         }
     }
 
-    view::DecodeTrace *target_trace = nullptr;
+    model::DecodeTrace *target_trace = nullptr;
     for (auto *trace : traces) {
         if (!trace)
             continue;
@@ -2777,45 +2776,35 @@ Result<std::vector<DecoderAnnotation>> SessionService::get_decoder_annotations(
 // ===========================================================================
 
 std::vector<MeasurementValue> SessionService::get_measurements() const {
-    if (!_view)
+    // Pulse measurement at the measure point (the old hover measure). Values
+    // are numeric in base units: width/period in s, frequency in Hz, duty in %.
+    if (!_session)
+        return {};
+
+    int channel = 0;
+    uint64_t sample = 0;
+    if (!_session->view_state()->measure_point(channel, sample))
+        return {};
+
+    auto *snapshot = _session->get_view_logic_snapshot();
+    const model::LogicPulse pulse = model::measure_logic_pulse(snapshot, channel, sample);
+    if (!pulse.valid)
         return {};
 
     std::vector<MeasurementValue> result;
-    const char *options[] = {"width", "period", "frequency", "duty"};
-
-    for (const char *opt : options) {
-        QString val_str = _view->get_measure(QString(opt));
-        if (val_str.isEmpty())
-            continue;
-
+    auto add = [&result](int type, double value, const char *unit, bool valid) {
         MeasurementValue mv;
-        mv.valid = true;
-
-        if (strcmp(opt, "width") == 0) mv.type = 0;
-        else if (strcmp(opt, "period") == 0) mv.type = 1;
-        else if (strcmp(opt, "frequency") == 0) mv.type = 2;
-        else if (strcmp(opt, "duty") == 0) mv.type = 3;
-
-        bool ok = false;
-        mv.value = val_str.toDouble(&ok);
-        if (!ok)
-            mv.valid = false;
-
-        // Try to extract unit from the string (e.g., "1.5 kHz")
-        QString unit_part;
-        for (int i = 0; i < val_str.size(); i++) {
-            if (!val_str[i].isDigit() && val_str[i] != '.' &&
-                val_str[i] != '-' && val_str[i] != 'e' && val_str[i] != 'E' &&
-                val_str[i] != '+') {
-                unit_part = val_str.mid(i).trimmed();
-                break;
-            }
-        }
-        mv.unit = unit_part.toStdString();
-
+        mv.type = type;
+        mv.value = value;
+        mv.unit = unit;
+        mv.valid = valid;
         result.push_back(mv);
-    }
+    };
 
+    add(0, pulse.width_seconds(), "s", true);
+    add(1, pulse.period_seconds(), "s", pulse.period_valid);
+    add(2, pulse.frequency_hz(), "Hz", pulse.period_valid);
+    add(3, pulse.duty_percent(), "%", pulse.period_valid);
     return result;
 }
 
@@ -2824,23 +2813,19 @@ std::vector<MeasurementValue> SessionService::get_measurements() const {
 // ===========================================================================
 
 std::vector<CursorInfo> SessionService::get_cursors() const {
-    if (!_view)
+    if (!_session)
         return {};
 
     std::vector<CursorInfo> result;
-    auto &cursor_list = _view->get_cursorList();
-    uint64_t samplerate = _session ? _session->cur_samplerate() : 0;
+    uint64_t samplerate = _session->cur_samplerate();
 
     int idx = 0;
-    for (auto *cursor : cursor_list) {
-        if (!cursor)
-            continue;
-
+    for (const auto &cursor : _session->view_state()->cursors()) {
         CursorInfo info;
         info.index = idx;
-        info.sample_pos = static_cast<int64_t>(cursor->index());
+        info.sample_pos = static_cast<int64_t>(cursor.index);
         info.time_sec = samplerate > 0
-            ? static_cast<double>(cursor->index()) / samplerate
+            ? static_cast<double>(cursor.index) / samplerate
             : 0.0;
 
         result.push_back(info);
@@ -2851,38 +2836,32 @@ std::vector<CursorInfo> SessionService::get_cursors() const {
 }
 
 Result<void> SessionService::add_cursor(uint64_t sample_pos) {
-    if (!_view)
+    if (!_session)
         return Result<void>::Fail(ErrorCode::InternalError,
-                                  "View is not set");
+                                  "Session is null");
 
-    _view->add_cursor(sample_pos);
+    _session->view_state()->add_cursor(sample_pos);
     return Result<void>::Success();
 }
 
 Result<void> SessionService::remove_cursor(int index) {
-    if (!_view)
+    if (!_session)
         return Result<void>::Fail(ErrorCode::InternalError,
-                                  "View is not set");
+                                  "Session is null");
 
-    auto &cursor_list = _view->get_cursorList();
-    int idx = 0;
-    for (auto it = cursor_list.begin(); it != cursor_list.end(); ++it, ++idx) {
-        if (idx == index && *it) {
-            _view->del_cursor(*it);
-            return Result<void>::Success();
-        }
-    }
+    if (_session->view_state()->del_cursor_at(index))
+        return Result<void>::Success();
 
     return Result<void>::Fail(ErrorCode::InvalidRequest,
                               "Cursor index not found");
 }
 
 Result<void> SessionService::clear_cursors() {
-    if (!_view)
+    if (!_session)
         return Result<void>::Fail(ErrorCode::InternalError,
-                                  "View is not set");
+                                  "Session is null");
 
-    _view->clear_cursors();
+    _session->view_state()->clear_cursors();
     return Result<void>::Success();
 }
 
@@ -3183,7 +3162,7 @@ Result<void> SessionService::export_decoder_table(
     uint64_t samplerate = _session->cur_samplerate();
 
     // Determine which decoders to export
-    std::vector<std::pair<view::DecodeTrace*, int>> selected;
+    std::vector<std::pair<model::DecodeTrace*, int>> selected;
     if (analyzers.empty()) {
         // Export all decoders
         for (size_t i = 0; i < traces.size(); i++) {
@@ -3409,29 +3388,29 @@ Result<void> SessionService::show_region(uint64_t start_sample,
 }
 
 Result<void> SessionService::zoom_fit() {
-    if (!_view)
+    if (!_session)
         return Result<void>::Fail(ErrorCode::InternalError,
-                                  "View is not set");
+                                  "Session is null");
 
-    _view->auto_set_max_scale();
+    _session->view_state()->auto_set_max_scale();
     return Result<void>::Success();
 }
 
 Result<void> SessionService::zoom_in() {
-    if (!_view)
+    if (!_session)
         return Result<void>::Fail(ErrorCode::InternalError,
-                                  "View is not set");
+                                  "Session is null");
 
-    _view->zoom(1);
+    _session->view_state()->zoom(1);
     return Result<void>::Success();
 }
 
 Result<void> SessionService::zoom_out() {
-    if (!_view)
+    if (!_session)
         return Result<void>::Fail(ErrorCode::InternalError,
-                                  "View is not set");
+                                  "Session is null");
 
-    _view->zoom(-1);
+    _session->view_state()->zoom(-1);
     return Result<void>::Success();
 }
 
@@ -3485,15 +3464,15 @@ Result<void> SessionService::enable_math(int16_t ch1, int16_t ch2,
                                   "Session is null");
 
     // Look up DsoSignal pointers by channel index
-    view::DsoSignal *sig1 = nullptr;
-    view::DsoSignal *sig2 = nullptr;
+    model::DsoSignal *sig1 = nullptr;
+    model::DsoSignal *sig2 = nullptr;
     auto &sig_list = _session->get_signals();
     for (auto *sig : sig_list) {
         if (!sig) continue;
         if (sig->get_index() == ch1 && sig->signal_type() == SR_CHANNEL_DSO)
-            sig1 = dynamic_cast<view::DsoSignal*>(sig);
+            sig1 = dynamic_cast<model::DsoSignal*>(sig);
         if (sig->get_index() == ch2 && sig->signal_type() == SR_CHANNEL_DSO)
-            sig2 = dynamic_cast<view::DsoSignal*>(sig);
+            sig2 = dynamic_cast<model::DsoSignal*>(sig);
     }
 
     if (!sig1 || !sig2)

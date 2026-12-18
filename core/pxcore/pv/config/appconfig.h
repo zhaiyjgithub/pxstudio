@@ -25,8 +25,6 @@
 #include <vector>
 #include <QString>
 #include <QByteArray>
-#include <QColor>
-#include <QHash>
 
 #define LAN_CN  25
 #define LAN_TW  26
@@ -42,13 +40,10 @@
 #define APP_NAME  "PXTOOL"
   
 //--------------------api---
-QString GetIconPath();
 QString GetAppDataDir();
 QString GetFirmwareDir();
 QString GetUserDataDir();
 QString GetDecodeScriptDir();
-QString GetCDecodeDir();
-QString GetBundledCDecodeDir();
 QString GetProfileDir();
 
 //------------------class
@@ -196,20 +191,14 @@ public:
   // Targets ~12 effective physical pixels, keeping Chinese characters legible.
   static float GetDefaultFontSize();
 
+  // The theme is a plain id stored in frameOptions.style (THEME_STYLE_*).
+  // Theme tokens and colours belong to the UI, not to the core.
+  static bool IsDarkTheme(const QString &style);
   bool IsDarkStyle();
-
-  QColor GetStyleColor();
-
-  void SetThemeTokens(const QHash<QString, QString> &tokens);
-  QString GetThemeTokenValue(const QString &tokenName) const;
-  QColor GetThemeColor(const QString &tokenName, const QColor &fallback = QColor()) const;
 
 public:
   AppOptions      appOptions;
   UserHistory     userHistory;
   FrameOptions    frameOptions;
   ShortcutOptions shortcutOptions;
-
-private:
-  QHash<QString, QString> _themeTokens;
 };

@@ -34,7 +34,7 @@
 #include "decode/annotation.h"
 #include "decode/rowdata.h"
 #include "../sigsession.h"
-#include "../view/logicsignal.h"
+#include "../model/logicsignal.h"
 #include "../dsvdef.h"
 #include "../log.h"
 #include <ds_types.h>
@@ -469,7 +469,7 @@ void DecoderStack::do_decode_work()
             for(auto s :  _session->get_signals()) {
                 if(s->get_index() == dec->first_probe_index() && s->signal_type() == SR_CHANNEL_LOGIC)
                 { 
-                    _snapshot = ((pv::view::LogicSignal*)s)->data();
+                    _snapshot = ((pv::model::LogicSignal*)s)->data();
                     if (_snapshot != NULL)
                         break;
                 }

@@ -81,6 +81,10 @@ public:
 
 	void set_option(const char *id, GVariant *value);
 
+	// Current value of an option, or its default; the caller unrefs it.
+	// (Formerly prop::binding::DecoderOptions::getter.)
+	GVariant* get_option(const char *id);
+
 	bool have_required_probes();
 
     srd_decoder_inst* create_decoder_inst(srd_session *session);

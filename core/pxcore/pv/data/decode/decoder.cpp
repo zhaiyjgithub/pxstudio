@@ -23,6 +23,7 @@
 #include <libsigrokdecode.h>
 #include "decoder.h"
 #include <assert.h>
+#include <string.h>
 #include "../../log.h"
 
   
@@ -62,6 +63,30 @@ void Decoder::set_probes(std::map<const srd_channel*, int> probes)
     _setted = true;
 }
   
+GVariant* Decoder::get_option(const char *id)
+{
+    GVariant *val = NULL;
+
+    auto iter = _options.find(id);
+    if (iter != _options.end()) {
+        val = (*iter).second;
+    }
+    else {
+        assert(_decoder);
+        for (GSList *l = _decoder->options; l; l = l->next) {
+            const srd_decoder_option *const opt = (srd_decoder_option*)l->data;
+            if (strcmp(opt->id, id) == 0) {
+                val = opt->def;
+                break;
+            }
+        }
+    }
+
+    if (val)
+        g_variant_ref(val);
+    return val;
+}
+
 void Decoder::set_option(const char *id, GVariant *value)
 {
 	assert(value);

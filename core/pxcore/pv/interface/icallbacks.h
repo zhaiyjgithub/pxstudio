@@ -97,6 +97,21 @@ public:
 #define DSV_MSG_APP_OPTIONS_CHANGED     9001
 #define DSV_MSG_FONT_OPTIONS_CHANGED    9002
 
+enum MessageLevel
+{
+    MSG_LEVEL_INFO = 0,
+    MSG_LEVEL_WARNING = 1,
+    MSG_LEVEL_ERROR = 2,
+};
+
+// Plain message events for the host; the UI decides how to present them
+// (toast, inline banner, log). Replaces the modal MsgBox calls.
+class IMessageSink
+{
+public:
+    virtual void post_message(int level, const QString &text)=0;
+};
+
 class IMessageListener
 {
 public:

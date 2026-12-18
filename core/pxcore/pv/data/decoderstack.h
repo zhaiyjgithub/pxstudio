@@ -45,7 +45,7 @@ namespace pv {
 
 class SigSession;
 
-namespace view {
+namespace model {
 class LogicSignal;
 }
 

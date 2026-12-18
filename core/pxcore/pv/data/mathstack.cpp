@@ -25,7 +25,8 @@
 
 #include  "dsosnapshot.h"
 #include  "../sigsession.h"
-#include  "../view/dsosignal.h"
+#include  "../model/dsosignal.h"
+#include  "../model/dial.h"
 #include "../log.h"
 
 #define PI 3.1415
@@ -79,8 +80,8 @@ const QString MathStack::vDialDivUnit[MathStack::vDialUnitCount] = {
 };
 
 MathStack::MathStack(pv::SigSession *session,
-                     view::DsoSignal* dsoSig1,
-                     view::DsoSignal* dsoSig2,
+                     model::DsoSignal* dsoSig1,
+                     model::DsoSignal* dsoSig2,
                      MathType type) :
     _session(session),
     _dsoSig1(dsoSig1),
@@ -230,12 +231,12 @@ uint64_t MathStack::default_factor()
     return value;
 }
 
-view::dslDial* MathStack::get_vDial()
+model::Dial* MathStack::get_vDial()
 {
-    QVector<uint64_t> vValue;
-    QVector<QString> vUnit;
-    view::dslDial *dial1 = _dsoSig1->get_vDial();
-    view::dslDial *dial2 = _dsoSig2->get_vDial();
+    std::vector<uint64_t> vValue;
+    std::vector<QString> vUnit;
+    model::Dial *dial1 = _dsoSig1->get_vDial();
+    model::Dial *dial2 = _dsoSig2->get_vDial();
     const uint64_t dial1_min = dial1->get_value(0);
     const uint64_t dial1_max = dial1->get_value(dial1->get_count() - 1);
     const uint64_t dial2_min = dial2->get_value(0);
@@ -247,38 +248,38 @@ view::dslDial* MathStack::get_vDial()
         for (int i = 0; i < vDialValueCount; i++) {
             if (vDialValue[i] < min(dial1_min, dial2_min))
                 continue;
-            vValue.append(vDialValue[i]);
+            vValue.push_back(vDialValue[i]);
             if (vDialValue[i] > max(dial1_max, dial2_max))
                 break;
         }
         for(int i = 0; i < vDialUnitCount; i++)
-            vUnit.append(vDialAddUnit[i]);
+            vUnit.push_back(vDialAddUnit[i]);
         break;
     case MATH_MUL:
         for (int i = 0; i < vDialValueCount; i++) {
             if (vDialValue[i] < dial1_min * dial2_min / 1000.0)
                 continue;
-            vValue.append(vDialValue[i]);
+            vValue.push_back(vDialValue[i]);
             if (vDialValue[i] > dial1_max * dial2_max / 1000.0)
                 break;
         }
         for(int i = 0; i < vDialUnitCount; i++)
-            vUnit.append(vDialMulUnit[i]);
+            vUnit.push_back(vDialMulUnit[i]);
         break;
     case MATH_DIV:
         for (int i = 0; i < vDialValueCount; i++) {
             if (vDialValue[i] < min(dial1_min * 1000.0 / dial2_max, dial2_min * 1000.0  / dial1_max))
                 continue;
-            vValue.append(vDialValue[i]);
+            vValue.push_back(vDialValue[i]);
             if (vDialValue[i] > max(dial1_max * 1000.0 / dial2_min, dial2_max * 1000.0 / dial1_min))
                 break;
         }
         for(int i = 0; i < vDialUnitCount; i++)
-            vUnit.append(vDialDivUnit[i]);
+            vUnit.push_back(vDialDivUnit[i]);
         break;
     }
 
-    view::dslDial *vDial = new view::dslDial(vValue.count(), vDialValueStep, vValue, vUnit, true);
+    model::Dial *vDial = new model::Dial(vValue.size(), vDialValueStep, vValue, vUnit, true);
     return vDial;
 }
 
@@ -381,12 +382,12 @@ void MathStack::calc_math(uint64_t mathFactor)
     auto k2 = _dsoSig2->get_factor();
 
     const double scale1 = _dsoSig1->get_vDialValue() / 1000.0 * k1 * DS_CONF_DSO_VDIVS *
-                          _dsoSig1->get_scale() / _dsoSig1->get_view_rect().height();
+                          _dsoSig1->get_scale();
 
     const double delta1 = _dsoSig1->get_hw_offset() * scale1;
 
     const double scale2 = _dsoSig2->get_vDialValue() / 1000.0 * k2 * DS_CONF_DSO_VDIVS *
-                          _dsoSig2->get_scale() / _dsoSig2->get_view_rect().height();
+                          _dsoSig2->get_scale();
 
     const double delta2 = _dsoSig2->get_hw_offset() * scale2;
 

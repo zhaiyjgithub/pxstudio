@@ -35,14 +35,14 @@
 #include "data/decoderstack.h"
 #include "data/decode/decoder.h"
 #include "data/decode/row.h"
-#include "view/trace.h"
-#include "view/signal.h"
-#include "view/logicsignal.h"
-#include "view/dsosignal.h"
-#include "view/decodetrace.h"
-#include "dock/protocoldock.h" 
+#include "data/decode/decoderid.h"
+#include "data/decode/decoderstatus.h"
+#include "model/trace.h"
+#include "model/signal.h"
+#include "model/logicsignal.h"
+#include "model/dsosignal.h"
+#include "model/decodetrace.h"
  
-#include <QFileDialog>
 #include <QDir>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -1668,7 +1668,6 @@ bool StoreSession::gen_decoders_json(QJsonArray &array)
             }
 
             QJsonObject options_obj;
-            auto dec_binding = new prop::binding::DecoderOptions(stack, dec);
 
             for (GSList *l = d->options; l; l = l->next)
             {
@@ -1676,19 +1675,19 @@ bool StoreSession::gen_decoders_json(QJsonArray &array)
                     (srd_decoder_option*)l->data;
 
                 if (g_variant_is_of_type(opt->def, G_VARIANT_TYPE("d"))) {
-                    GVariant *const var = dec_binding->getter(opt->id);
+                    GVariant *const var = dec->get_option(opt->id);
                     if (var != NULL) {
                         options_obj[opt->id] = QJsonValue::fromVariant(g_variant_get_double(var));
                         g_variant_unref(var);
                     }
                 } else if (g_variant_is_of_type(opt->def, G_VARIANT_TYPE("x"))) {
-                    GVariant *const var = dec_binding->getter(opt->id);
+                    GVariant *const var = dec->get_option(opt->id);
                     if (var != NULL) {
                         options_obj[opt->id] = QJsonValue::fromVariant(get_integer(var));
                         g_variant_unref(var);
                     }
                 } else if (g_variant_is_of_type(opt->def, G_VARIANT_TYPE("s"))) {
-                    GVariant *const var = dec_binding->getter(opt->id);
+                    GVariant *const var = dec->get_option(opt->id);
                     if (var != NULL) {
                         const char *sz = g_variant_get_string(var, NULL);
                         options_obj[opt->id] = QJsonValue::fromVariant(QString(sz));
@@ -1716,10 +1715,6 @@ bool StoreSession::gen_decoders_json(QJsonArray &array)
         dec_obj["label"] = QString(s->get_name().toUtf8().data());
         dec_obj["stacked decoders"] = stack_array;
         dec_obj["view_index"] = s->get_view_index();
-        /* Remember which engine the user picked for this protocol so it
-         * round-trips through Save/Open. 1 = force C, 2 = force Python.
-         * Only meaningful for protocols that have both implementations. */
-        dec_obj["engine_hint"] = stack->use_c_decoder() ? 1 : 2;
 
         auto rows = stack->get_rows_gshow();
         for (auto i = rows.begin(); i != rows.end(); i++) {
@@ -1735,7 +1730,45 @@ bool StoreSession::gen_decoders_json(QJsonArray &array)
     return true;
 }
 
-bool StoreSession::load_decoders(dock::ProtocolDock *widget, QJsonArray &dec_array)
+bool StoreSession::add_saved_decoder(const QString &saved_id,
+                                     std::list<pv::data::decode::Decoder*> &sub_decoders,
+                                     DecoderLoadResult &result)
+{
+    // Core part of the former ProtocolDock::add_protocol_by_id(); the dock
+    // row is now built by the UI from SigSession::get_decode_signals().
+    srd_decoder *const decoder =
+        data::decode::find_decoder_by_saved_id(saved_id.toStdString());
+    if (decoder == NULL) {
+        dsv_err("Protocol not exists! id:%s", saved_id.toUtf8().data());
+        result.error = QString("Unknown decoder: %1").arg(saved_id);
+        return false;
+    }
+    result.resolved_id = QString(decoder->id);
+
+    DecoderStatus *dstatus = new DecoderStatus();
+    dstatus->m_format = (int)DecoderDataFormat::hex;
+
+    QString protocolId(decoder->id);
+    if (sub_decoders.size()) {
+        auto it = sub_decoders.end();
+        it--;
+        protocolId = QString((*it)->decoder()->id);
+    }
+
+    std::string fmt = AppConfig::Instance().GetProtocolFormat(protocolId.toStdString());
+    if (fmt != "")
+        dstatus->m_format = DecoderDataFormat::Parse(fmt.c_str());
+
+    model::Trace *trace = NULL;
+    if (!_session->add_decoder(decoder, true, dstatus, sub_decoders, trace)) {
+        result.error = QString("Failed to add decoder: %1").arg(saved_id);
+        return false;
+    }
+    return true;
+}
+
+bool StoreSession::load_decoders(QJsonArray &dec_array,
+                                 std::vector<DecoderLoadResult> *results)
 {
     if (_session->get_device()->get_work_mode() != LOGIC)
     {
@@ -1753,7 +1786,7 @@ bool StoreSession::load_decoders(dock::ProtocolDock *widget, QJsonArray &dec_arr
     for (const QJsonValue &dec_value : dec_array)
     {
         QJsonObject dec_obj = dec_value.toObject(); 
-        std::vector<view::DecodeTrace*> &pre_dsigs = _session->get_decode_signals();
+        std::vector<model::DecodeTrace*> &pre_dsigs = _session->get_decode_signals();
         std::list<pv::data::decode::Decoder*> sub_decoders;
 
         //get sub decoders
@@ -1766,7 +1799,9 @@ bool StoreSession::load_decoders(dock::ProtocolDock *widget, QJsonArray &dec_arr
                         const srd_decoder *const d = (srd_decoder*)dl->data;
                         assert(d);
 
-                        if (QString::fromUtf8(d->id) == stacked_obj["id"].toString()) {
+                        const std::string stacked_id = data::decode::resolve_decoder_id(
+                            stacked_obj["id"].toString().toStdString());
+                        if (stacked_id == d->id) {
                             sub_decoders.push_back(new data::decode::Decoder(d));
                             break;
                         }
@@ -1776,12 +1811,14 @@ bool StoreSession::load_decoders(dock::ProtocolDock *widget, QJsonArray &dec_arr
         }
 
         //create protocol
-        const int engine_hint = dec_obj.contains("engine_hint")
-            ? dec_obj["engine_hint"].toInt(0)
-            : 0;
-        bool ret = widget->add_protocol_by_id(dec_obj["id"].toString(), true, sub_decoders, engine_hint);
+        DecoderLoadResult load_result;
+        load_result.saved_id = dec_obj["id"].toString();
+        bool ret = add_saved_decoder(load_result.saved_id, sub_decoders, load_result);
         if (!ret)
         {
+            if (results)
+                results->push_back(load_result);
+
             for(auto sub : sub_decoders){
                 delete sub;
             }
@@ -1797,7 +1834,7 @@ bool StoreSession::load_decoders(dock::ProtocolDock *widget, QJsonArray &dec_arr
         // holds while widget's session and _session are the same object. Verify
         // instead of indexing blindly, so a mismatch degrades to "label and
         // view_index not applied" plus a log line rather than a null deref.
-        view::DecodeTrace *dec_trace = _session->get_decoder_trace(dec_index);
+        model::DecodeTrace *dec_trace = _session->get_decoder_trace(dec_index);
 
         if (dec_trace == NULL){
             dsv_err("StoreSession::load_decoders(): decoder %d (id \"%s\") is not in "
@@ -1816,7 +1853,7 @@ bool StoreSession::load_decoders(dock::ProtocolDock *widget, QJsonArray &dec_arr
 
         std::list<int> bind_indexs;
 
-        std::vector<view::DecodeTrace*> &aft_dsigs = _session->get_decode_signals();
+        std::vector<model::DecodeTrace*> &aft_dsigs = _session->get_decode_signals();
 
         if (aft_dsigs.size() >= pre_dsigs.size()) {
             const GSList *l;
@@ -1874,7 +1911,8 @@ bool StoreSession::load_decoders(dock::ProtocolDock *widget, QJsonArray &dec_arr
                 else {
                     for(const QJsonValue &value : dec_obj["stacked decoders"].toArray()) {
                         QJsonObject stacked_obj = value.toObject();
-                        if (QString::fromUtf8(d->id) == stacked_obj["id"].toString()) {
+                        if (data::decode::resolve_decoder_id(
+                                stacked_obj["id"].toString().toStdString()) == d->id) {
                             options_obj = stacked_obj["options"].toObject();
                             break;
                         }
@@ -1988,6 +2026,14 @@ bool StoreSession::load_decoders(dock::ProtocolDock *widget, QJsonArray &dec_arr
                 }
             }
         }
+
+        if (results) {
+            load_result.trace_index = dec_index;
+            auto dec_trace = _session->get_decoder_trace(dec_index);
+            if (dec_trace != NULL)
+                load_result.missing_channels = !dec_trace->decoder()->check_required_probes();
+            results->push_back(load_result);
+        }
     }
 
     return true;
@@ -2020,7 +2066,9 @@ double StoreSession::get_integer(GVariant *var)
     return val;
 }
 
-QString StoreSession::MakeSaveFile(bool bDlg)
+// Default file names only; picking the path (and remembering the folder in
+// AppConfig::userHistory) is up to the UI's native file dialog.
+QString StoreSession::MakeSaveFile()
 {
     QString default_name;
     QString device_name = _session->get_device()->name().trimmed();
@@ -2048,30 +2096,6 @@ QString StoreSession::MakeSaveFile(bool bDlg)
 
     default_name += _session->get_session_time().toString("-yyMMdd-hhmmss");
 
-    // Show the dialog
-    if (bDlg)
-    {
-        default_name = QFileDialog::getSaveFileName(
-            NULL,
-            tr("Save File"),
-            default_name,
-            //tr
-            "DSView Data (*.dsl)");
-
-        if (default_name.isEmpty())
-        {
-            return ""; //no select file
-        }
-
-        QString _dir_path = path::GetDirectoryName(default_name);
-
-        if (_dir_path != app.userHistory.saveDir)
-        {
-            app.userHistory.saveDir = _dir_path;
-            app.SaveHistory();
-        }
-    }
-
     QFileInfo f(default_name);
     if (f.suffix().compare("dsl"))
     {
@@ -2082,7 +2106,7 @@ QString StoreSession::MakeSaveFile(bool bDlg)
     return default_name;     
 }
 
-QString StoreSession::MakeExportFile(bool bDlg)
+QString StoreSession::MakeExportFile()
 {
     QString default_name;
     QString device_name = _session->get_device()->name().trimmed();
@@ -2109,7 +2133,6 @@ QString StoreSession::MakeExportFile(bool bDlg)
     default_name += _session->get_session_time().toString("-yyMMdd-hhmmss");
 
     const QVector<data::FormatCapability> formats = data::exportFormats();
-    const QString filter = data::saveDialogFilter(formats);
 
     QString selfilter;
     const data::FormatCapability *selected_format = nullptr;
@@ -2138,48 +2161,6 @@ QString StoreSession::MakeExportFile(bool bDlg)
             selfilter = selected_format->dialogFilter;
             _selectedOutputFormatId = selected_format->id;
             _selectedOutputFormatExplicit = false;
-        }
-    }
-
-    if (bDlg)
-    {
-        default_name = QFileDialog::getSaveFileName(
-            NULL,
-            tr("Export Data"),
-            default_name,
-            filter,
-            &selfilter);
-
-        if (default_name == "")
-        {
-            return "";
-        }
-
-        for (const data::FormatCapability &format : formats) {
-            if (format.dialogFilter == selfilter) {
-                selected_format = &format;
-                _selectedOutputFormatId = format.id;
-                _selectedOutputFormatExplicit = false;
-                break;
-            }
-        }
-
-        bool bChange = false;
-        QString _dir_path = path::GetDirectoryName(default_name);
-        if (_dir_path != app.userHistory.exportDir)
-        {
-            app.userHistory.exportDir = _dir_path;
-            bChange = true;
-        }
-        
-        if (selfilter != app.userHistory.exportFormat 
-                && _session->get_device()->get_work_mode() == LOGIC){
-            app.userHistory.exportFormat = selfilter;
-             bChange = true;            
-        }
-
-        if (bChange){
-            app.SaveHistory();            
         }
     }
 

@@ -36,9 +36,9 @@ namespace pv {
 
 class SigSession;
 
-namespace view {
+namespace model {
 class DsoSignal;
-class dslDial;
+class Dial;
 }
 
 namespace data {
@@ -102,8 +102,8 @@ private:
 
 public:
     MathStack(pv::SigSession *_session,
-              view::DsoSignal *dsoSig1,
-              view::DsoSignal *dsoSig2, MathType type);
+              model::DsoSignal *dsoSig1,
+              model::DsoSignal *dsoSig2, MathType type);
     virtual ~MathStack();
     void clear();
     void init();
@@ -118,7 +118,7 @@ public:
     uint64_t default_vDialValue();
     uint64_t default_factor();
 
-    view::dslDial *get_vDial();
+    model::Dial *get_vDial();
     QString get_unit(int level);
     double get_math_scale();
 
@@ -134,8 +134,8 @@ signals:
 
 private:
     pv::SigSession  *_session;
-    view::DsoSignal *_dsoSig1;
-    view::DsoSignal *_dsoSig2;
+    model::DsoSignal *_dsoSig1;
+    model::DsoSignal *_dsoSig2;
 
     MathType _type;
     uint64_t _sample_num;

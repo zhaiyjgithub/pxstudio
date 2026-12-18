@@ -20,10 +20,7 @@
  */
 
 #include "appconfig.h"
-#include "../theme/thememanager.h"
-#include <QApplication>
-#include <QGuiApplication>
-#include <QScreen>
+#include <QCoreApplication>
 #include <QSettings>
 #include <QLocale>
 #include <QDir> 
@@ -427,7 +424,7 @@ AppConfig::~AppConfig()
 
 void AppConfig::LoadAll()
 {
-    QSettings st(QApplication::organizationName(), QApplication::applicationName());
+    QSettings st(QCoreApplication::organizationName(), QCoreApplication::applicationName());
     _loadApp(appOptions, st);
     _loadHistory(userHistory, st);
     _loadFrame(frameOptions, st);
@@ -438,20 +435,20 @@ void AppConfig::LoadAll()
 
 void AppConfig::SaveApp()
 {
-    QSettings st(QApplication::organizationName(), QApplication::applicationName());
+    QSettings st(QCoreApplication::organizationName(), QCoreApplication::applicationName());
     _saveApp(appOptions, st);
     _saveShortcuts(shortcutOptions, st);
 }
 
 void AppConfig::SaveHistory()
 {
-    QSettings st(QApplication::organizationName(), QApplication::applicationName());
+    QSettings st(QCoreApplication::organizationName(), QCoreApplication::applicationName());
     _saveHistory(userHistory, st);
 }
 
 void AppConfig::SaveFrame()
 {
-    QSettings st(QApplication::organizationName(), QApplication::applicationName());
+    QSettings st(QCoreApplication::organizationName(), QCoreApplication::applicationName());
     _saveFrame(frameOptions, st);
 }
 
@@ -508,73 +505,27 @@ void AppConfig::GetFontSizeRange(float *minSize, float *maxSize)
 
 float AppConfig::GetDefaultFontSize()
 {
-#ifdef Q_OS_MACOS
+    // The UI owns font metrics; the core only stores the user's choice.
     return 12.0f;
-#else
-    // Target ~12 effective physical pixels so Chinese characters are legible
-    // on any screen, regardless of its DPI / Windows scaling factor.
-    //
-    //   setPixelSize(n) uses LOGICAL pixels; physical = n × devicePixelRatio
-    //
-    //  96 DPI / 100% → scale=1.00 → logical 12 → 12 physical  ✓
-    // 120 DPI / 125% → scale=1.25 → logical 10 → 12.5 physical ✓
-    // 144 DPI / 150% → scale=1.50 → logical  8 → 12 physical   ✓
-    // 192 DPI / 200% → scale=2.00 → logical  6 → clamped to 7  (large enough)
+}
 
-    QScreen *screen = QGuiApplication::primaryScreen();
-    float dpi = screen ? screen->logicalDotsPerInch() : 96.0f;
-    float scale = dpi / 96.0f;
-    if (scale < 0.5f) scale = 0.5f;
-
-    float size = qRound(12.0f / scale);
-
-    float minSize = 0, maxSize = 0;
-    GetFontSizeRange(&minSize, &maxSize);
-    if (size < minSize) size = minSize;
-    if (size > maxSize) size = maxSize;
-
-    return size;
-#endif
+bool AppConfig::IsDarkTheme(const QString &style)
+{
+    // Same classification as the PXTOOL ThemeManager: unknown ids fall
+    // back to the dark theme.
+    const QString id = style.trimmed();
+    if (id == THEME_STYLE_LIGHT || id == THEME_STYLE_AYU || id == THEME_STYLE_LIGHT_CARDS)
+        return false;
+    return true;
 }
 
 bool AppConfig::IsDarkStyle()
 {
-    return pv::theme::ThemeManager::isDarkTheme(frameOptions.style);
-}
-
-QColor AppConfig::GetStyleColor()
-{
-    const QColor fallback = IsDarkStyle() ? QColor(38, 38, 38) : QColor(248, 248, 248);
-    return GetThemeColor("@bg-base", fallback);
-}
-
-void AppConfig::SetThemeTokens(const QHash<QString, QString> &tokens)
-{
-    _themeTokens = tokens;
-}
-
-QString AppConfig::GetThemeTokenValue(const QString &tokenName) const
-{
-    return _themeTokens.value(tokenName);
-}
-
-QColor AppConfig::GetThemeColor(const QString &tokenName, const QColor &fallback) const
-{
-    const QColor color(_themeTokens.value(tokenName));
-    if (color.isValid())
-        return color;
-    return fallback;
+    return IsDarkTheme(frameOptions.style);
 }
 
 
 //-------------api
-QString GetIconPath()
-{   
-    if (AppConfig::Instance().IsDarkStyle())
-        return ":/icons/dark";
-    return ":/icons/light";
-}
-
 QString GetAppDataDir()
 {
 //applicationDirPath not end with '/'
@@ -658,7 +609,7 @@ QString GetDecodeScriptDir()
     // ./decoders
     if (dir1.exists(path))
     {
-         return path;     QColor GetStyleColor();
+         return path;
     }
 
     // QDir dir(QCoreApplication::applicationDirPath());
@@ -686,36 +637,6 @@ QString GetDecodeScriptDir()
     }
 #endif
     return "";
-}
-
-QString GetCDecodeDir()
-{
-    // Use the user-writable data directory so users can install C decoders
-    // without modifying the app bundle. The exact directory comes from Qt's
-    // QStandardPaths::AppDataLocation, which expands to
-    //   <OS user data root>/<QCoreApplication::organizationName()>/<applicationName()>/cdecoders
-    // For DreamSourceLab/PXTOOL that resolves to (at runtime, may differ per build):
-    //   macOS:   ~/Library/Application Support/DreamSourceLab/PXTOOL/cdecoders
-    //   Linux:   ~/.local/share/DreamSourceLab/PXTOOL/cdecoders
-    //   Windows: %APPDATA%/DreamSourceLab/PXTOOL/cdecoders
-    // The startup log always prints the resolved path (see appcontrol.cpp).
-    return GetUserDataDir() + "/cdecoders";
-}
-
-QString GetBundledCDecodeDir()
-{
-    // C decoders shipped with the app live next to res/, demo/, lang/ under the
-    // resource share/PXTOOL directory. CMake installs them via:
-    //   install(TARGETS spi LIBRARY DESTINATION ${MAC_RES_PREFIX}share/PXTOOL/cdecoders)
-    // So on macOS the dylib ends up at:
-    //   <App>.app/Contents/Resources/share/PXTOOL/cdecoders/spi.dylib
-    // and on Linux at:
-    //   <prefix>/share/PXTOOL/cdecoders/spi.so
-    // Both paths are reachable as GetAppDataDir() + "/cdecoders".
-    QString path = GetAppDataDir() + "/cdecoders";
-    if (QDir(path).exists())
-        return path;
-    return QString();
 }
 
 QString GetProfileDir()
