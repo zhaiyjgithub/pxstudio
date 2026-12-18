@@ -174,8 +174,18 @@ pub fn build(input: &Input<'_>, source: &dyn Source, cache: &mut LaneCache) -> S
                 &mut rects,
                 &mut labels,
             ),
-            // Drawn from P4's analog milestone on.
-            LaneKind::Analog { .. } => true,
+            LaneKind::Analog { channel, .. } => analog_lane(
+                source,
+                *channel,
+                view.offset_samples,
+                spc,
+                input.width,
+                top,
+                bottom,
+                line,
+                lane.color.unwrap_or(p.fg),
+                &mut rects,
+            ),
         };
         if ok {
             cache.lanes.insert(key, (rects.clone(), labels.clone()));
@@ -273,6 +283,42 @@ fn logic_lane(
     }
     if let Some(a) = run {
         push(rects, a as f32, level_y(level), (cols.columns.len() - a) as f32, line, color);
+    }
+    true
+}
+
+/// An analog or DSO channel: per column, a vertical bar from its lowest to
+/// its highest value (a min/max envelope; at high zoom, the trace itself).
+/// The channel's whole range spans the lane's height less a 10% pad, so
+/// the vertical scale is a fraction of the view's height, not volts. False
+/// when the core was busy.
+#[allow(clippy::too_many_arguments)]
+fn analog_lane(
+    source: &dyn Source,
+    channel: i32,
+    start: f64,
+    spc: f64,
+    columns: u32,
+    top: f32,
+    bottom: f32,
+    line: f32,
+    color: Color,
+    rects: &mut Vec<Rect>,
+) -> bool {
+    let cols = match source.analog_columns(channel, start, spc, columns) {
+        Ok(Some(c)) => c,
+        Ok(None) => return true,
+        Err(_) => return false,
+    };
+    let pad = ((bottom - top) * 0.1).round().max(line);
+    let (hi, lo) = (top + pad, bottom - pad - line);
+    let y = |v: f32| (lo - v.clamp(0.0, 1.0) * (lo - hi)).round();
+    for (i, (&min, &max)) in cols.min.iter().zip(&cols.max).enumerate() {
+        if min.is_nan() || max.is_nan() {
+            continue;
+        }
+        let (a, b) = (y(max), y(min));
+        push(rects, i as f32, a, line, b - a + line, color);
     }
     true
 }

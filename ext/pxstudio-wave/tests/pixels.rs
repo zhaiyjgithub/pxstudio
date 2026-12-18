@@ -12,7 +12,7 @@ use futures_executor::block_on;
 use nsh_gpu::{GpuContext, GpuFrame, GpuFrameParts, GpuRenderer, wgpu};
 use pxstudio_wave::{
     Waveform,
-    source::{AnnSpan, Busy, LogicColumns, RenderView, Source, column},
+    source::{AnalogColumns, AnnSpan, Busy, LogicColumns, RenderView, Source, column},
 };
 use serde_json::json;
 
@@ -71,6 +71,21 @@ impl Source for Fake {
         }
         let first = self.level(ch, start.max(0.0) as u64);
         Ok(Some(LogicColumns { first_level: first, sample_count: self.samples, columns: out }))
+    }
+    /// Channel 9: a ramp from 0 to 1 over the first 100 samples, then 1;
+    /// one column per sample covers it exactly, a wider one spans its range.
+    fn analog_columns(&self, channel: i32, start: f64, spc: f64, columns: u32) -> Result<Option<AnalogColumns>, Busy> {
+        if channel != 9 {
+            return Ok(None);
+        }
+        let v = |k: f64| (k / 100.0).clamp(0.0, 1.0) as f32;
+        let (mut min, mut max) = (vec![], vec![]);
+        for c in 0..columns as u64 {
+            let a = start + c as f64 * spc;
+            min.push(v(a));
+            max.push(v(a + spc - 1.0).max(v(a)));
+        }
+        Ok(Some(AnalogColumns { sample_count: self.samples, min, max }))
     }
     fn decode_spans(&self, decoder: &str, _row: i32, _s: f64, _spc: f64, _c: u32, _m: u32) -> Result<Option<Vec<AnnSpan>>, Busy> {
         Ok((decoder == "uart").then(|| self.spans.clone()))
@@ -339,4 +354,22 @@ fn a_busy_core_keeps_the_last_frame_and_asks_for_another() {
     busy.store(false, Ordering::SeqCst);
     render(&g, &mut r, 200, 60, 1.0);
     assert!(!r.animating());
+}
+
+#[test]
+fn analog_lanes_draw_their_envelope() {
+    let g = gpu_or_skip!();
+    // A 100-point lane: the pad is 10, so 0 is at y 89 and 1 at y 10.
+    let layout = json!([{ "kind": "analog", "y": 0, "height": 100, "channel": 9, "color": "#ff0000ff" }]);
+    let mut r = renderer(&g, fake(200.0, 1.0), layout, 0.0);
+    let img = render(&g, &mut r, 200, 100, 1.0);
+    let red = |x: u32| (0..100).filter(|&y| img.at(x, y) == RED).collect::<Vec<_>>();
+    assert_eq!(red(0), vec![89]);
+    assert_eq!(red(50), vec![50]);
+    assert_eq!(red(150), vec![10]);
+    // Zoomed out (10 samples a column), a column spans its range.
+    let mut r = renderer(&g, fake(200.0, 10.0), json!([{ "kind": "dso", "y": 0, "height": 100, "channel": 9, "color": "#ff0000ff" }]), 0.0);
+    let img = render(&g, &mut r, 200, 100, 1.0);
+    let lit: Vec<u32> = (0..100).filter(|&y| img.at(2, y) == RED).collect();
+    assert_eq!(lit, (66..=73).collect::<Vec<_>>());
 }
