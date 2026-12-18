@@ -1,0 +1,337 @@
+/*
+ * This file is part of the PXTOOL project.
+ * PXTOOL is based on PulseView.
+ *
+ * Copyright (C) 2026 DreamSourceLab <support@dreamsourcelab.com>
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301 USA
+ */
+
+
+/*
+ * Headless SigSession test on the demo device. No widgets, no view: the
+ * session runs on a QCoreApplication event loop and is observed through
+ * the model layer (ViewState, measure) and the session-file decoder JSON.
+ */
+
+#include <stdio.h>
+#include <string.h>
+#include <string>
+#include <vector>
+
+#include <QCoreApplication>
+#include <QElapsedTimer>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+
+#include <libsigrok.h>
+#include <libsigrokdecode.h>
+
+#include "pv/sigsession.h"
+#include "pv/storesession.h"
+#include "pv/model/logicsignal.h"
+#include "pv/model/decodetrace.h"
+#include "pv/model/measure.h"
+#include "pv/model/viewstate.h"
+#include "pv/data/logicsnapshot.h"
+#include "pv/data/decoderstack.h"
+#include "pv/data/decode/decoder.h"
+#include "pv/api/session_service.h"
+
+static int g_failures = 0;
+static int g_checks = 0;
+
+static bool check_impl(bool ok, const char *expr, int line)
+{
+    g_checks++;
+    if (!ok) {
+        g_failures++;
+        fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, line, expr);
+    }
+    return ok;
+}
+
+#define CHECK(cond) check_impl((cond), #cond, __LINE__)
+
+#define REQUIRE(cond) do { \
+    if (!check_impl((cond), #cond, __LINE__)) { finish(); return 1; } \
+} while (0)
+
+class TestCallback : public ISessionCallback
+{
+public:
+    int frames_ended = 0;
+    int signals_changed_count = 0;
+    int data_updated_count = 0;
+    int decode_done_count = 0;
+
+    void session_error() override {}
+    void session_save() override {}
+    void data_updated() override { data_updated_count++; }
+    void update_capture() override {}
+    void cur_snap_samplerate_changed() override {}
+    void signals_changed() override { signals_changed_count++; }
+    void receive_trigger(quint64) override {}
+    void frame_ended() override { frames_ended++; }
+    void frame_began() override {}
+    void show_region(uint64_t, uint64_t, bool) override {}
+    void show_wait_trigger() override {}
+    void repeat_hold(int) override {}
+    void decode_done() override { decode_done_count++; }
+    void receive_data_len(quint64) override {}
+    void receive_header() override {}
+    void trigger_message(int) override {}
+    void delay_prop_msg(QString) override {}
+};
+
+class TestSink : public IMessageSink
+{
+public:
+    std::vector<std::pair<int, QString>> messages;
+    void post_message(int level, const QString &text) override
+    {
+        messages.push_back({level, text});
+    }
+};
+
+static pv::SigSession *g_session = nullptr;
+
+static void finish()
+{
+    if (g_session)
+        g_session->uninit();
+    printf("%d checks, %d failures\n", g_checks, g_failures);
+}
+
+template <typename Pred>
+static bool spin_until(Pred pred, int timeout_ms)
+{
+    QElapsedTimer t;
+    t.start();
+    while (!pred()) {
+        if (t.elapsed() > timeout_ms)
+            return false;
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+    }
+    return true;
+}
+
+/* Edges around `sample` found by scanning raw samples, for comparison
+ * with model::measure_logic_pulse(). */
+static pv::model::LogicPulse brute_pulse(pv::data::LogicSnapshot *s, int ch, uint64_t sample)
+{
+    pv::model::LogicPulse p;
+    const uint64_t n = s->get_ring_sample_count();
+    p.samplerate = s->samplerate();
+
+    const bool level = s->get_sample(sample, ch);
+    uint64_t start = sample;
+    while (start > 0 && s->get_sample(start - 1, ch) == level)
+        start--;
+    uint64_t mid = sample + 1;
+    while (mid < n && s->get_sample(mid, ch) == level)
+        mid++;
+    if (mid >= n) {
+        if (start == 0)
+            return p;
+        p.valid = true;
+        p.start = start;
+        p.mid = n;
+        return p;
+    }
+    uint64_t end = mid + 1;
+    while (end < n && s->get_sample(end, ch) != level)
+        end++;
+    p.valid = p.period_valid = true;
+    p.start = start;
+    p.mid = mid;
+    p.end = end;
+    return p;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc < 3) {
+        fprintf(stderr, "usage: %s <resources dir> <lib dir>\n", argv[0]);
+        return 2;
+    }
+
+    QCoreApplication app(argc, argv);
+
+    ds_set_user_data_dir(argv[1]);
+    REQUIRE(srd_init(argv[2]) == SRD_OK);
+    REQUIRE(srd_decoder_load_all() == SRD_OK);
+
+    TestCallback callback;
+    TestSink sink;
+    pv::SigSession session;
+    g_session = &session;
+    session.set_callback(&callback);
+    session.set_message_sink(&sink);
+    REQUIRE(session.init());
+    REQUIRE(session.set_default_device());
+
+    DeviceAgent *dev = session.get_device();
+    REQUIRE(dev->is_demo());
+    if (dev->get_work_mode() != LOGIC)
+        REQUIRE(session.switch_work_mode(LOGIC));
+    REQUIRE(dev->get_work_mode() == LOGIC);
+    CHECK(dev->set_config_string(SR_CONF_PATTERN_MODE, "random"));
+    CHECK(dev->set_config_uint64(SR_CONF_SAMPLERATE, 1000000));
+    CHECK(dev->set_config_uint64(SR_CONF_LIMIT_SAMPLES, 65536));
+    session.init_signals();
+
+    // ---- capture ----
+    const auto &sigs = session.get_signals();
+    REQUIRE(!sigs.empty());
+    for (auto *s : sigs)
+        CHECK(s->signal_type() == SR_CHANNEL_LOGIC);
+
+    REQUIRE(session.start_capture(false));
+    CHECK(spin_until([&]() { return !session.is_working(); }, 30000));
+
+    pv::data::LogicSnapshot *logic = session.get_view_logic_snapshot();
+    REQUIRE(logic != nullptr);
+    const uint64_t n = logic->get_ring_sample_count();
+    printf("captured %llu samples on %d signals at %llu Hz\n",
+           (unsigned long long)n, (int)sigs.size(),
+           (unsigned long long)session.cur_snap_samplerate());
+    REQUIRE(n == 65536);
+    CHECK(session.cur_snap_samplerate() == 1000000);
+    CHECK(callback.data_updated_count > 0);
+
+    // ---- view state ----
+    pv::model::ViewState *vs = session.view_state();
+    int changes = 0;
+    vs->on_changed = [&changes]() { changes++; };
+    vs->set_width(1000);
+    vs->auto_set_max_scale();
+    CHECK(vs->offset() == 0);
+    // Fit uses the session's sample limit (as View::auto_set_max_scale did),
+    // so the captured samples always fit in the width.
+    CHECK(vs->pixel2index(vs->width()) >= n * 0.99);
+    CHECK(vs->pixel2index(vs->width()) >= session.cur_samplelimits() * 0.99);
+    CHECK(vs->pixel2index(vs->width()) <= session.cur_samplelimits() * 1.01);
+    CHECK(vs->index2pixel(0) == 0);
+
+    const double fit_scale = vs->scale();
+    vs->zoom(1);
+    CHECK(vs->scale() < fit_scale);
+    vs->zoom(-1);
+    CHECK(vs->scale() <= fit_scale * 1.0001);
+    CHECK(changes > 0);
+
+    vs->show_region(1000, 2000, false);
+    CHECK(vs->pixel2index(0) <= 1000.5);
+    CHECK(vs->pixel2index(vs->width()) >= 1999.5);
+
+    // ---- cursors through SessionService (the RPC layer) ----
+    pv::api::SessionService service(&session, dev);
+    CHECK(service.add_cursor(100).ok());
+    CHECK(service.add_cursor(5000).ok());
+    auto cursors = service.get_cursors();
+    REQUIRE(cursors.size() == 2);
+    CHECK(cursors[0].sample_pos == 100);
+    CHECK(cursors[1].sample_pos == 5000);
+    CHECK(cursors[1].time_sec > 0.004999 && cursors[1].time_sec < 0.005001);
+    CHECK(service.remove_cursor(0).ok());
+    CHECK(service.get_cursors().size() == 1);
+    CHECK(!service.remove_cursor(5).ok());
+    CHECK(service.clear_cursors().ok());
+    CHECK(service.get_cursors().empty());
+
+    // ---- measure ----
+    CHECK(service.get_measurements().empty());   // no measure point yet
+    const int ch = sigs.front()->get_index();
+    int compared = 0;
+    for (uint64_t sample = 1; sample < n; sample += 4099) {
+        auto m = pv::model::measure_logic_pulse(logic, ch, sample);
+        auto b = brute_pulse(logic, ch, sample);
+        CHECK(m.valid == b.valid);
+        CHECK(m.period_valid == b.period_valid);
+        if (m.valid && b.valid) {
+            CHECK(m.start == b.start);
+            CHECK(m.mid == b.mid);
+            if (m.period_valid)
+                CHECK(m.end == b.end);
+        }
+        compared++;
+    }
+    printf("compared %d pulse measurements against a raw scan\n", compared);
+
+    vs->set_measure_point(ch, 3000);
+    auto values = service.get_measurements();
+    REQUIRE(values.size() == 4);
+    auto expect = pv::model::measure_logic_pulse(logic, ch, 3000);
+    CHECK(values[0].valid);
+    CHECK(values[0].unit == "s");
+    CHECK(values[0].value == expect.width_seconds());
+    CHECK(values[2].unit == "Hz");
+
+    auto edges = pv::model::count_edges(logic, ch, 0, n - 1);
+    CHECK(edges.valid);
+    CHECK(edges.rising + edges.falling > 0);
+
+    // ---- decoders from a PXTOOL session file (legacy ids) ----
+    pv::StoreSession store(&session);
+    const char *legacy_json = R"([
+        {"id": "0:uart", "channel": [{"rxtx": 0}],
+         "options": {"baudrate": 115200}, "stacked decoders": [],
+         "label": "UART-A", "engine_hint": 2, "version": 1},
+        {"id": "i2c", "channel": [{"scl": 1}, {"sda": 2}],
+         "options": {}, "stacked decoders": [], "version": 1},
+        {"id": "nosuch_decoder", "channel": [], "options": {}}
+    ])";
+    QJsonArray dec_array = QJsonDocument::fromJson(legacy_json).array();
+    REQUIRE(dec_array.size() == 3);
+
+    std::vector<pv::DecoderLoadResult> results;
+    CHECK(store.load_decoders(dec_array, &results));
+    REQUIRE(results.size() == 3);
+    CHECK(results[0].resolved_id == "uart_c");
+    CHECK(results[0].trace_index == 0);
+    CHECK(!results[0].missing_channels);
+    CHECK(results[1].resolved_id == "i2c_c");
+    CHECK(results[1].trace_index == 1);
+    CHECK(results[2].trace_index == -1);
+    CHECK(!results[2].error.isEmpty());
+
+    auto &traces = session.get_decode_signals();
+    REQUIRE(traces.size() == 2);
+    CHECK(traces[0]->get_name() == "UART-A");
+    CHECK(traces[0]->decoder()->stack().front()->decoder() == srd_decoder_get_by_id("uart_c"));
+
+    // Saved JSON uses the current ids and no longer carries engine_hint.
+    QJsonArray saved;
+    CHECK(store.gen_decoders_json(saved));
+    REQUIRE(saved.size() == 2);
+    CHECK(saved[0].toObject()["id"].toString() == "uart_c");
+    CHECK(saved[1].toObject()["id"].toString() == "i2c_c");
+    CHECK(!saved[0].toObject().contains("engine_hint"));
+    CHECK(saved[0].toObject()["options"].toObject()["baudrate"].toInt() == 115200);
+
+    // ---- message sink instead of MsgBox ----
+    for (GSList *l = dev->get_channels(); l; l = l->next)
+        dev->enable_probe((sr_channel *)l->data, false);
+    sink.messages.clear();
+    CHECK(!session.start_capture(false));
+    CHECK(!sink.messages.empty());
+    if (!sink.messages.empty())
+        CHECK(sink.messages.front().first == MSG_LEVEL_ERROR);
+
+    finish();
+    return g_failures == 0 ? 0 : 1;
+}
