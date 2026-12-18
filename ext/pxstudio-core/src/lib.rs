@@ -7,7 +7,10 @@
 //! adapter over pxcore's `pv/api`), `core` (the core thread that owns
 //! pxcore, and its event stream), `api` (async calls, usable without NSH;
 //! the tests drive it), `pump` (core events into per-surface signals) and
-//! `exports` (the NSH modules and class).
+//! `exports` (the NSH modules and class). `render` is the GPU renderer's
+//! way in (`ext/pxstudio-wave`): sample data per column and a mirror of the
+//! viewport, read from the render thread without the core thread;
+//! `viewport` turns pointer input into view changes, coalesced.
 //!
 //! The MCP server (design §5.2) plugs in beside `exports`: its HTTP
 //! transport calls the same `api` functions, so agents and the UI share
@@ -21,6 +24,8 @@ mod ffi;
 pub mod model;
 pub mod paths;
 pub mod pump;
+pub mod render;
+pub mod viewport;
 
 use nsh_core::prelude::*;
 

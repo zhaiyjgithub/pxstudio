@@ -1468,16 +1468,19 @@ namespace pv
                                               QString::number((qulonglong)QDateTime::currentMSecsSinceEpoch()).toStdString());
             }
 
-            _capture_data->get_logic()->set_loop(
-                (is_loop_mode() || _is_stream_mode) && !_spill_manager);
-            _capture_data->get_logic()->set_spill_manager(_spill_manager);
-
             bool bNotFree = is_decoding() && _view_data == _capture_data;
+            {
+                // first_payload reallocates the snapshot without its own lock.
+                std::unique_lock<std::shared_mutex> lock(_view_data_lock);
+                _capture_data->get_logic()->set_loop(
+                    (is_loop_mode() || _is_stream_mode) && !_spill_manager);
+                _capture_data->get_logic()->set_spill_manager(_spill_manager);
 
-            _capture_data->get_logic()->first_payload(o,
-                            cur_samplelimits(),
-                            _device_agent.get_channels(),
-                            !bNotFree);
+                _capture_data->get_logic()->first_payload(o,
+                                cur_samplelimits(),
+                                _device_agent.get_channels(),
+                                !bNotFree);
+            }
 
             // @todo Putting this here means that only listeners querying
             // for logic will be notified. Currently the only user of
@@ -1542,6 +1545,7 @@ namespace pv
             }
 
             // first payload
+            std::unique_lock<std::shared_mutex> lock(_view_data_lock);
             _capture_data->get_dso()->first_payload(o, 
                     _device_agent.get_sample_limit(), 
                     _device_agent.get_channels(),
@@ -1628,6 +1632,7 @@ namespace pv
         if (_capture_data->get_analog()->last_ended())
         {
             // first payload
+            std::unique_lock<std::shared_mutex> lock(_view_data_lock);
             accepted = _capture_data->get_analog()->first_payload(
                 compatible, _device_agent.get_sample_limit(),
                 _device_agent.get_channels());
@@ -2750,7 +2755,10 @@ namespace pv
                         if (_view_data != _capture_data)
                             _view_data->clear();
                         
-                        _view_data = _capture_data;
+                        {
+                            std::unique_lock<std::shared_mutex> lock(_view_data_lock);
+                            _view_data = _capture_data;
+                        }
                         invalidate_glitch_filter_state();
                         attach_data_to_signal(_view_data);
                         clear_analog_logic_conversions();
