@@ -1021,6 +1021,11 @@ static int dev_close(struct sr_dev_inst *sdi)
         return SR_OK;
     }
 
+    // Closed already: ds_release_actived_device() closes the active device
+    // and ds_active_device() closes it again before switching away.
+    if (sdi && sdi->status == SR_ST_INACTIVE)
+        return SR_OK;
+
     return SR_ERR_CALL_STATUS;
 }
 

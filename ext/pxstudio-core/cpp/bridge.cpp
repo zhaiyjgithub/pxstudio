@@ -475,21 +475,8 @@ rust::Vec<DecoderLoadRaw> open_file(rust::Str path)
     const QString file = QString::fromStdString(std::string(path));
     if (!QFileInfo(file).isFile())
         fail(ErrorCode::LoadFailed, "no such file: " + std::string(path));
-    // Not SigSession::set_file(): it activates the default device after
-    // adding the file's, and the default prefers the demo device.
-    std::vector<std::string> before;
-    for (auto &e : device_list())
-        before.push_back(std::string(e.id));
     const std::string name = file.toUtf8().toStdString();
-    if (ds_device_from_file(name.c_str()) != SR_OK)
-        fail(ErrorCode::LoadFailed, "the file could not be opened: " + std::string(path));
-    ds_device_handle handle = NULL_HANDLE;
-    for (auto &e : device_list()) {
-        const std::string id(e.id);
-        if (std::find(before.begin(), before.end(), id) == before.end())
-            handle = static_cast<ds_device_handle>(std::strtoull(id.c_str(), nullptr, 10));
-    }
-    if (handle == NULL_HANDLE || !core().session->set_device(handle))
+    if (!core().session->set_file(file))
         fail(ErrorCode::LoadFailed, "the file could not be opened: " + std::string(path));
 
     rust::Vec<DecoderLoadRaw> results;

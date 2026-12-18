@@ -32,7 +32,10 @@
 #include <vector>
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QElapsedTimer>
+#include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -104,6 +107,18 @@ public:
     void post_message(int level, const QString &text) override
     {
         messages.push_back({level, text});
+    }
+};
+
+/* The session entry of a saved file (the bridge writes the same minimal
+ * form; MainWindow wrote the full device/view configuration). */
+class TestDataGetter : public ISessionDataGetter
+{
+public:
+    bool genSessionData(std::string &str) override
+    {
+        str = "{\"Version\": 3}";
+        return true;
     }
 };
 
@@ -212,6 +227,21 @@ int main(int argc, char **argv)
     REQUIRE(n == 65536);
     CHECK(session.cur_snap_samplerate() == 1000000);
     CHECK(callback.data_updated_count > 0);
+
+    // Saved now, reopened at the end (set_file).
+    TestDataGetter data_getter;
+    const QString saved_file = QDir::temp().filePath(
+        QString("pxcore_session_test_%1.dsl").arg(QCoreApplication::applicationPid()));
+    QFile::remove(saved_file);
+    {
+        pv::StoreSession saver(&session);
+        saver._sessionDataGetter = &data_getter;
+        saver.setOutputFileName(saved_file);
+        CHECK(saver.save_start());
+        saver.wait();
+        CHECK(saver.error().isEmpty());
+    }
+    CHECK(QFileInfo(saved_file).isFile());
 
     // ---- view state ----
     pv::model::ViewState *vs = session.view_state();
@@ -331,6 +361,28 @@ int main(int argc, char **argv)
     CHECK(!sink.messages.empty());
     if (!sink.messages.empty())
         CHECK(sink.messages.front().first == MSG_LEVEL_ERROR);
+
+    // ---- set_file selects the file's device, not the Demo Device ----
+    for (GSList *l = dev->get_channels(); l; l = l->next)
+        dev->enable_probe((sr_channel *)l->data, true);
+    REQUIRE(session.set_file(saved_file));
+    CHECK(dev->is_file());
+    CHECK(!dev->is_demo());
+    CHECK(QFileInfo(dev->path()).fileName() == QFileInfo(saved_file).fileName());
+    REQUIRE(session.start_capture(true));
+    CHECK(spin_until([&]() { return !session.is_working(); }, 30000));
+    pv::data::LogicSnapshot *reread = session.get_view_logic_snapshot();
+    REQUIRE(reread != nullptr);
+    CHECK(reread->get_ring_sample_count() == n);
+
+    // SessionService::load_file goes through the same path.
+    REQUIRE(session.set_default_device());
+    CHECK(dev->is_demo());
+    pv::api::SessionService file_service(&session, dev);
+    CHECK(file_service.load_file(saved_file.toStdString()).ok());
+    CHECK(dev->is_file());
+    CHECK(!dev->is_demo());
+    QFile::remove(saved_file);
 
     finish();
     return g_failures == 0 ? 0 : 1;

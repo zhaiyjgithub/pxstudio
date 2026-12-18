@@ -45,6 +45,7 @@ extern "C" {
 #include "model/lissajoustrace.h"
 #include "model/mathtrace.h"
 
+#include <algorithm>
 #include <assert.h>
 #include <stdexcept>
 #include <sys/stat.h>
@@ -337,13 +338,48 @@ namespace pv
 
         std::string file_str = name.toUtf8().toStdString();
 
+        // Note the devices listed before the file's is added: the file's
+        // device is the one that is new afterwards. set_default_device()
+        // would pick the Demo Device instead.
+        std::vector<ds_device_handle> before;
+        {
+            struct ds_device_base_info *array = NULL;
+            int count = 0;
+            if (ds_get_device_list(&array, &count) == SR_OK && array) {
+                for (int i = 0; i < count; ++i)
+                    before.push_back(array[i].handle);
+                free(array);
+            }
+        }
+
         if (ds_device_from_file(file_str.c_str()) != SR_OK)
         {
             dsv_err("Load file error!");
             return false;
         }
 
-        return set_default_device();
+        ds_device_handle file_handle = NULL_HANDLE;
+        {
+            struct ds_device_base_info *array = NULL;
+            int count = 0;
+            if (ds_get_device_list(&array, &count) != SR_OK || !array || count < 1)
+            {
+                dsv_err("Get device list error!");
+                if (array)
+                    free(array);
+                return false;
+            }
+            for (int i = 0; i < count; ++i) {
+                if (std::find(before.begin(), before.end(), array[i].handle) == before.end())
+                    file_handle = array[i].handle;
+            }
+            // libsigrok appends file devices; fall back to the last one.
+            if (file_handle == NULL_HANDLE)
+                file_handle = array[count - 1].handle;
+            free(array);
+        }
+
+        return set_device(file_handle);
     }
 
     void SigSession::close_file(ds_device_handle dev_handle)
