@@ -1,0 +1,419 @@
+//! What TSX imports from `pxstudio-core` (design §5.1).
+//!
+//! Plain data and events: devices, the session's state as accessors
+//! (`Accessor<T>`, written by the pump), and methods that change it. No
+//! call is shaped after a dialog or a dock; the UI presents the data as it
+//! likes. Every call that reaches the core is `async`: it runs on the core
+//! thread and resolves when the core answers, so the engine thread never
+//! waits. Failures reject with an `Error` whose `code` names a
+//! `PxErrorCode` (`"decoderNotFound"`).
+
+use nsh_core::prelude::*;
+
+use crate::{
+    api,
+    error::PxError,
+    model::*,
+    pump::{self, Dirty},
+};
+
+
+/// Refreshes the signals `dirty` names on this surface, so a method's
+/// change is in its accessors when its promise resolves.
+async fn settle(dirty: Dirty) -> Result<(), PxError> {
+    pump::ensure();
+    pump::refresh(dirty).await
+}
+
+const DEVICE_CHANGE: Dirty = Dirty {
+    capture: true,
+    config: true,
+    traces: true,
+    view: true,
+    decoders: true,
+    device: true,
+    devices: true,
+    high_rate: false,
+};
+
+const fn only(capture: bool, config: bool, traces: bool, view: bool, decoders: bool) -> Dirty {
+    Dirty { capture, config, traces, view, decoders, device: false, devices: false, high_rate: false }
+}
+
+/// The results of the last decoder restore (`openFile`, `loadDecoders`).
+#[derive(Clone, Default, PartialEq)]
+struct LastLoad(Vec<DecoderLoadResult>);
+
+/// Devices, the session, and the core's messages.
+#[module]
+pub struct App;
+
+#[module]
+impl App {
+    /// The devices the app can open; updates on hot-plug and when files
+    /// are opened.
+    pub fn devices(_cx: &mut ModuleCx) -> Signal<Vec<DeviceInfo>> {
+        pump::ensure();
+        global::<Vec<DeviceInfo>>()
+    }
+
+    /// The open device; `null` until the core has started.
+    pub fn device(_cx: &mut ModuleCx) -> Signal<Option<CurrentDevice>> {
+        pump::ensure();
+        global::<Option<CurrentDevice>>()
+    }
+
+    /// The core's recent messages for the user (the last 100), oldest
+    /// first; each new one has a higher `id`.
+    pub fn messages(_cx: &mut ModuleCx) -> Signal<Vec<Message>> {
+        pump::ensure();
+        global::<Vec<Message>>()
+    }
+
+    /// The session (one per app for now), once the core has started.
+    pub async fn session() -> Result<Session, JsError> {
+        settle(DEVICE_CHANGE).await?;
+        Ok(Session {})
+    }
+
+    /// Opens device `id` (from `devices`) in the session.
+    pub async fn open_device(id: String) -> Result<Session, JsError> {
+        api::open_device(id).await?;
+        settle(DEVICE_CHANGE).await?;
+        Ok(Session {})
+    }
+
+    /// Opens a data file (`.dsl`) in the session: reads its data and
+    /// restores its decoders (`Session.loadResults`).
+    pub async fn open_file(path: String) -> Result<Session, JsError> {
+        let results = api::open_file(path).await?;
+        global::<LastLoad>().set(LastLoad(results));
+        settle(DEVICE_CHANGE).await?;
+        Ok(Session {})
+    }
+
+    /// The formats the session exports to.
+    pub async fn export_formats() -> Result<Vec<ExportFormat>, JsError> {
+        Ok(api::export_formats().await?)
+    }
+}
+
+/// The protocol decoders (C plugins).
+#[module]
+pub struct Decoders;
+
+#[module]
+impl Decoders {
+    /// Every decoder the app can add, with its channels and options.
+    pub async fn list() -> Result<Vec<DecoderInfo>, JsError> {
+        Ok(api::available_decoders().await?)
+    }
+}
+
+/// The capture session: capture control, sampling, channels, viewport,
+/// cursors, measurements, decoders and files. Get it from `App.session`,
+/// `App.openDevice` or `App.openFile`.
+#[class]
+pub struct Session {}
+
+#[class]
+impl Session {
+    // ---- state ----
+
+    /// The capture's state and progress (updates about 60 times a second
+    /// while capturing).
+    pub async fn capture(this: Instance<Self>) -> Signal<CaptureStatus> {
+        let _ = this;
+        pump::ensure();
+        global::<CaptureStatus>()
+    }
+
+    /// The sampling settings and their choices.
+    pub async fn sample_config(this: Instance<Self>) -> Signal<SampleConfig> {
+        let _ = this;
+        pump::ensure();
+        global::<SampleConfig>()
+    }
+
+    /// The device's channels.
+    pub async fn traces(this: Instance<Self>) -> Signal<Vec<TraceInfo>> {
+        let _ = this;
+        pump::ensure();
+        global::<Vec<TraceInfo>>()
+    }
+
+    /// The viewport, cursors and measure point.
+    pub async fn view_state(this: Instance<Self>) -> Signal<ViewState> {
+        let _ = this;
+        pump::ensure();
+        global::<ViewState>()
+    }
+
+    /// The session's decoders and their progress.
+    pub async fn decoders(this: Instance<Self>) -> Signal<Vec<DecoderState>> {
+        let _ = this;
+        pump::ensure();
+        global::<Vec<DecoderState>>()
+    }
+
+    // ---- capture ----
+
+    /// Starts a capture (`instant`: without waiting for the trigger).
+    pub async fn start(this: Instance<Self>, instant: Option<bool>) -> Result<(), JsError> {
+        let _ = this;
+        api::start_capture(instant.unwrap_or(false)).await?;
+        settle(only(true, false, false, true, false)).await?;
+        Ok(())
+    }
+
+    /// Stops the running capture; resolves once it is asked to stop.
+    pub async fn stop(this: Instance<Self>) -> Result<(), JsError> {
+        let _ = this;
+        api::stop_capture().await?;
+        settle(only(true, false, false, false, false)).await?;
+        Ok(())
+    }
+
+    /// Resolves with the final status once the running capture ends
+    /// (rejects after `timeoutMs`, 5 minutes when left out).
+    pub async fn wait_for_capture(this: Instance<Self>, timeout_ms: Option<f64>) -> Result<CaptureStatus, JsError> {
+        let _ = this;
+        let status = api::wait_for_capture(timeout(timeout_ms)).await?;
+        settle(only(true, false, true, true, true)).await?;
+        Ok(status)
+    }
+
+    /// Sets the sample rate in Hz (one of `sampleConfig().sampleRates`).
+    pub async fn set_sample_rate(this: Instance<Self>, rate: f64) -> Result<(), JsError> {
+        let _ = this;
+        api::set_sample_rate(sample_arg(rate, "rate")?).await?;
+        settle(only(false, true, false, true, false)).await?;
+        Ok(())
+    }
+
+    /// Sets the samples per capture.
+    pub async fn set_sample_limit(this: Instance<Self>, limit: f64) -> Result<(), JsError> {
+        let _ = this;
+        api::set_sample_limit(sample_arg(limit, "limit")?).await?;
+        settle(only(false, true, false, true, false)).await?;
+        Ok(())
+    }
+
+    /// Switches the device's work mode.
+    pub async fn set_work_mode(this: Instance<Self>, mode: WorkMode) -> Result<(), JsError> {
+        let _ = this;
+        api::set_work_mode(mode).await?;
+        settle(DEVICE_CHANGE).await?;
+        Ok(())
+    }
+
+    /// Sets the demo device's data pattern (one of
+    /// `sampleConfig().patterns`).
+    pub async fn set_demo_pattern(this: Instance<Self>, pattern: String) -> Result<(), JsError> {
+        let _ = this;
+        api::set_demo_pattern(pattern).await?;
+        settle(DEVICE_CHANGE).await?;
+        Ok(())
+    }
+
+    // ---- channels ----
+
+    /// Changes channel `index`: its name, color or whether it is captured.
+    pub async fn set_trace(this: Instance<Self>, index: i32, patch: TracePatch) -> Result<(), JsError> {
+        let _ = this;
+        api::set_trace(index, patch).await?;
+        settle(only(false, true, true, false, false)).await?;
+        Ok(())
+    }
+
+    // ---- viewport ----
+
+    /// Reports the waveform's width in pixels.
+    pub async fn set_view_width(this: Instance<Self>, width: f64) -> Result<ViewState, JsError> {
+        let _ = this;
+        if !(width.is_finite() && (1.0..=1.0e6).contains(&width)) {
+            return Err(PxError::invalid("`width` must be from 1 to 1000000 pixels").into());
+        }
+        view(api::set_view_width(width.round() as i32).await).await
+    }
+
+    /// Zooms by `steps` (positive: in) around pixel `anchor` (left out:
+    /// the centre).
+    pub async fn zoom(this: Instance<Self>, steps: f64, anchor: Option<f64>) -> Result<ViewState, JsError> {
+        let _ = this;
+        let anchor = anchor.map(|a| a.clamp(0.0, 1.0e6).round() as i32);
+        view(api::zoom(steps, anchor).await).await
+    }
+
+    /// Fits the whole capture into the width.
+    pub async fn zoom_fit(this: Instance<Self>) -> Result<ViewState, JsError> {
+        let _ = this;
+        view(api::zoom_fit().await).await
+    }
+
+    /// Shows samples `start` to `end`.
+    pub async fn show_region(this: Instance<Self>, start: f64, end: f64) -> Result<ViewState, JsError> {
+        let _ = this;
+        let (start, end) = (sample_arg(start, "start")?, sample_arg(end, "end")?);
+        view(api::show_region(start, end).await).await
+    }
+
+    /// Sets the scale (seconds per pixel) and the left edge (pixels): pans
+    /// and zooms to an exact place.
+    pub async fn set_scale_offset(this: Instance<Self>, scale: f64, offset: f64) -> Result<ViewState, JsError> {
+        let _ = this;
+        if !offset.is_finite() || offset.abs() > 9.0e15 {
+            return Err(PxError::invalid("`offset` is out of range").into());
+        }
+        view(api::set_scale_offset(scale, offset.round() as i64).await).await
+    }
+
+    // ---- cursors and measurements ----
+
+    /// Adds a time cursor at `sample`; its key.
+    pub async fn add_cursor(this: Instance<Self>, sample: f64) -> Result<f64, JsError> {
+        let _ = this;
+        let key = api::add_cursor(sample_arg(sample, "sample")?).await?;
+        settle(only(false, false, false, true, false)).await?;
+        Ok(key as f64)
+    }
+
+    /// Moves cursor `key` to `sample`.
+    pub async fn move_cursor(this: Instance<Self>, key: f64, sample: f64) -> Result<ViewState, JsError> {
+        let _ = this;
+        let (key, sample) = (sample_arg(key, "key")?, sample_arg(sample, "sample")?);
+        view(api::move_cursor(key, sample).await).await
+    }
+
+    /// Removes cursor `key`.
+    pub async fn remove_cursor(this: Instance<Self>, key: f64) -> Result<ViewState, JsError> {
+        let _ = this;
+        view(api::remove_cursor(sample_arg(key, "key")?).await).await
+    }
+
+    /// Removes every cursor.
+    pub async fn clear_cursors(this: Instance<Self>) -> Result<ViewState, JsError> {
+        let _ = this;
+        view(api::clear_cursors().await).await
+    }
+
+    /// Measures the pulse on channel `channel` around `sample`
+    /// (`measurements`).
+    pub async fn set_measure_point(this: Instance<Self>, channel: i32, sample: f64) -> Result<ViewState, JsError> {
+        let _ = this;
+        view(api::set_measure_point(channel, sample_arg(sample, "sample")?).await).await
+    }
+
+    /// Stops measuring.
+    pub async fn clear_measure_point(this: Instance<Self>) -> Result<ViewState, JsError> {
+        let _ = this;
+        view(api::clear_measure_point().await).await
+    }
+
+    /// The pulse measurements at the measure point (width, period,
+    /// frequency, duty); empty without one.
+    pub async fn measurements(this: Instance<Self>) -> Result<Vec<crate::model::Measurement>, JsError> {
+        let _ = this;
+        Ok(api::measurements().await?)
+    }
+
+    // ---- decoders ----
+
+    /// Adds a decoder; its instance id. It decodes the current data and
+    /// every capture after.
+    pub async fn add_decoder(this: Instance<Self>, spec: DecoderSpec) -> Result<String, JsError> {
+        let _ = this;
+        let id = api::add_decoder(spec).await?;
+        settle(only(true, false, false, false, true)).await?;
+        Ok(id)
+    }
+
+    /// Removes decoder `instanceId`.
+    pub async fn remove_decoder(this: Instance<Self>, instance_id: String) -> Result<(), JsError> {
+        let _ = this;
+        api::remove_decoder(instance_id).await?;
+        settle(only(true, false, false, false, true)).await?;
+        Ok(())
+    }
+
+    /// Restores decoders from a session file's `decoders` JSON (PXTOOL's
+    /// format; legacy ids such as `"0:uart"` resolve to the C decoders).
+    pub async fn load_decoders(this: Instance<Self>, json: String) -> Result<Vec<DecoderLoadResult>, JsError> {
+        let _ = this;
+        let results = api::load_decoders(json).await?;
+        global::<LastLoad>().set(LastLoad(results.clone()));
+        settle(only(true, false, false, false, true)).await?;
+        Ok(results)
+    }
+
+    /// How the decoders of the last `App.openFile` or `loadDecoders` were
+    /// restored.
+    pub async fn load_results(this: Instance<Self>) -> Vec<DecoderLoadResult> {
+        let _ = this;
+        global::<LastLoad>().get_untracked().0
+    }
+
+    /// Resolves with the decoders' states once none is running (rejects
+    /// after `timeoutMs`, 5 minutes when left out).
+    pub async fn wait_for_decoders(this: Instance<Self>, timeout_ms: Option<f64>) -> Result<Vec<DecoderState>, JsError> {
+        let _ = this;
+        let states = api::wait_for_decoders(timeout(timeout_ms)).await?;
+        settle(only(true, false, false, false, true)).await?;
+        Ok(states)
+    }
+
+    /// A page of a decoder's annotations (for a virtualized table).
+    pub async fn annotations(this: Instance<Self>, query: AnnotationQuery) -> Result<AnnotationPage, JsError> {
+        let _ = this;
+        Ok(api::annotations(query).await?)
+    }
+
+    // ---- files ----
+
+    /// Saves the session (data and decoders) to `path`; `onProgress` hears
+    /// the progress from 0 to 1.
+    pub async fn save(
+        this: Instance<Self>,
+        path: String,
+        #[args(progress)] on_progress: Option<Callback<f64>>,
+    ) -> Result<(), JsError> {
+        let _ = this;
+        api::save(path, progress(on_progress)).await?;
+        Ok(())
+    }
+
+    /// Exports the data; `onProgress` hears the progress from 0 to 1.
+    pub async fn export(
+        this: Instance<Self>,
+        options: ExportOptions,
+        #[args(progress)] on_progress: Option<Callback<f64>>,
+    ) -> Result<(), JsError> {
+        let _ = this;
+        api::export(options, progress(on_progress)).await?;
+        Ok(())
+    }
+}
+
+fn timeout(ms: Option<f64>) -> u64 {
+    match ms {
+        Some(ms) if ms.is_finite() && ms > 0.0 => ms.min(86_400_000.0) as u64,
+        _ => 300_000,
+    }
+}
+
+fn progress(listener: Option<Callback<f64>>) -> impl FnMut(f64) {
+    move |p| {
+        if let Some(listener) = &listener {
+            listener.post(p);
+        }
+    }
+}
+
+async fn view(result: Result<ViewState, PxError>) -> Result<ViewState, JsError> {
+    let state = result?;
+    pump::ensure();
+    if global::<ViewState>().with_untracked(|old| *old != state) {
+        global::<ViewState>().set(state.clone());
+    }
+    Ok(state)
+}

@@ -1,99 +1,34 @@
-//! The app's Rust, an nshm of its own (`nsh.json` `"dependencies"`): what
-//! `App.tsx` imports from `pxstudio-core`. Their TypeScript declarations are
-//! generated from these types into `.nsh/types/pxstudio-core.d.ts`.
+//! PXStudio's bridge to the C/C++ core (`core/`), an nshm of its own
+//! (`nsh.json` `"dependencies"`): what TSX imports from `pxstudio-core`.
+//! Their TypeScript declarations are generated from these types into
+//! `.nsh/types/pxstudio-core.d.ts`.
+//!
+//! Layers, bottom up: `ffi` (the cxx bridge over `cpp/bridge.cpp`, a thin
+//! adapter over pxcore's `pv/api`), `core` (the core thread that owns
+//! pxcore, and its event stream), `api` (async calls, usable without NSH;
+//! the tests drive it), `pump` (core events into per-surface signals) and
+//! `exports` (the NSH modules and class).
+//!
+//! The MCP server (design §5.2) plugs in beside `exports`: its HTTP
+//! transport calls the same `api` functions, so agents and the UI share
+//! one session.
 
 pub mod api;
 pub mod core;
 pub mod error;
+pub mod exports;
 mod ffi;
 pub mod model;
 pub mod paths;
 pub mod pump;
 
-use nsh_base::theme;
 use nsh_core::prelude::*;
-
-
 
 /// What the nshm exports to TSX, imported from `pxstudio-core`.
 #[native_module("pxstudio-core")]
 fn native(registry: &mut Registry) {
     registry
-        .register::<Badge>()
-        .module::<Format>()
-        .class::<Counter>();
-}
-
-// A component: `<Badge label="…" onPress={…} />`. The function's doc comment
-// is the component's in TS, the fields' its props'.
-/// The props of [`Badge`].
-#[derive(Debug, Clone, PartialEq, Props)]
-pub struct BadgeProps {
-    /// The text.
-    pub label: Prop<SharedString>,
-}
-
-/// The events of a [`Badge`].
-#[derive(Debug, Clone, PartialEq, Event)]
-pub enum BadgeEvent {
-    /// The badge was pressed.
-    Press,
-}
-
-/// A pill with a label; pressing it reports `onPress`.
-#[component]
-pub fn Badge(props: BadgeProps, cx: Scope<BadgeEvent>) -> impl IntoElement {
-    view()
-        .px_4()
-        .py_2()
-        .rounded_full()
-        .bg(move || theme().primary)
-        .active(|s| s.bg(move || theme().primary.opacity(0.9)))
-        .on_press(move || cx.emit(BadgeEvent::Press))
-        .child(text(props.label).text_color(move || theme().primary_foreground))
-}
-
-/// Text helpers.
-#[module]
-pub struct Format;
-
-// A module: `Format.times(3)`. The struct's doc comment is the module's in
-// TS (`#[module]` on it and on this block).
-#[module]
-impl Format {
-    /// "once", "twice", "3 times".
-    pub fn times(count: u32) -> String {
-        match count {
-            1 => "once".to_owned(),
-            2 => "twice".to_owned(),
-            n => format!("{n} times"),
-        }
-    }
-}
-
-/// A count kept in Rust.
-#[class]
-pub struct Counter {
-    count: u32,
-}
-
-// A class: `new Counter()`, `counter.increment()`, `counter.count`.
-#[class]
-impl Counter {
-    /// A counter at 0.
-    pub fn new() -> Self {
-        Counter { count: 0 }
-    }
-
-    /// Adds one; the new count.
-    pub fn increment(&mut self) -> u32 {
-        self.count += 1;
-        self.count
-    }
-
-    /// The count.
-    #[getter]
-    pub fn count(&self) -> u32 {
-        self.count
-    }
+        .module::<exports::App>()
+        .module::<exports::Decoders>()
+        .class::<exports::Session>();
 }

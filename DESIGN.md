@@ -23,3 +23,19 @@ when its screen is built.
 ## Redesigns
 
 None yet.
+
+## Bridge surface (P2)
+
+`pxstudio-core` exports plain data and events, not dialog- or dock-shaped calls, so the backlog's
+directions have their data ready:
+
+- Session state is accessors Rust keeps (`capture`, `sampleConfig`, `traces`, `viewState`,
+  `decoders`, `App.devices`, `App.device`, `App.messages`); TSX reads them and calls methods.
+- Decoder panel: `Decoders.list()` gives channels and typed options; `DecoderState` and
+  `DecoderLoadResult` carry `missingChannels` and errors for an inline state.
+- Messages from `IMessageSink` are a log signal (`App.messages`) for toasts or banners; no call
+  opens a modal.
+- Save and export take a path and a format id (`App.exportFormats`); the file dialog and default
+  names belong to the UI.
+- Measurements are numbers with a kind (`Session.measurements`); cursors and the viewport are
+  `ViewState` with methods (`zoom`, `showRegion`, `setScaleOffset`, cursor calls).
