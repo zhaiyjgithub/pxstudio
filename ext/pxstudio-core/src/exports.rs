@@ -10,12 +10,48 @@
 
 use nsh_core::prelude::*;
 
+use std::cell::Cell;
+
 use crate::{
     api,
     error::PxError,
     model::*,
     pump::{self, Dirty},
+    render, viewport,
 };
+
+/// An animated zoom's length (design 6.4: `base`, ease-in-out).
+const ZOOM_MS: f32 = 240.0;
+
+thread_local! {
+    /// The animated value the renderer's `viewMix` is bound to (engine
+    /// thread; one per surface would need a key, there is one surface).
+    static VIEW_MIX: Cell<Option<AnimatedValue>> = const { Cell::new(None) };
+}
+
+/// The view-mix value, made on first use.
+fn view_mix() -> AnimatedValue {
+    VIEW_MIX.with(|cell| {
+        cell.get().unwrap_or_else(|| {
+            let value = animated_value(1.0);
+            cell.set(Some(value));
+            value
+        })
+    })
+}
+
+/// Moves the view-mix value to `toward`, over `ZOOM_MS`, or at once when
+/// the user asks for less motion.
+fn drive_view_mix(toward: Option<f32>) {
+    let Some(toward) = toward else { return };
+    let mix = view_mix();
+    if reduce_motion() {
+        mix.set(toward);
+    } else {
+        mix.set(1.0 - toward);
+        let _ = mix.timing(toward, ZOOM_MS, Easing::EaseInOut);
+    }
+}
 
 
 /// Refreshes the signals `dirty` names on this surface, so a method's
@@ -245,10 +281,85 @@ impl Session {
         view(api::zoom(steps, anchor).await).await
     }
 
-    /// Fits the whole capture into the width.
-    pub async fn zoom_fit(this: Instance<Self>) -> Result<ViewState, JsError> {
+    /// Fits the whole capture into the width; animated (240 ms) unless
+    /// `animate` is false.
+    pub async fn zoom_fit(this: Instance<Self>, animate: Option<bool>) -> Result<ViewState, JsError> {
         let _ = this;
-        view(api::zoom_fit().await).await
+        if animate == Some(false) {
+            return view(api::zoom_fit().await).await;
+        }
+        let (state, toward) = viewport::zoom_fit_animated().await?;
+        drive_view_mix(toward);
+        view(Ok(state)).await
+    }
+
+    /// Zooms by `steps` (positive: in) around pixel `anchor` (left out:
+    /// the centre), animated (240 ms): for buttons, menus and shortcuts.
+    pub async fn zoom_animated(this: Instance<Self>, steps: f64, anchor: Option<f64>) -> Result<ViewState, JsError> {
+        let _ = this;
+        let anchor = anchor.map(|a| a.clamp(0.0, 1.0e6).round() as i32);
+        let (state, toward) = viewport::zoom_animated(steps, anchor).await?;
+        drive_view_mix(toward);
+        view(Ok(state)).await
+    }
+
+    /// The animated value to bind to the waveform's `viewMix` prop: animated
+    /// zooms move it, and the renderer draws the zoom from it.
+    pub async fn view_mix(this: Instance<Self>) -> AnimatedValue {
+        let _ = this;
+        view_mix()
+    }
+
+    /// The handle for the waveform's `session` prop.
+    #[getter]
+    pub fn render_handle(&self) -> f64 {
+        1.0
+    }
+
+    // ---- pointer input on the waveform (coalesced in Rust) ----
+
+    /// A wheel over the waveform: zooms around `x`, pans with `pan`
+    /// (Shift), zooms finely with `fine` (Ctrl/⌘). Returns at once; bursts
+    /// of wheel events become one view change.
+    pub fn wheel(&self, event: WheelInput) {
+        viewport::wheel(viewport::Wheel {
+            x: event.x,
+            dx: event.dx,
+            dy: event.dy,
+            lines: event.lines,
+            fine: event.fine,
+            pan: event.pan,
+        });
+    }
+
+    /// A drag starts at `x` (points): it moves the cursor there, if one is
+    /// within 5 points, else pans. What it moves.
+    pub fn drag_start(&self, x: f64) -> DragInfo {
+        match viewport::drag_start(x) {
+            Some(viewport::DragTarget::Cursor { key, .. }) => DragInfo { cursor: Some(key as f64) },
+            _ => DragInfo { cursor: None },
+        }
+    }
+
+    /// The drag is `dx` points from where it started.
+    pub fn drag_move(&self, dx: f64) {
+        viewport::drag_move(dx);
+    }
+
+    /// The drag ended (no inertia).
+    pub fn drag_end(&self) {
+        viewport::drag_end();
+    }
+
+    /// What is at `x` (points): the sample, and the cursor within 5 points.
+    pub fn hit_test(&self, x: f64) -> HitInfo {
+        match render::view() {
+            Some(v) => {
+                let hit = viewport::hit_test(&v, x);
+                HitInfo { sample: hit.sample.round(), cursor: hit.cursor.map(|k| k as f64) }
+            }
+            None => HitInfo { sample: 0.0, cursor: None },
+        }
     }
 
     /// Shows samples `start` to `end`.
