@@ -55,6 +55,7 @@ struct ExportFormatRaw;
 struct StoreProgressRaw;
 struct DataInfoRaw;
 struct LogicColumnsRaw;
+struct AnalogColumnsRaw;
 struct AnnSpansRaw;
 
 // ---- lifecycle ----
@@ -121,6 +122,8 @@ void store_finish();
 DataInfoRaw render_data_info();
 LogicColumnsRaw render_logic_columns(int32_t channel, double start, double samples_per_column,
                                      uint32_t columns);
+AnalogColumnsRaw render_analog_columns(int32_t channel, double start, double samples_per_column,
+                                       uint32_t columns);
 AnnSpansRaw render_decode_spans(rust::Str instance_id, int32_t row, double start,
                                 double samples_per_column, uint32_t columns, uint32_t max_spans);
 

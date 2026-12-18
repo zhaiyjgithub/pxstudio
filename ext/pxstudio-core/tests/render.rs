@@ -199,6 +199,23 @@ fn render_queries_on_a_demo_capture() {
         let (shown, animating) = render::displayed(toward).unwrap();
         assert!(!animating);
         assert_eq!(shown.samples_per_point, state.samples_per_pixel);
+
+        // ---- analog columns: a DSO capture's min/max per column ----
+        assert_eq!(off_core(|| query(|| render::analog_columns(0, 0.0, 1.0, 100))), None, "no DSO data in logic mode");
+        api::set_work_mode(pxstudio_core::model::WorkMode::Dso).await.unwrap();
+        // A single DSO capture (a running one repeats until stopped).
+        api::start_capture(true).await.unwrap();
+        api::wait_for_capture(TIMEOUT).await.unwrap();
+        let fine = off_core(|| query(|| render::analog_columns(0, 0.0, 1.0, 200)).expect("DSO data"));
+        assert!(fine.sample_count > 200, "{}", fine.sample_count);
+        assert!(fine.min.iter().zip(&fine.max).all(|(a, b)| (0.0..=1.0).contains(a) && a <= b));
+        let n = fine.sample_count as f64;
+        let coarse = off_core(move || query(|| render::analog_columns(0, 0.0, n / 50.0, 60)).unwrap());
+        // The demo's wave swings: an overview column spans a range; columns
+        // past the data have none.
+        assert!(coarse.max[10] - coarse.min[10] > 0.05, "{:?}", (coarse.min[10], coarse.max[10]));
+        assert!(coarse.min[55].is_nan());
+        api::set_work_mode(pxstudio_core::model::WorkMode::Logic).await.unwrap();
     });
 }
 

@@ -306,6 +306,32 @@ pub fn logic_columns(
     }
 }
 
+/// An analog or DSO channel per column: the lowest and highest value in
+/// each, as fractions of the channel's range (0: bottom). NaN: no data.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AnalogColumns {
+    pub sample_count: u64,
+    pub min: Vec<f32>,
+    pub max: Vec<f32>,
+}
+
+/// Analog (or DSO) channel `channel` over the columns, as
+/// [`logic_columns`]. A column reads at most 256 evenly spaced samples, so
+/// a very wide column's extremes are approximate. `Ok(None)`: no data.
+pub fn analog_columns(
+    channel: i32,
+    start: f64,
+    samples_per_column: f64,
+    columns: u32,
+) -> Result<Option<AnalogColumns>, Busy> {
+    let r = ffi::render_analog_columns(channel, start, samples_per_column, columns.min(65535));
+    match r.status {
+        1 => Err(Busy),
+        0 => Ok(Some(AnalogColumns { sample_count: r.sample_count, min: r.min, max: r.max })),
+        _ => Ok(None),
+    }
+}
+
 /// An annotation, or a run narrower than a column (`dense`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct AnnSpan {

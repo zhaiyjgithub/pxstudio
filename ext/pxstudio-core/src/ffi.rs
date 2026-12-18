@@ -271,6 +271,18 @@ pub mod ffi {
         columns: Vec<u8>,
     }
 
+    /// An analog or DSO channel per column (a render query): the lowest
+    /// and highest value in each, as fractions of the channel's range
+    /// (0 at the bottom); NaN where a column has no data.
+    #[derive(Debug, Clone)]
+    struct AnalogColumnsRaw {
+        /// 0 ok, 1 busy, 2 no data.
+        status: i32,
+        sample_count: u64,
+        min: Vec<f32>,
+        max: Vec<f32>,
+    }
+
     /// An annotation, or a run of annotations narrower than a column.
     #[derive(Debug, Clone)]
     struct AnnSpanRaw {
@@ -378,6 +390,7 @@ pub mod ffi {
         // ---- render queries (any thread) ----
         fn render_data_info() -> DataInfoRaw;
         fn render_logic_columns(channel: i32, start: f64, samples_per_column: f64, columns: u32) -> LogicColumnsRaw;
+        fn render_analog_columns(channel: i32, start: f64, samples_per_column: f64, columns: u32) -> AnalogColumnsRaw;
         fn render_decode_spans(
             instance_id: &str,
             row: i32,

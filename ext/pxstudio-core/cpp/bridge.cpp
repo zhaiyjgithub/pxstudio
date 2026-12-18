@@ -28,6 +28,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <functional>
 #include <shared_mutex>
 #include <stdexcept>
 #include <string>
@@ -56,6 +57,8 @@
 #include "pv/data/decoderstack.h"
 #include "pv/data/decode/annotation.h"
 #include "pv/data/logicsnapshot.h"
+#include "pv/data/analogsnapshot.h"
+#include "pv/data/dsosnapshot.h"
 #include "pv/data/formatcapability.h"
 #include "pv/model/decodetrace.h"
 #include "pv/model/signal.h"
@@ -1175,6 +1178,85 @@ LogicColumnsRaw render_logic_columns(int32_t channel, double start, double spc, 
         if (edges[c].second)
             v |= COLUMN_LEVEL;
         out[first + c] = v;
+    }
+    r.status = RENDER_OK;
+    return r;
+}
+
+AnalogColumnsRaw render_analog_columns(int32_t channel, double start, double spc, uint32_t columns)
+{
+    AnalogColumnsRaw r;
+    r.status = RENDER_BUSY;
+    r.sample_count = 0;
+    if (!(spc > 0) || !std::isfinite(start) || columns == 0 || columns > 65535 || channel < 0) {
+        r.status = RENDER_NO_DATA;
+        return r;
+    }
+    RenderGuard guard;
+    if (!guard.ok())
+        return r;
+    pv::SigSession *s = g_core->session.get();
+    std::shared_lock<std::shared_mutex> view(s->view_data_lock());
+    r.status = RENDER_NO_DATA;
+
+    // One sampled value per (column, sample): a fraction of the channel's
+    // range, 0 at the bottom. At most `kMaxScan` samples are read per
+    // column; wider columns read evenly spaced ones (an approximation of
+    // the envelope that stays cheap at any zoom).
+    constexpr uint64_t kMaxScan = 256;
+    uint64_t n = 0;
+    std::function<float(uint64_t)> value;
+    auto *dso = static_cast<pv::data::DsoSnapshot *>(s->get_snapshot(SR_CHANNEL_DSO));
+    auto *analog = static_cast<pv::data::AnalogSnapshot *>(s->get_snapshot(SR_CHANNEL_ANALOG));
+    if (dso && !dso->empty() && dso->has_data(channel) && dso->get_sample_count() > 0) {
+        n = dso->get_sample_count();
+        const uint8_t *data = dso->get_samples(0, static_cast<int64_t>(n - 1), static_cast<uint16_t>(channel));
+        value = [data](uint64_t i) { return data[i] / 255.0f; };
+    } else if (analog && !analog->empty() && analog->has_data(channel) && analog->get_sample_count() > 0) {
+        n = analog->get_sample_count();
+        const int order = analog->get_ch_order(channel);
+        if (order < 0)
+            return r;
+        double lo = 0, hi = 0;
+        if (analog->is_float()) {
+            lo = analog->channel_min(order);
+            hi = analog->channel_max(order);
+        } else {
+            const unsigned bits = std::min<unsigned>(32, analog->get_unit_bytes() * 8u);
+            hi = static_cast<double>((uint64_t(1) << bits) - 1);
+        }
+        const double range = hi > lo ? hi - lo : 1.0;
+        value = [analog, order, lo, range](uint64_t i) {
+            return static_cast<float>((analog->sample_as_double(order, i) - lo) / range);
+        };
+    } else {
+        return r;
+    }
+    r.sample_count = n;
+    r.min.reserve(columns);
+    r.max.reserve(columns);
+    for (uint32_t c = 0; c < columns; c++) {
+        r.min.push_back(NAN);
+        r.max.push_back(NAN);
+    }
+    for (uint32_t c = 0; c < columns; c++) {
+        const double a = start + c * spc, b = a + spc;
+        if (b <= 0 || a >= static_cast<double>(n))
+            continue;
+        // The sample at the column's start joins it to the previous column.
+        const uint64_t first = static_cast<uint64_t>(std::max(0.0, std::floor(a)));
+        const uint64_t last = std::min<uint64_t>(n - 1, static_cast<uint64_t>(std::max(0.0, std::ceil(b))));
+        const uint64_t span = last - first + 1;
+        const uint64_t step = std::max<uint64_t>(1, span / kMaxScan);
+        float lo = INFINITY, hi = -INFINITY;
+        for (uint64_t i = first; i <= last; i += step) {
+            const float v = value(i);
+            lo = std::min(lo, v);
+            hi = std::max(hi, v);
+        }
+        const float v = value(last);
+        r.min[c] = std::min(lo, v);
+        r.max[c] = std::max(hi, v);
     }
     r.status = RENDER_OK;
     return r;
