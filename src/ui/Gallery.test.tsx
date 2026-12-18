@@ -1,0 +1,25 @@
+// The Gallery renders every section in both appearances.
+import { expect, open, test } from "nsh/test";
+
+const sections = ["Foundations", "Icons", "Buttons", "Inputs", "Toolbar", "Menus", "DataTable", "Dock", "Feedback"];
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`the gallery shows every section in ${scheme}`, async () => {
+    const app = await open("./Gallery.main.tsx", { platform: "macos", width: 1280, height: 900, colorScheme: scheme });
+    await app.waitFor(`Showing ${scheme}`);
+    await app.waitFor("Semantic tokens (NSH default theme)");
+    for (const name of sections) {
+      await app.press(`role:tab[${name}]`);
+      expect(app.accessibility(`role:tab[${name}]`)?.selected).toBe(true);
+    }
+    await app.waitFor("Dock");
+  }, 60000);
+}
+
+test("the appearance switch pins light and dark", async () => {
+  const app = await open("./Gallery.main.tsx", { platform: "macos", width: 1280, height: 900, colorScheme: "light" });
+  await app.press("Dark");
+  await app.waitFor("Showing dark");
+  await app.press("Light");
+  await app.waitFor("Showing light");
+});

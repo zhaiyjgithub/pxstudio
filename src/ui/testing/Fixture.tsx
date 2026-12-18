@@ -170,7 +170,7 @@ const fixtures: Record<string, () => JSX.Element> = {
 function Fixture() {
   const name = resource(() => Storage.getItem("fixture"));
   return (
-    <View class="flex-1 bg-background">
+    <View class="flex-1 bg-background text-foreground">
       <If when={name()}>{(n) => (fixtures[n()] ?? (() => <Text>Unknown fixture</Text>))()}</If>
     </View>
   );

@@ -44,3 +44,10 @@ test("the core lists the demo device and captures from it", async () => {
   expect(traces()[0].name).toBe("probe");
   await session.setTrace(0, { name });
 }, 60000);
+
+test("the dev screen opens the Gallery in a window of its own", async () => {
+  const app = await open("./App.tsx", { platform: "macos" });
+  await app.waitFor("Demo Device (open)", { timeout: 150000 });
+  await app.press("Gallery");
+  await app.waitUntil(() => app.windowIds().includes("gallery"));
+}, 180000);

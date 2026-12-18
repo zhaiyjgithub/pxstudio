@@ -1,5 +1,6 @@
 import { mount, resource, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
+import { Gallery } from "./src/ui/Gallery";
 import { Button } from "nsh-shadcn";
 import { App as Core } from "pxstudio-core";
 
@@ -27,7 +28,7 @@ function App() {
   };
 
   return (
-    <View class="flex-1 gap-4 bg-background p-6">
+    <View class="flex-1 gap-4 bg-background p-6 text-foreground">
       <Text class="text-xl text-foreground">Devices</Text>
       <View class="gap-1">
         <Each of={devices()?.() ?? []} key={(d) => d.id}>
@@ -44,11 +45,17 @@ function App() {
       </Text>
       <Text class="text-foreground">{`Samples: ${status()?.samples ?? 0}`}</Text>
       <Text class="text-foreground">{`Channels: ${enabled()} enabled`}</Text>
-      <View class="flex-row">
+      <View class="flex-row gap-2">
         <Button
           label={running() ? "Stop" : "Capture"}
           disabled={!session()}
           onPress={toggle}
+        />
+        {/* The design system's Gallery (P3), in a window of its own. */}
+        <Button
+          label="Gallery"
+          variant="outline"
+          onPress={() => Window.open(Gallery, { id: "gallery", title: "Gallery", defaultSize: { width: 1200, height: 820 } })}
         />
       </View>
     </View>
