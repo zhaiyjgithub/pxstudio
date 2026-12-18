@@ -39,6 +39,9 @@ option(PXCORE_BUILD_TESTS "Build the core tests" ON)
 option(PXCORE_BUILD_PXCORE "Build the pxcore C++ library (needs Qt6::Core)" ON)
 option(PXCORE_ENABLE_UPSTREAM_COMPAT_DEMO "Build the upstream-compat demo driver" ON)
 option(PXCORE_ENABLE_UPSTREAM_FX2LAFW "Build the upstream-compat fx2lafw scan-only driver" OFF)
+# The Rust bridge (ext/pxstudio-core) links everything statically into the
+# NSH host; the C decoder plugins do not link libsigrokdecode either way.
+option(PXCORE_SIGROKDECODE_SHARED "Build libsigrokdecode as a shared library" ON)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "Build type" FORCE)
@@ -167,9 +170,14 @@ target_link_libraries(sigrok PUBLIC common PkgConfig::GLIB PkgConfig::LIBUSB Pkg
     Threads::Threads ${CMAKE_DL_LIBS})
 
 #===============================================================================
-#= libsigrokdecode (shared, C decoders only)
+#= libsigrokdecode (C decoders only; shared unless PXCORE_SIGROKDECODE_SHARED=OFF)
 #-------------------------------------------------------------------------------
-add_library(sigrokdecode SHARED
+if(PXCORE_SIGROKDECODE_SHARED)
+    set(PXCORE_SIGROKDECODE_KIND SHARED)
+else()
+    set(PXCORE_SIGROKDECODE_KIND STATIC)
+endif()
+add_library(sigrokdecode ${PXCORE_SIGROKDECODE_KIND}
     libsigrokdecode/srd.c
     libsigrokdecode/decoder.c
     libsigrokdecode/c_decoder_api.c
