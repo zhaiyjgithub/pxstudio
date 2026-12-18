@@ -40,9 +40,9 @@ export function decodeToken(index: number): DecodeToken {
  * binding, a `computed` or an effect and it follows the theme and the
  * appearance. */
 export interface WavePalette {
-  bg: string;
-  grid: string;
-  fg: string;
+  waveBg: string;
+  waveGrid: string;
+  waveFg: string;
   cursor: string;
   trigger: string;
   selection: string;
@@ -51,9 +51,9 @@ export interface WavePalette {
 
 export function wavePalette(): WavePalette {
   return {
-    bg: token("wave-bg"),
-    grid: token("wave-grid"),
-    fg: token("wave-fg"),
+    waveBg: token("wave-bg"),
+    waveGrid: token("wave-grid"),
+    waveFg: token("wave-fg"),
     cursor: token("cursor"),
     trigger: token("trigger"),
     selection: token("selection"),

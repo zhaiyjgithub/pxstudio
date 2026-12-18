@@ -45,6 +45,7 @@ extern "C" {
 #include "model/lissajoustrace.h"
 #include "model/mathtrace.h"
 
+#include <algorithm>
 #include <assert.h>
 #include <stdexcept>
 #include <sys/stat.h>
@@ -337,13 +338,48 @@ namespace pv
 
         std::string file_str = name.toUtf8().toStdString();
 
+        // Note the devices listed before the file's is added: the file's
+        // device is the one that is new afterwards. set_default_device()
+        // would pick the Demo Device instead.
+        std::vector<ds_device_handle> before;
+        {
+            struct ds_device_base_info *array = NULL;
+            int count = 0;
+            if (ds_get_device_list(&array, &count) == SR_OK && array) {
+                for (int i = 0; i < count; ++i)
+                    before.push_back(array[i].handle);
+                free(array);
+            }
+        }
+
         if (ds_device_from_file(file_str.c_str()) != SR_OK)
         {
             dsv_err("Load file error!");
             return false;
         }
 
-        return set_default_device();
+        ds_device_handle file_handle = NULL_HANDLE;
+        {
+            struct ds_device_base_info *array = NULL;
+            int count = 0;
+            if (ds_get_device_list(&array, &count) != SR_OK || !array || count < 1)
+            {
+                dsv_err("Get device list error!");
+                if (array)
+                    free(array);
+                return false;
+            }
+            for (int i = 0; i < count; ++i) {
+                if (std::find(before.begin(), before.end(), array[i].handle) == before.end())
+                    file_handle = array[i].handle;
+            }
+            // libsigrok appends file devices; fall back to the last one.
+            if (file_handle == NULL_HANDLE)
+                file_handle = array[count - 1].handle;
+            free(array);
+        }
+
+        return set_device(file_handle);
     }
 
     void SigSession::close_file(ds_device_handle dev_handle)
@@ -1432,16 +1468,19 @@ namespace pv
                                               QString::number((qulonglong)QDateTime::currentMSecsSinceEpoch()).toStdString());
             }
 
-            _capture_data->get_logic()->set_loop(
-                (is_loop_mode() || _is_stream_mode) && !_spill_manager);
-            _capture_data->get_logic()->set_spill_manager(_spill_manager);
-
             bool bNotFree = is_decoding() && _view_data == _capture_data;
+            {
+                // first_payload reallocates the snapshot without its own lock.
+                std::unique_lock<std::shared_mutex> lock(_view_data_lock);
+                _capture_data->get_logic()->set_loop(
+                    (is_loop_mode() || _is_stream_mode) && !_spill_manager);
+                _capture_data->get_logic()->set_spill_manager(_spill_manager);
 
-            _capture_data->get_logic()->first_payload(o,
-                            cur_samplelimits(),
-                            _device_agent.get_channels(),
-                            !bNotFree);
+                _capture_data->get_logic()->first_payload(o,
+                                cur_samplelimits(),
+                                _device_agent.get_channels(),
+                                !bNotFree);
+            }
 
             // @todo Putting this here means that only listeners querying
             // for logic will be notified. Currently the only user of
@@ -1506,6 +1545,7 @@ namespace pv
             }
 
             // first payload
+            std::unique_lock<std::shared_mutex> lock(_view_data_lock);
             _capture_data->get_dso()->first_payload(o, 
                     _device_agent.get_sample_limit(), 
                     _device_agent.get_channels(),
@@ -1592,6 +1632,7 @@ namespace pv
         if (_capture_data->get_analog()->last_ended())
         {
             // first payload
+            std::unique_lock<std::shared_mutex> lock(_view_data_lock);
             accepted = _capture_data->get_analog()->first_payload(
                 compatible, _device_agent.get_sample_limit(),
                 _device_agent.get_channels());
@@ -2714,7 +2755,10 @@ namespace pv
                         if (_view_data != _capture_data)
                             _view_data->clear();
                         
-                        _view_data = _capture_data;
+                        {
+                            std::unique_lock<std::shared_mutex> lock(_view_data_lock);
+                            _view_data = _capture_data;
+                        }
                         invalidate_glitch_filter_state();
                         attach_data_to_signal(_view_data);
                         clear_analog_logic_conversions();

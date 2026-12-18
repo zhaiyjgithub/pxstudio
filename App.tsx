@@ -1,8 +1,13 @@
 import { mount, resource, Text, View } from "nsh";
-import { Window } from "nsh/desktop";
+import { Menu, Window } from "nsh/desktop";
 import { Gallery } from "./src/ui/Gallery";
 import { Button } from "nsh-shadcn";
 import { App as Core } from "pxstudio-core";
+
+import { layoutLanes } from "./src/waveform/lanes";
+import { type WaveContextMenu, Waveform } from "./src/waveform/Waveform";
+import { wavePalette } from "./src/ui";
+
 
 // A development screen over the core bridge (`ext/pxstudio-core`): the
 // devices, the session's capture status and channels, and a capture button.
@@ -13,6 +18,22 @@ function App() {
   const session = resource(() => Core.session());
   const capture = resource(async () => (await Core.session()).capture());
   const traces = resource(async () => (await Core.session()).traces());
+  const decoders = resource(async () => (await Core.session()).decoders());
+  const lanes = () => layoutLanes(traces()?.() ?? [], decoders()?.() ?? []);
+
+  const waveMenu = (e: WaveContextMenu) => {
+    const s = session();
+    if (!s) return;
+    void Menu.popup(
+      [
+        { label: "Add Cursor Here", onSelect: () => void s.addCursor(e.sample) },
+        e.cursor !== null && { label: "Remove Cursor", onSelect: () => void s.removeCursor(e.cursor!) },
+        { type: "separator" },
+        { label: "Zoom to Fit", onSelect: () => void s.zoomFit() },
+      ],
+      e.pagePosition,
+    );
+  };
 
   const status = () => capture()?.();
   const running = () => {
@@ -51,6 +72,9 @@ function App() {
           disabled={!session()}
           onPress={toggle}
         />
+        <Button label="Fit" disabled={!session()} onPress={() => void session()?.zoomFit()} />
+        <Button label="Zoom In" disabled={!session()} onPress={() => void session()?.zoomAnimated(1)} />
+        <Button label="Zoom Out" disabled={!session()} onPress={() => void session()?.zoomAnimated(-1)} />
         {/* The design system's Gallery (P3), in a window of its own. */}
         <Button
           label="Gallery"
@@ -58,6 +82,18 @@ function App() {
           onPress={() => Window.open(Gallery, { id: "gallery", title: "Gallery", defaultSize: { width: 1200, height: 820 } })}
         />
       </View>
+      <If when={session()}>
+        {(s) => (
+          <Waveform
+            class="min-h-64 flex-1 rounded-md"
+            testID="waveform"
+            session={s()}
+            lanes={lanes()}
+            palette={wavePalette()}
+            onContextMenu={waveMenu}
+          />
+        )}
+      </If>
     </View>
   );
 }

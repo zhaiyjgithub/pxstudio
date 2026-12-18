@@ -31,6 +31,7 @@
 #include <QString>
 #include <thread>
 #include <atomic>
+#include <shared_mutex>
 #include <QDateTime>
 #include <list>
 #include <QHash>
@@ -536,6 +537,18 @@ public:
     // the pointer across thread boundaries must guarantee no such mutation
     // happens during use.
     data::LogicSnapshot* get_view_logic_snapshot();
+
+    /**
+     * Guards the view data against readers on other threads (the GPU
+     * renderer). A reader holds it shared while it reads one snapshot of
+     * get_snapshot(); the session holds it exclusively only while it
+     * replaces _view_data or a first payload reallocates a snapshot (the
+     * snapshots' own mutexes cover clear() and appends). Readers hold it for
+     * one query at a time, so a capture never waits longer than that.
+     */
+    inline std::shared_mutex& view_data_lock(){
+        return _view_data_lock;
+    }
     void set_trace_name(model::Trace *trace, QString name);
     void set_decoder_row_label(int index, QString label);
 
@@ -760,6 +773,7 @@ private:
     std::map<int, int>     _device_config_int16_cache;
     std::map<int, QString> _device_config_string_cache;
     SessionData       *_view_data;
+    std::shared_mutex  _view_data_lock;
     SessionData       *_capture_data;
     // Glitch filter state (applies to _view_data->get_logic())
     data::GlitchFilterConfig         _glitch_cfg;

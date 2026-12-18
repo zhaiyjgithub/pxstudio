@@ -3,14 +3,19 @@
 //! internals crosses it, only these plain structs.
 //!
 //! Threading: `init_core`, `exec_core` and every query or command run on
-//! the core thread (the one that owns the `QCoreApplication`). `wake_core`
-//! and `store_wait` may be called from any thread. The C++ side calls
+//! the core thread (the one that owns the `QCoreApplication`). `wake_core`,
+//! `store_wait` and the `render_*` queries may be called from any thread;
+//! the `render_*` ones answer "busy" rather than wait for the core thread
+//! (see `crate::render`). The C++ side calls
 //! `core_push_event` from whichever thread a core callback fires on.
 //!
 //! Errors: a failing call throws `"<pv::api::ErrorCode>\x1f<message>"`,
 //! which [`crate::error::PxError::from_cxx`] turns back into a `PxError`.
 
-use crate::core::{core_drain_jobs, core_push_event};
+use crate::{
+    core::{core_drain_jobs, core_push_event},
+    render::core_view_published,
+};
 
 #[cxx::bridge(namespace = "pxbridge")]
 pub mod ffi {
@@ -243,7 +248,63 @@ pub mod ffi {
         total: u64,
     }
 
+    /// What the view data holds (a render query).
+    #[derive(Debug, Clone)]
+    struct DataInfoRaw {
+        /// 0 ok, 1 busy (the core is dispatching), 2 no data.
+        status: i32,
+        logic_samples: u64,
+        samplerate: f64,
+    }
+
+    /// A logic channel per column (a render query).
+    #[derive(Debug, Clone)]
+    struct LogicColumnsRaw {
+        /// 0 ok, 1 busy, 2 no data.
+        status: i32,
+        /// The level at the first sample shown.
+        first_level: bool,
+        /// Samples in the view data.
+        sample_count: u64,
+        /// One byte per column: bit 0 the level at its end, bit 1 an edge
+        /// inside it, bit 2 it has data.
+        columns: Vec<u8>,
+    }
+
+    /// An analog or DSO channel per column (a render query): the lowest
+    /// and highest value in each, as fractions of the channel's range
+    /// (0 at the bottom); NaN where a column has no data.
+    #[derive(Debug, Clone)]
+    struct AnalogColumnsRaw {
+        /// 0 ok, 1 busy, 2 no data.
+        status: i32,
+        sample_count: u64,
+        min: Vec<f32>,
+        max: Vec<f32>,
+    }
+
+    /// An annotation, or a run of annotations narrower than a column.
+    #[derive(Debug, Clone)]
+    struct AnnSpanRaw {
+        start: u64,
+        end: u64,
+        ann_class: i32,
+        /// Annotations narrower than a column, drawn as one block.
+        dense: bool,
+        /// Long to short; empty when `dense`.
+        texts: Vec<String>,
+    }
+
+    #[derive(Debug, Clone)]
+    struct AnnSpansRaw {
+        /// 0 ok, 1 busy, 2 no such decoder or row.
+        status: i32,
+        spans: Vec<AnnSpanRaw>,
+    }
+
     extern "Rust" {
+        /// The view state changed (core thread): the renderer's mirror.
+        fn core_view_published(view: ViewRaw);
         /// Runs the jobs Rust queued for the core thread.
         fn core_drain_jobs();
         /// Takes an event from a core callback (any thread).
@@ -325,5 +386,18 @@ pub mod ffi {
         fn store_progress() -> StoreProgressRaw;
         /// Ends the save or export: its error, or `Ok`.
         fn store_finish() -> Result<()>;
+
+        // ---- render queries (any thread) ----
+        fn render_data_info() -> DataInfoRaw;
+        fn render_logic_columns(channel: i32, start: f64, samples_per_column: f64, columns: u32) -> LogicColumnsRaw;
+        fn render_analog_columns(channel: i32, start: f64, samples_per_column: f64, columns: u32) -> AnalogColumnsRaw;
+        fn render_decode_spans(
+            instance_id: &str,
+            row: i32,
+            start: f64,
+            samples_per_column: f64,
+            columns: u32,
+            max_spans: u32,
+        ) -> AnnSpansRaw;
     }
 }

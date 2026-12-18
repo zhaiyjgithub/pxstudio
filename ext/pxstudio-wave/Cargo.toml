@@ -1,0 +1,27 @@
+[package]
+name = "pxstudio-wave"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+nsh-core = "0.10.0"
+nsh-gpu = "0.10.0"
+pxstudio-core = { path = "../pxstudio-core" }
+glyphon = "0.12"
+bytemuck = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+futures-executor = "0.3"
+
+# Build scripts keep their debug info: stripping it runs rust-objcopy,
+# which fails on toolchains whose llvm-tools lack libLLVM.dylib.
+[profile.dev.build-override]
+strip = false
+
+[profile.release.build-override]
+strip = false

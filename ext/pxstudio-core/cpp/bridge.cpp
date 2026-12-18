@@ -23,12 +23,18 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdlib>
 #include <map>
 #include <memory>
+#include <mutex>
+#include <functional>
+#include <shared_mutex>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
+#include <vector>
 
 #include <QCoreApplication>
 #include <QFileInfo>
@@ -50,6 +56,9 @@
 #include "pv/api/session_service.h"
 #include "pv/data/decoderstack.h"
 #include "pv/data/decode/annotation.h"
+#include "pv/data/logicsnapshot.h"
+#include "pv/data/analogsnapshot.h"
+#include "pv/data/dsosnapshot.h"
 #include "pv/data/formatcapability.h"
 #include "pv/model/decodetrace.h"
 #include "pv/model/signal.h"
@@ -104,6 +113,41 @@ void on_core(std::function<void()> f)
     else
         QMetaObject::invokeMethod(app, std::move(f), Qt::QueuedConnection);
 }
+
+/* The render lock (design 4.1): the core thread holds it exclusively while
+ * it dispatches any event (Rust's jobs, timers, queued calls, decode-done),
+ * so trace, decoder and view-data structures only change while it is held.
+ * The render_* queries take it shared with try_to_lock: when the core is
+ * busy they answer "busy" at once and the renderer keeps its last frame, so
+ * the render thread never waits for the core and the core waits for at most
+ * one query. Capture threads never take it (they take the session's
+ * view_data_lock() for first payloads, and the snapshots' own mutexes). */
+std::shared_mutex g_render_lock;
+std::thread::id g_core_thread;
+std::atomic<bool> g_ready{false};
+thread_local int t_dispatch_depth = 0;
+
+class CoreApp : public QCoreApplication
+{
+public:
+    CoreApp(int &argc, char **argv) : QCoreApplication(argc, argv) {}
+
+    bool notify(QObject *receiver, QEvent *event) override
+    {
+        if (std::this_thread::get_id() != g_core_thread)
+            return QCoreApplication::notify(receiver, event);
+        // Nested event loops dispatch inside a dispatch: lock once.
+        if (t_dispatch_depth++ == 0)
+            g_render_lock.lock();
+        struct Unlock {
+            ~Unlock() {
+                if (--t_dispatch_depth == 0)
+                    g_render_lock.unlock();
+            }
+        } unlock;
+        return QCoreApplication::notify(receiver, event);
+    }
+};
 
 class SessionCallback;
 
@@ -365,7 +409,8 @@ void init_core(const CoreOptions &options)
         fail(ErrorCode::InvalidState, "the core is initialised already");
 
     auto *c = new Core();
-    c->app.reset(new QCoreApplication(g_argc, g_argv));
+    g_core_thread = std::this_thread::get_id();
+    c->app.reset(new CoreApp(g_argc, g_argv));
 
     const std::string resource_dir(options.resource_dir);
     const std::string lib_dir(options.lib_dir);
@@ -389,7 +434,12 @@ void init_core(const CoreOptions &options)
 
     pv::model::ViewState *vs = c->session->view_state();
     vs->set_width(1000);
-    vs->on_changed = []() { push(EventKind::ViewChanged); };
+    // Every change, whoever makes it, reaches the renderer's mirror at once
+    // (core_view_published), then the pump through the event.
+    vs->on_changed = []() {
+        core_view_published(view_state());
+        push(EventKind::ViewChanged);
+    };
 
     g_core = c;
     if (!c->session->set_default_device()) {
@@ -397,6 +447,8 @@ void init_core(const CoreOptions &options)
         fail(ErrorCode::MissingDevice, "no default device");
     }
     c->service.reset(new pv::api::SessionService(c->session.get(), c->session->get_device()));
+    core_view_published(view_state());
+    g_ready = true;
 }
 
 int32_t exec_core()
@@ -475,21 +527,8 @@ rust::Vec<DecoderLoadRaw> open_file(rust::Str path)
     const QString file = QString::fromStdString(std::string(path));
     if (!QFileInfo(file).isFile())
         fail(ErrorCode::LoadFailed, "no such file: " + std::string(path));
-    // Not SigSession::set_file(): it activates the default device after
-    // adding the file's, and the default prefers the demo device.
-    std::vector<std::string> before;
-    for (auto &e : device_list())
-        before.push_back(std::string(e.id));
     const std::string name = file.toUtf8().toStdString();
-    if (ds_device_from_file(name.c_str()) != SR_OK)
-        fail(ErrorCode::LoadFailed, "the file could not be opened: " + std::string(path));
-    ds_device_handle handle = NULL_HANDLE;
-    for (auto &e : device_list()) {
-        const std::string id(e.id);
-        if (std::find(before.begin(), before.end(), id) == before.end())
-            handle = static_cast<ds_device_handle>(std::strtoull(id.c_str(), nullptr, 10));
-    }
-    if (handle == NULL_HANDLE || !core().session->set_device(handle))
+    if (!core().session->set_file(file))
         fail(ErrorCode::LoadFailed, "the file could not be opened: " + std::string(path));
 
     rust::Vec<DecoderLoadRaw> results;
@@ -1030,6 +1069,279 @@ void store_finish()
     const std::string error = store->error().toStdString();
     if (!error.empty())
         fail(core().store_is_save ? ErrorCode::SaveFailed : ErrorCode::ExportFailed, error);
+}
+
+} // namespace pxbridge
+
+namespace pxbridge {
+
+// ===========================================================================
+// Render queries (any thread)
+// ===========================================================================
+
+namespace {
+
+constexpr int32_t RENDER_OK = 0;
+constexpr int32_t RENDER_BUSY = 1;
+constexpr int32_t RENDER_NO_DATA = 2;
+
+constexpr uint8_t COLUMN_LEVEL = 1;
+constexpr uint8_t COLUMN_EDGE = 2;
+constexpr uint8_t COLUMN_DATA = 4;
+
+/* Holds the render lock shared for one query, or nothing when the core is
+ * busy (or not started). */
+struct RenderGuard
+{
+    std::shared_lock<std::shared_mutex> lock;
+    RenderGuard() : lock(g_render_lock, std::defer_lock)
+    {
+        if (g_ready.load() && g_core)
+            lock.try_lock();
+    }
+    bool ok() const { return lock.owns_lock(); }
+};
+
+} // namespace
+
+DataInfoRaw render_data_info()
+{
+    DataInfoRaw r;
+    r.status = RENDER_BUSY;
+    r.logic_samples = 0;
+    r.samplerate = 0;
+    RenderGuard guard;
+    if (!guard.ok())
+        return r;
+    pv::SigSession *s = g_core->session.get();
+    std::shared_lock<std::shared_mutex> view(s->view_data_lock());
+    auto *logic = static_cast<pv::data::LogicSnapshot *>(s->get_snapshot(SR_CHANNEL_LOGIC));
+    r.status = RENDER_OK;
+    r.logic_samples = logic ? logic->get_ring_sample_count() : 0;
+    r.samplerate = logic ? logic->samplerate() : 0;
+    if (r.samplerate <= 0)
+        r.samplerate = static_cast<double>(s->cur_snap_samplerate());
+    return r;
+}
+
+LogicColumnsRaw render_logic_columns(int32_t channel, double start, double spc, uint32_t columns)
+{
+    LogicColumnsRaw r;
+    r.status = RENDER_BUSY;
+    r.first_level = false;
+    r.sample_count = 0;
+    if (!(spc > 0) || !std::isfinite(start) || columns == 0 || columns > 65535) {
+        r.status = RENDER_NO_DATA;
+        return r;
+    }
+    RenderGuard guard;
+    if (!guard.ok())
+        return r;
+    pv::SigSession *s = g_core->session.get();
+    std::shared_lock<std::shared_mutex> view(s->view_data_lock());
+    auto *logic = static_cast<pv::data::LogicSnapshot *>(s->get_snapshot(SR_CHANNEL_LOGIC));
+    const uint64_t n = logic ? logic->get_ring_sample_count() : 0;
+    r.sample_count = n;
+    r.status = RENDER_NO_DATA;
+    if (n == 0 || channel < 0 || !logic->has_data(channel))
+        return r;
+
+    // Columns left of sample 0 are empty; column c covers
+    // [start + c*spc, start + (c+1)*spc).
+    const uint32_t first = start < 0 ? static_cast<uint32_t>(std::min<double>(columns, std::ceil(-start / spc))) : 0;
+    const double first_sample = start + first * spc;
+    const uint64_t start_index = static_cast<uint64_t>(std::max(0.0, std::floor(first_sample)));
+    const double end = start + (static_cast<double>(columns) + 1) * spc;
+    const uint64_t end_index = static_cast<uint64_t>(std::min<double>(static_cast<double>(n - 1), std::max(0.0, std::floor(end))));
+    r.columns.reserve(columns);
+    for (uint32_t c = 0; c < columns; c++)
+        r.columns.push_back(0);
+    if (first >= columns || start_index > end_index || start_index >= n)
+        return r;
+
+    const double data_end_col = (static_cast<double>(end_index) + 1) / spc - start / spc;
+    const uint32_t width = static_cast<uint32_t>(std::max(0.0, std::min<double>(columns - first, std::ceil(data_end_col) - first)));
+    if (width == 0)
+        return r;
+
+    std::vector<std::pair<bool, bool>> edges;
+    std::vector<std::pair<uint16_t, bool>> togs;
+    r.first_level = logic->get_display_edges(edges, togs, start_index, end_index,
+                                             static_cast<uint16_t>(width), 0,
+                                             start / spc + first, spc,
+                                             static_cast<uint16_t>(channel));
+    uint8_t *out = r.columns.data();
+    for (uint32_t c = 0; c < width && c < edges.size(); c++) {
+        uint8_t v = COLUMN_DATA;
+        if (edges[c].first)
+            v |= COLUMN_EDGE;
+        if (edges[c].second)
+            v |= COLUMN_LEVEL;
+        out[first + c] = v;
+    }
+    r.status = RENDER_OK;
+    return r;
+}
+
+AnalogColumnsRaw render_analog_columns(int32_t channel, double start, double spc, uint32_t columns)
+{
+    AnalogColumnsRaw r;
+    r.status = RENDER_BUSY;
+    r.sample_count = 0;
+    if (!(spc > 0) || !std::isfinite(start) || columns == 0 || columns > 65535 || channel < 0) {
+        r.status = RENDER_NO_DATA;
+        return r;
+    }
+    RenderGuard guard;
+    if (!guard.ok())
+        return r;
+    pv::SigSession *s = g_core->session.get();
+    std::shared_lock<std::shared_mutex> view(s->view_data_lock());
+    r.status = RENDER_NO_DATA;
+
+    // One sampled value per (column, sample): a fraction of the channel's
+    // range, 0 at the bottom. At most `kMaxScan` samples are read per
+    // column; wider columns read evenly spaced ones (an approximation of
+    // the envelope that stays cheap at any zoom).
+    constexpr uint64_t kMaxScan = 256;
+    uint64_t n = 0;
+    std::function<float(uint64_t)> value;
+    auto *dso = static_cast<pv::data::DsoSnapshot *>(s->get_snapshot(SR_CHANNEL_DSO));
+    auto *analog = static_cast<pv::data::AnalogSnapshot *>(s->get_snapshot(SR_CHANNEL_ANALOG));
+    if (dso && !dso->empty() && dso->has_data(channel) && dso->get_sample_count() > 0) {
+        n = dso->get_sample_count();
+        const uint8_t *data = dso->get_samples(0, static_cast<int64_t>(n - 1), static_cast<uint16_t>(channel));
+        value = [data](uint64_t i) { return data[i] / 255.0f; };
+    } else if (analog && !analog->empty() && analog->has_data(channel) && analog->get_sample_count() > 0) {
+        n = analog->get_sample_count();
+        const int order = analog->get_ch_order(channel);
+        if (order < 0)
+            return r;
+        double lo = 0, hi = 0;
+        if (analog->is_float()) {
+            lo = analog->channel_min(order);
+            hi = analog->channel_max(order);
+        } else {
+            const unsigned bits = std::min<unsigned>(32, analog->get_unit_bytes() * 8u);
+            hi = static_cast<double>((uint64_t(1) << bits) - 1);
+        }
+        const double range = hi > lo ? hi - lo : 1.0;
+        value = [analog, order, lo, range](uint64_t i) {
+            return static_cast<float>((analog->sample_as_double(order, i) - lo) / range);
+        };
+    } else {
+        return r;
+    }
+    r.sample_count = n;
+    r.min.reserve(columns);
+    r.max.reserve(columns);
+    for (uint32_t c = 0; c < columns; c++) {
+        r.min.push_back(NAN);
+        r.max.push_back(NAN);
+    }
+    for (uint32_t c = 0; c < columns; c++) {
+        const double a = start + c * spc, b = a + spc;
+        if (b <= 0 || a >= static_cast<double>(n))
+            continue;
+        // The sample at the column's start joins it to the previous column.
+        const uint64_t first = static_cast<uint64_t>(std::max(0.0, std::floor(a)));
+        const uint64_t last = std::min<uint64_t>(n - 1, static_cast<uint64_t>(std::max(0.0, std::ceil(b))));
+        const uint64_t span = last - first + 1;
+        const uint64_t step = std::max<uint64_t>(1, span / kMaxScan);
+        float lo = INFINITY, hi = -INFINITY;
+        for (uint64_t i = first; i <= last; i += step) {
+            const float v = value(i);
+            lo = std::min(lo, v);
+            hi = std::max(hi, v);
+        }
+        const float v = value(last);
+        r.min[c] = std::min(lo, v);
+        r.max[c] = std::max(hi, v);
+    }
+    r.status = RENDER_OK;
+    return r;
+}
+
+AnnSpansRaw render_decode_spans(rust::Str instance_id, int32_t row, double start, double spc,
+                                uint32_t columns, uint32_t max_spans)
+{
+    AnnSpansRaw r;
+    r.status = RENDER_BUSY;
+    if (!(spc > 0) || !std::isfinite(start) || row < 0) {
+        r.status = RENDER_NO_DATA;
+        return r;
+    }
+    RenderGuard guard;
+    if (!guard.ok())
+        return r;
+    r.status = RENDER_NO_DATA;
+    pv::model::DecodeTrace *trace = nullptr;
+    const std::string id(instance_id);
+    for (auto *t : g_core->session->get_decode_signals())
+        if (t && decoder_instance_id(t) == id)
+            trace = t;
+    if (!trace)
+        return r;
+    pv::data::DecoderStack *stack = trace->decoder();
+    if (row >= stack->list_rows_size())
+        return r;
+    const uint16_t row_index = static_cast<uint16_t>(row);
+    const uint64_t n = stack->list_annotation_size(row_index);
+    r.status = RENDER_OK;
+    if (n == 0)
+        return r;
+
+    const double view_end = start + columns * spc;
+    pv::data::decode::Annotation ann;
+    // The first annotation that ends at or after `at` (ends rise with starts
+    // within a row).
+    auto first_ending_after = [&](double at, uint64_t lo) {
+        uint64_t hi = n;
+        while (lo < hi) {
+            const uint64_t mid = lo + (hi - lo) / 2;
+            if (stack->list_annotation(&ann, row_index, mid) && static_cast<double>(ann.end_sample()) < at)
+                lo = mid + 1;
+            else
+                hi = mid;
+        }
+        return lo;
+    };
+
+    uint64_t i = first_ending_after(start, 0);
+    while (i < n && r.spans.size() < max_spans) {
+        if (!stack->list_annotation(&ann, row_index, i))
+            break;
+        const double s0 = static_cast<double>(ann.start_sample());
+        const double s1 = static_cast<double>(ann.end_sample());
+        if (s0 > view_end)
+            break;
+        AnnSpanRaw span;
+        span.start = ann.start_sample();
+        span.end = ann.end_sample();
+        span.ann_class = ann.type();
+        if ((s1 - s0) / spc >= 1.0) {
+            span.dense = false;
+            for (auto &text : ann.annotations())
+                span.texts.push_back(rust::String(text.toStdString()));
+            r.spans.push_back(std::move(span));
+            i++;
+            continue;
+        }
+        // Narrower than a column: one dense span per column, merged with
+        // the one before when they touch; skip to the next column.
+        const double col = std::floor((s0 - start) / spc);
+        const double next = start + (col + 1) * spc;
+        span.dense = true;
+        if (!r.spans.empty() && r.spans.back().dense &&
+            static_cast<double>(r.spans.back().end) >= start + col * spc - spc) {
+            r.spans.back().end = std::max<uint64_t>(r.spans.back().end, static_cast<uint64_t>(next));
+        } else {
+            span.end = static_cast<uint64_t>(std::max(s1, next));
+            r.spans.push_back(std::move(span));
+        }
+        i = std::max(i + 1, first_ending_after(next, i + 1));
+    }
+    return r;
 }
 
 } // namespace pxbridge

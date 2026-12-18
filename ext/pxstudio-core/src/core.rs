@@ -44,6 +44,7 @@ pub fn subscribe() -> mpsc::UnboundedReceiver<CoreEvent> {
 
 /// Takes an event from a core callback (any thread, from C++).
 pub(crate) fn core_push_event(event: CoreEvent) {
+    crate::render::core_event(&event);
     let mut subscribers = SUBSCRIBERS.lock().unwrap();
     subscribers.retain(|tx| tx.unbounded_send(event.clone()).is_ok());
 }
@@ -91,7 +92,9 @@ fn run() {
     match ffi::init_core(&options) {
         Ok(()) => {
             STATE.store(READY, Ordering::SeqCst);
-            core_drain_jobs();
+            // The jobs queued meanwhile run from the event loop, like every
+            // later one, so they hold the render lock (crate::render).
+            ffi::wake_core();
             ffi::exec_core();
         }
         Err(e) => {

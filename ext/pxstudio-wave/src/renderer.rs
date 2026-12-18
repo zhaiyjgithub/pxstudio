@@ -1,0 +1,181 @@
+//! `pxstudio/waveform`: the [`GpuRenderer`] TSX mounts with `gpuView`.
+
+use std::time::Instant;
+
+use nsh_core::JsonValue;
+use nsh_gpu::{GpuContext, GpuFrame, GpuRenderer};
+
+use crate::{
+    gpu::Gpu,
+    props::{Lane, Palette, lanes_from_json},
+    scene::{self, Input, LaneCache},
+    source::{CoreSource, RenderView, Source},
+};
+
+/// What the last frame cost, for the `frame` event (`stats` prop).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct FrameStats {
+    /// Building the scene: queries and geometry (ms).
+    pub build_ms: f64,
+    /// Uploading and encoding it (ms).
+    pub encode_ms: f64,
+    pub rects: usize,
+    pub labels: usize,
+}
+
+/// The waveform renderer. Props (TSX):
+///
+/// - `session`: `Session.renderHandle` (one session per app for now).
+/// - `layout`: the lanes, `[{ kind, y, height, channel?, decoder?, row?,
+///   color? }]` in points ([`lanes_from_json`]).
+/// - `palette`: the theme's waveform colors ([`Palette::from_json`]).
+/// - `hoverX`: the pointer's x in points, or `null`.
+/// - `ruler`: the ruler's height in points (24 when left out; 0: none).
+/// - `viewMix`: the animated value an animated zoom moves
+///   (`Session.viewMix()`).
+/// - `stats`: emit a `frame` event with [`FrameStats`] after each frame.
+///
+/// The viewport and cursors are not props: the renderer reads them from
+/// the core's mirror every frame (exact sample positions; NSH's animated
+/// values are `f32`).
+pub struct Waveform {
+    source: Box<dyn Source>,
+    lanes: Vec<Lane>,
+    palette: Palette,
+    hover_x: Option<f32>,
+    ruler: f32,
+    mix: f32,
+    stats: bool,
+    samplerate: f64,
+    gpu: Option<Gpu>,
+    cache: LaneCache,
+    animating: bool,
+    _wake: Option<Box<dyn Send>>,
+    last: FrameStats,
+}
+
+impl Waveform {
+    /// A renderer of the app's session.
+    pub fn new() -> Self {
+        Self::with_source(Box::new(CoreSource))
+    }
+
+    /// A renderer of `source` (the tests' synthetic data).
+    pub fn with_source(source: Box<dyn Source>) -> Self {
+        Waveform {
+            source,
+            lanes: Vec::new(),
+            palette: Palette::default(),
+            hover_x: None,
+            ruler: 24.0,
+            mix: 1.0,
+            stats: false,
+            samplerate: 0.0,
+            gpu: None,
+            cache: LaneCache::default(),
+            animating: false,
+            _wake: None,
+            last: FrameStats::default(),
+        }
+    }
+
+    /// What the last frame cost.
+    pub fn last_stats(&self) -> FrameStats {
+        self.last
+    }
+}
+
+impl Default for Waveform {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl GpuRenderer for Waveform {
+    fn prepare(&mut self, cx: &GpuContext<'_>) {
+        let waker = cx.waker();
+        self._wake = Some(self.source.on_change(Box::new(move || waker.wake())));
+    }
+
+    fn set_prop(&mut self, name: &str, value: Option<&JsonValue>) {
+        match name {
+            "layout" => self.lanes = lanes_from_json(value),
+            "palette" => self.palette = Palette::from_json(value),
+            "hoverX" => self.hover_x = value.and_then(JsonValue::as_f64).map(|v| v as f32),
+            "ruler" => self.ruler = value.and_then(JsonValue::as_f64).map_or(24.0, |v| v.max(0.0) as f32),
+            "viewMix" => self.mix = value.and_then(JsonValue::as_f64).map_or(1.0, |v| v as f32),
+            "stats" => self.stats = value.and_then(JsonValue::as_bool).unwrap_or(false),
+            _ => {}
+        }
+    }
+
+    fn set_animated_number(&mut self, name: &str, value: f64) {
+        if name == "viewMix" {
+            self.mix = value as f32;
+        } else {
+            let json = serde_json::Number::from_f64(value).map_or(JsonValue::Null, JsonValue::Number);
+            self.set_prop(name, Some(&json));
+        }
+    }
+
+    fn animating(&self) -> bool {
+        // A transition whose animated value stopped reaching the renderer
+        // still finishes; a busy core gets another try next frame.
+        self.animating
+    }
+
+    fn render(&mut self, frame: &mut GpuFrame<'_>) {
+        let started = Instant::now();
+        let (width, height, scale) = (frame.width(), frame.height(), frame.scale());
+        let (view, transitioning) = self.source.displayed(self.mix).unwrap_or((RenderView::default(), false));
+        if let Ok(rate) = self.source.samplerate() {
+            self.samplerate = rate;
+        }
+        let input = Input {
+            width,
+            height,
+            scale,
+            view: &view,
+            samplerate: self.samplerate,
+            lanes: &self.lanes,
+            palette: &self.palette,
+            hover_x: self.hover_x,
+            ruler: self.ruler,
+        };
+        let scene = if view.samples_per_point > 0.0 {
+            scene::build(&input, &*self.source, &mut self.cache)
+        } else {
+            scene::Scene::default()
+        };
+        self.animating = transitioning || scene.busy;
+        let built = Instant::now();
+
+        let format = frame.format();
+        if self.gpu.as_ref().is_none_or(|g| g.format() != format) {
+            self.gpu = Some(Gpu::new(frame.device(), frame.queue(), format));
+        }
+        let gpu = self.gpu.as_mut().expect("made above");
+        let target = frame.target().clone();
+        let device = frame.device().clone();
+        let queue = frame.queue().clone();
+        gpu.draw(&device, &queue, frame.encoder(), &target, (width, height), self.palette.bg, &scene);
+
+        self.last = FrameStats {
+            build_ms: (built - started).as_secs_f64() * 1000.0,
+            encode_ms: built.elapsed().as_secs_f64() * 1000.0,
+            rects: scene.rects.len(),
+            labels: scene.labels.len(),
+        };
+        if self.stats {
+            frame.emit(
+                "frame",
+                serde_json::json!({
+                    "buildMs": self.last.build_ms,
+                    "encodeMs": self.last.encode_ms,
+                    "rects": self.last.rects,
+                    "labels": self.last.labels,
+                }),
+            );
+        }
+    }
+}

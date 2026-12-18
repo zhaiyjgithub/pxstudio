@@ -786,3 +786,35 @@ mod tests {
         );
     }
 }
+
+/// A wheel event over the waveform, in the waveform's points.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, JsObject)]
+pub struct WheelInput {
+    /// The pointer's x.
+    pub x: f64,
+    /// As the DOM's: positive `dy` scrolls down, positive `dx` right.
+    pub dx: f64,
+    pub dy: f64,
+    /// `deltaMode` is `"lines"` (a mouse wheel).
+    pub lines: bool,
+    /// Ctrl or ⌘ held: fine zoom.
+    pub fine: bool,
+    /// Shift held: pan.
+    pub pan: bool,
+}
+
+/// What a drag on the waveform moves.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct DragInfo {
+    /// The cursor's key, or `null` when the drag pans.
+    pub cursor: Option<f64>,
+}
+
+/// What is under a point of the waveform.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct HitInfo {
+    /// The sample there.
+    pub sample: f64,
+    /// The cursor there (within 5 points), or `null`.
+    pub cursor: Option<f64>,
+}

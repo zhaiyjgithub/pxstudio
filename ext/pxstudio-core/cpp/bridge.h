@@ -26,7 +26,8 @@
  * shared structs cross this header; pxcore and Qt stay in bridge.cpp.
  *
  * Every function runs on the core thread (the QCoreApplication's), except
- * wake_core() and store_wait(), which any thread may call.
+ * wake_core(), store_wait() and the render_* queries, which any thread may
+ * call (the render_* ones are for the GPU renderer's thread).
  */
 
 #pragma once
@@ -52,6 +53,10 @@ struct AnnotationPageRaw;
 struct DecoderLoadRaw;
 struct ExportFormatRaw;
 struct StoreProgressRaw;
+struct DataInfoRaw;
+struct LogicColumnsRaw;
+struct AnalogColumnsRaw;
+struct AnnSpansRaw;
 
 // ---- lifecycle ----
 void init_core(const CoreOptions &options);
@@ -112,5 +117,14 @@ void store_start(bool save, rust::Str path, rust::Str format);
 void store_wait();
 StoreProgressRaw store_progress();
 void store_finish();
+
+// ---- render queries (any thread; never block on the core thread) ----
+DataInfoRaw render_data_info();
+LogicColumnsRaw render_logic_columns(int32_t channel, double start, double samples_per_column,
+                                     uint32_t columns);
+AnalogColumnsRaw render_analog_columns(int32_t channel, double start, double samples_per_column,
+                                       uint32_t columns);
+AnnSpansRaw render_decode_spans(rust::Str instance_id, int32_t row, double start,
+                                double samples_per_column, uint32_t columns, uint32_t max_spans);
 
 } // namespace pxbridge

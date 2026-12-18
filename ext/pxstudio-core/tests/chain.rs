@@ -204,5 +204,10 @@ fn demo_capture_decode_save_export_reopen() {
 
         let missing = api::open_file("/no/such/file.dsl".into()).await.unwrap_err();
         assert_eq!(missing.code, PxErrorCode::LoadFailed);
+
+        // Back from the file to the demo (libsigrok closed the file's
+        // device twice and refused the switch).
+        api::open_device(demo.id.clone()).await.expect("back to the demo");
+        assert!(api::current_device().await.unwrap().unwrap().is_demo);
     });
 }
