@@ -1,0 +1,454 @@
+// The files controller: open, save and export as state the dialogs, the
+// menu and the shortcuts share. The files themselves are the core's
+// (`App.openFile`, `Session.save`, `Session.export`); this keeps what the
+// UI owns: which dialog is up, the path being typed, the recent files, the
+// folders last used, and the progress of the one write in flight.
+// One controller per core (`filesOf`), made by whichever of the commands
+// and the host asks first.
+import { cleanup, computed, effect, Storage, signal, type Accessor } from "nsh";
+import { Application, pickSavePath, type PickSavePathOptions } from "nsh/desktop";
+import { exists } from "fs/promises";
+import { homedir } from "os";
+import { App, type CurrentDevice, type ExportFormat } from "pxstudio-core";
+import { act, messageOf } from "../../store/act";
+import type { Core } from "../../store/core";
+import { toast } from "../../ui";
+import {
+  baseName,
+  checkOpenPath,
+  defaultName,
+  dirName,
+  dslExtension,
+  extensionOf,
+  extensionOfFormat,
+  formatForPath,
+  formatsFor,
+  initialFormat,
+  joinPath,
+  needsSavePrompt,
+  pushRecent,
+  replaceExtension,
+  withExtension,
+} from "./names";
+
+export const storageKeys = {
+  recent: "pxstudio.files.recent.v1",
+  dirs: "pxstudio.files.dirs.v1",
+  format: "pxstudio.files.format.v1",
+} as const;
+
+/** What the controller reaches outside the core; tests replace it. */
+export interface FilesDeps {
+  /** The native save dialog; `null` when the user cancels. */
+  pickSavePath: (options: PickSavePathOptions) => Promise<string | null>;
+  exists: (path: string) => Promise<boolean>;
+  now: () => Date;
+  /** Where a dialog starts when no folder was used yet. */
+  homeDir: () => string;
+  /** Whether "Save captured data?" is asked before a file replaces the capture. */
+  promptFor: (device: CurrentDevice | null | undefined, unsaved: boolean) => boolean;
+}
+
+export const realDeps: FilesDeps = {
+  pickSavePath,
+  // A path the app may not read is "unknown": the write goes on and the core replaces the file.
+  exists: async (path) => {
+    try {
+      return await exists(path);
+    } catch {
+      return false;
+    }
+  },
+  now: () => new Date(),
+  promptFor: needsSavePrompt,
+  homeDir: () => {
+    try {
+      return homedir();
+    } catch {
+      return "";
+    }
+  },
+};
+
+export type FilesDialog =
+  | { type: "open" }
+  | { type: "save" }
+  | { type: "export" }
+  /** "Save captured data?" before `then` goes on (opening `path`, or the Open dialog). */
+  | { type: "unsaved"; path: string | null };
+
+export type TaskKind = "save" | "export";
+
+/** The write in flight, or the last one's outcome. */
+export interface Task {
+  kind: TaskKind;
+  path: string;
+  name: string;
+  /** 0 to 1. */
+  progress: number;
+  state: "running" | "done" | "failed";
+  error: string | null;
+}
+
+/** What the Save and Export dialogs edit. */
+export interface Draft {
+  path: string;
+  formatId: string;
+  error: string | null;
+  /** The file exists and the next Export replaces it. */
+  replace: boolean;
+}
+
+export interface Files {
+  dialog: Accessor<FilesDialog | null>;
+  draft: Accessor<Draft>;
+  task: Accessor<Task | null>;
+  recent: Accessor<string[]>;
+  /** The formats the open device's data goes to. */
+  formats: Accessor<ExportFormat[]>;
+  /** The Open dialog's path field and its error. */
+  openText: Accessor<string>;
+  openError: Accessor<string | null>;
+  opening: Accessor<boolean>;
+  /** A write is in flight. */
+  busy: Accessor<boolean>;
+  /** Save and Export can start: data, no capture, no write in flight. */
+  canWrite: Accessor<boolean>;
+  canOpen: Accessor<boolean>;
+  /** A capture ended since the last save or open. */
+  unsaved: Accessor<boolean>;
+  /** The Open dialog (after the "Save captured data?" question when it applies). */
+  showOpen: () => void;
+  /** Opens `path` (after the question when it applies); from the menu's recent files and the system. */
+  requestOpen: (path: string) => void;
+  setOpenText: (text: string) => void;
+  /** Opens what the Open dialog's field holds. */
+  submitOpen: () => Promise<boolean>;
+  showSave: () => void;
+  showExport: () => void;
+  closeDialog: () => void;
+  setPath: (path: string) => void;
+  setFormat: (id: string) => void;
+  /** The native save dialog for the draft's path. */
+  browse: () => Promise<void>;
+  /** Writes the file the draft names. */
+  submit: () => Promise<boolean>;
+  dismissTask: () => void;
+  clearRecent: () => void;
+  /** A capture the user started: its data is unsaved from now on. */
+  captureStarted: () => void;
+  /** The answer to "Save captured data?". */
+  answerUnsaved: (answer: "save" | "discard") => void;
+}
+
+const instances = new WeakMap<Core, Files>();
+
+/** The controller of `core`; `deps` only counts on the first call. */
+export function filesOf(core: Core, deps: FilesDeps = realDeps): Files {
+  let files = instances.get(core);
+  if (!files) {
+    files = createFiles(core, deps);
+    instances.set(core, files);
+  }
+  return files;
+}
+
+const parse = <T,>(text: string | null, fallback: T): T => {
+  try {
+    return text ? (JSON.parse(text) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+};
+
+const emptyDraft: Draft = { path: "", formatId: "", error: null, replace: false };
+
+export function createFiles(core: Core, deps: FilesDeps): Files {
+  const dialog = signal<FilesDialog | null>(null);
+  const draft = signal<Draft>(emptyDraft);
+  const task = signal<Task | null>(null);
+  const recent = signal<string[]>([]);
+  const dirs = signal<{ open: string; export: string }>({ open: "", export: "" });
+  const lastFormat = signal<string | null>(null);
+  const allFormats = signal<ExportFormat[]>([]);
+  const openText = signal("");
+  const openError = signal<string | null>(null);
+  const opening = signal(false);
+  const unsaved = signal(false);
+
+  void Storage.getItem(storageKeys.recent).then((t) => recent.set(parse<string[]>(t, []).filter((p) => typeof p === "string")));
+  void Storage.getItem(storageKeys.dirs).then((t) => dirs.set({ open: "", export: "", ...parse(t, {}) }));
+  void Storage.getItem(storageKeys.format).then((t) => lastFormat.set(t));
+  void App.exportFormats().then(allFormats.set, () => undefined);
+
+  const formats = computed(() => formatsFor(allFormats(), core.device()?.workMode));
+  const busy = computed(() => task()?.state === "running");
+  const canWrite = computed(() => core.session() !== undefined && !core.running() && !busy() && core.capture()?.haveData === true);
+  const canOpen = computed(() => core.session() !== undefined && !core.running() && !busy());
+
+  // A capture leaves data nothing has saved; a save or an open clears it. The
+  // commands say when they start one (`captureStarted`); for a capture started
+  // elsewhere, new data counts: data that was not there, or a different amount
+  // (an instant capture can start and stop between two of the core's updates).
+  // The data there before the controller came is not counted.
+  let seen: { running: boolean; data: boolean; samples: number } | null = null;
+  effect(() => {
+    const status = core.capture();
+    if (!status) return;
+    const running = status.state === "starting" || status.state === "recording" || status.state === "stopping";
+    const data = status.haveData && status.state === "stopped";
+    const fresh = seen !== null && data && (seen.running || !seen.data || seen.samples !== status.samples);
+    seen = { running, data, samples: status.samples };
+    // Written after the run: a reaction to the capture's end, not a value that follows it.
+    if (fresh && core.device()?.isFile !== true) setTimeout(() => unsaved.set(true), 0);
+  });
+
+  const rememberRecent = (path: string) => {
+    recent.set(pushRecent(recent(), path));
+    void Storage.setItem(storageKeys.recent, JSON.stringify(recent()));
+  };
+  const rememberDir = (which: "open" | "export", path: string) => {
+    const dir = dirName(path);
+    if (!dir || dirs()[which] === dir) return;
+    dirs.set({ ...dirs(), [which]: dir });
+    void Storage.setItem(storageKeys.dirs, JSON.stringify(dirs()));
+  };
+  const startDir = (which: "open" | "export") => dirs()[which] || deps.homeDir();
+
+  const defaultDraft = (kind: TaskKind): Draft => {
+    const device = core.device();
+    if (kind === "save") {
+      return { ...emptyDraft, path: joinPath(startDir("export"), defaultName(device, deps.now(), dslExtension)) };
+    }
+    const format = initialFormat(formats(), lastFormat());
+    return {
+      ...emptyDraft,
+      formatId: format?.id ?? "",
+      path: joinPath(startDir("export"), defaultName(device, deps.now(), extensionOfFormat(format) || "csv")),
+    };
+  };
+
+  const files: Files = {
+    dialog,
+    draft,
+    task,
+    recent,
+    formats,
+    openText,
+    openError,
+    opening,
+    busy,
+    canWrite,
+    canOpen,
+    unsaved,
+
+    showOpen: () => {
+      if (!canOpen()) return;
+      if (deps.promptFor(core.device(), unsaved() && core.capture()?.haveData === true)) {
+        dialog.set({ type: "unsaved", path: null });
+        return;
+      }
+      openError.set(null);
+      openText.set(openText() || recent()[0] || joinPath(startDir("open"), ""));
+      dialog.set({ type: "open" });
+    },
+    requestOpen: (path) => {
+      if (!canOpen()) return;
+      if (deps.promptFor(core.device(), unsaved() && core.capture()?.haveData === true)) {
+        dialog.set({ type: "unsaved", path });
+        return;
+      }
+      act(open(path, "toast"));
+    },
+    setOpenText: (text) => {
+      openText.set(text);
+      openError.set(null);
+    },
+    submitOpen: () => open(openText().trim(), "dialog"),
+
+    showSave: () => {
+      if (!canWrite()) return;
+      draft.set(defaultDraft("save"));
+      dialog.set({ type: "save" });
+    },
+    showExport: () => {
+      if (!canWrite()) return;
+      draft.set(defaultDraft("export"));
+      dialog.set({ type: "export" });
+    },
+    closeDialog: () => dialog.set(null),
+
+    setPath: (path) => draft.set({ ...draft(), path, error: null, replace: false }),
+    setFormat: (id) => {
+      const next = formats().find((f) => f.id === id);
+      if (!next) return;
+      const d = draft();
+      // The extension follows the format while it is one of the formats' own (or none).
+      const ext = extensionOf(d.path);
+      const follows = !ext || formatForPath(formats(), d.path) !== undefined;
+      const path = follows ? replaceExtension(d.path, extensionOfFormat(next)) : d.path;
+      draft.set({ ...d, formatId: id, path, error: null, replace: false });
+    },
+    browse: async () => {
+      const d = draft();
+      const save = dialog()?.type === "save";
+      const format = formats().find((f) => f.id === d.formatId);
+      try {
+        const picked = await deps.pickSavePath({
+          title: save ? "Save Data" : "Export Data",
+          buttonLabel: save ? "Save" : "Export",
+          fileName: baseName(d.path) || undefined,
+          directory: dirName(d.path) || startDir("export") || undefined,
+          filters: save
+            ? [{ name: "PXStudio data", extensions: [dslExtension] }]
+            : format
+              ? [{ name: format.description, extensions: format.extensions }]
+              : undefined,
+        });
+        // The native dialog asked about replacing a file.
+        if (picked) draft.set({ ...draft(), path: picked, error: null, replace: true });
+      } catch (e) {
+        draft.set({ ...draft(), error: messageOf(e) });
+      }
+    },
+    submit: async () => {
+      const kind = dialog()?.type;
+      if (kind !== "save" && kind !== "export") return false;
+      const d = draft();
+      const session = core.session();
+      if (!session) return false;
+      let path = d.path.trim();
+      if (!path || path.endsWith("/") || path.endsWith("\\")) {
+        draft.set({ ...d, error: "Choose where to write the file." });
+        return false;
+      }
+      let format: ExportFormat | undefined;
+      if (kind === "save") {
+        if (extensionOf(path) !== dslExtension) path += `.${dslExtension}`;
+      } else {
+        format = formats().find((f) => f.id === d.formatId);
+        if (!format) {
+          draft.set({ ...d, error: "Choose a format." });
+          return false;
+        }
+        path = withExtension(path, extensionOfFormat(format));
+      }
+      if (!d.replace && (await deps.exists(path))) {
+        draft.set({ ...d, path, error: `${baseName(path)} exists. Press Replace to overwrite it.`, replace: true });
+        return false;
+      }
+      dialog.set(null);
+      const done = (): void => {
+        rememberDir("export", path);
+        if (kind === "save") unsaved.set(false);
+        else if (format) {
+          lastFormat.set(format.id);
+          void Storage.setItem(storageKeys.format, format.id);
+        }
+      };
+      return write(kind, path, (onProgress) =>
+        kind === "save" ? session.save(path, onProgress) : session.export({ path, format: format!.id }, onProgress),
+      ).then((ok) => {
+        if (ok) done();
+        return ok;
+      });
+    },
+    dismissTask: () => {
+      if (task()?.state !== "running") task.set(null);
+    },
+    clearRecent: () => {
+      recent.set([]);
+      void Storage.setItem(storageKeys.recent, "[]");
+    },
+    captureStarted: () => {
+      if (core.device()?.isFile !== true) unsaved.set(true);
+    },
+    answerUnsaved: (answer) => {
+      const d = dialog();
+      if (d?.type !== "unsaved") return;
+      if (answer === "save") {
+        dialog.set(null);
+        files.showSave();
+        return;
+      }
+      unsaved.set(false);
+      dialog.set(null);
+      if (d.path) act(open(d.path, "toast"));
+      else files.showOpen();
+    },
+  };
+
+  /** Opens `path`; the dialog shows a failure inline, the menu's recent files in a toast. */
+  async function open(path: string, via: "dialog" | "toast"): Promise<boolean> {
+    const invalid = checkOpenPath(path);
+    const fail = (message: string) => {
+      if (via === "dialog") openError.set(message);
+      else toast.error(message);
+      return false;
+    };
+    if (invalid) return fail(invalid);
+    if (opening()) return false;
+    opening.set(true);
+    try {
+      const session = await App.openFile(path);
+      rememberRecent(path);
+      rememberDir("open", path);
+      unsaved.set(false);
+      if (via === "dialog") dialog.set(null);
+      const results = await session.loadResults();
+      const skipped = results.filter((r) => r.instanceId == null || r.error);
+      if (skipped.length > 0) {
+        toast.warning(`Opened ${baseName(path)}; ${skipped.length} of ${results.length} decoders were not restored`, {
+          description: skipped.map((r) => `${r.savedId}: ${r.error ?? "skipped"}`).join(", "),
+        });
+      } else {
+        toast.success(`Opened ${baseName(path)}`);
+      }
+      return true;
+    } catch (e) {
+      return fail(`Could not open ${baseName(path)}: ${messageOf(e)}`);
+    } finally {
+      opening.set(false);
+    }
+  }
+
+  let hide: ReturnType<typeof setTimeout> | undefined;
+  /** Runs one write and keeps its progress in `task`. */
+  async function write(kind: TaskKind, path: string, run: (onProgress: (p: number) => void) => Promise<void>): Promise<boolean> {
+    if (hide) clearTimeout(hide);
+    const name = baseName(path);
+    task.set({ kind, path, name, progress: 0, state: "running", error: null });
+    try {
+      await run((progress) => {
+        const t = task();
+        if (t?.state === "running") task.set({ ...t, progress });
+      });
+      task.set({ kind, path, name, progress: 1, state: "done", error: null });
+      toast.success(kind === "save" ? `Saved ${name}` : `Exported ${name}`);
+      // A success clears itself; a failure stays until it is dismissed.
+      hide = setTimeout(() => {
+        if (task()?.state === "done") task.set(null);
+      }, 4000);
+      return true;
+    } catch (e) {
+      const error = messageOf(e);
+      task.set({ kind, path, name, progress: task()?.progress ?? 0, state: "failed", error });
+      toast.error(`${kind === "save" ? "Could not save" : "Could not export"} ${name}`, { description: error });
+      return false;
+    }
+  }
+
+  // Files the system opens the app with (Finder's Open With, a Dock drop).
+  let off: (() => void) | undefined;
+  try {
+    off = Application.on("openFiles", (e) => {
+      const first = e.paths[0];
+      if (first) files.requestOpen(first);
+    });
+  } catch {
+    // Platforms without the event.
+  }
+  cleanup(() => off?.());
+
+  return files;
+}
