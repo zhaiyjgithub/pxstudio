@@ -61,6 +61,7 @@ struct TriggerStageRaw;
 struct LogicTriggerRaw;
 struct DsoTriggerRaw;
 struct TriggerCapsRaw;
+struct SearchRaw;
 
 // ---- lifecycle ----
 void init_core(const CoreOptions &options);
@@ -125,6 +126,12 @@ void set_logic_trigger(const LogicTriggerRaw &trigger);
 DsoTriggerRaw dso_trigger();
 void set_dso_trigger(const DsoTriggerRaw &trigger);
 
+// ---- search ----
+/* The next (forward) or previous match of `pattern` (one of 0 1 X R F C per
+ * channel) after or before sample `from`; -1 when there is none. */
+int64_t search(uint64_t from, bool forward, rust::Str pattern);
+/* Every match in order, at most `limit`. */
+SearchRaw search_all(rust::Str pattern, uint32_t limit);
 // ---- files ----
 rust::Vec<ExportFormatRaw> export_formats();
 void store_start(bool save, rust::Str path, rust::Str format);

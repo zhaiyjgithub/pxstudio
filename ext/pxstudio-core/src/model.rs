@@ -1190,6 +1190,21 @@ impl From<ffi::TriggerCapsRaw> for TriggerCapabilities {
     }
 }
 
+/// What a search for a pattern found.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct SearchResult {
+    /// The matching samples, in order.
+    pub hits: Vec<f64>,
+    /// There are more matches than the limit; `hits` holds the first ones.
+    pub truncated: bool,
+}
+
+impl From<ffi::SearchRaw> for SearchResult {
+    fn from(r: ffi::SearchRaw) -> Self {
+        Self { hits: r.hits.into_iter().map(|h| h as f64).collect(), truncated: r.truncated }
+    }
+}
+
 /// The trigger settings and what the device allows.
 #[derive(Debug, Clone, Default, PartialEq, JsObject)]
 pub struct TriggerState {

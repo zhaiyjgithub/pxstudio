@@ -378,3 +378,19 @@ pub async fn save(path: String, progress: impl FnMut(f64)) -> Result<(), PxError
 pub async fn export(options: ExportOptions, progress: impl FnMut(f64)) -> Result<(), PxError> {
     store(false, options.path, options.format.unwrap_or_default(), progress).await
 }
+
+// ---- search ----
+
+/// The next (`forward`) or previous sample where `pattern` matches, after or
+/// before sample `from`. `pattern` has one condition per channel, channel 0
+/// first: `0 1 X R F C` (low, high, any, rising, falling, either edge).
+/// `None` when there is no match.
+pub async fn search(from: u64, forward: bool, pattern: String) -> Result<Option<u64>, PxError> {
+    let hit = core::try_call(move || cxx(ffi::search(from, forward, &pattern))).await?;
+    Ok(u64::try_from(hit).ok())
+}
+
+/// Every sample where `pattern` matches, in order, at most `limit`.
+pub async fn search_all(pattern: String, limit: u32) -> Result<SearchResult, PxError> {
+    core::try_call(move || cxx(ffi::search_all(&pattern, limit)).map(Into::into)).await
+}

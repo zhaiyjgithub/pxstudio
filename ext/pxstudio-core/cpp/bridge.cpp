@@ -1548,6 +1548,97 @@ void store_finish()
     if (!error.empty())
         fail(core().store_is_save ? ErrorCode::SaveFailed : ErrorCode::ExportFailed, error);
 }
+// ---- search ----
+namespace {
+struct SearchSpec {
+    std::map<uint16_t, QString> pattern;
+    bool edge = false;
+};
+/* The logic data to search, or a refusal. Searching needs a stopped capture. */
+pv::data::LogicSnapshot *search_snapshot()
+{
+    require_idle();
+    pv::data::LogicSnapshot *logic = core().session->get_view_logic_snapshot();
+    if (!logic || !logic->have_data() || logic->get_sample_count() == 0)
+        fail(ErrorCode::NoData, "there is no logic data to search");
+    return logic;
+}
+/* "0 1 X R F C" per channel, channel 0 first (what the trigger takes too).
+ * A channel without data is left out, as the core's search leaves it out. */
+SearchSpec parse_search(pv::data::LogicSnapshot *logic, rust::Str text)
+{
+    SearchSpec spec;
+    const std::string s(text);
+    if (s.size() > 64)
+        fail(ErrorCode::InvalidRequest, "the pattern has more channels than the device");
+    for (size_t i = 0; i < s.size(); i++) {
+        const char c = static_cast<char>(std::toupper(static_cast<unsigned char>(s[i])));
+        if (c == '\0' || std::strchr("01XRFC", c) == nullptr)
+            fail(ErrorCode::InvalidRequest, std::string("channel ") + std::to_string(i) +
+                                                 ": a condition is one of 0 1 X R F C");
+        if (c == 'X' || !logic->has_data(static_cast<int>(i)))
+            continue;
+        spec.pattern[static_cast<uint16_t>(i)] = QString(QChar(c));
+        spec.edge = spec.edge || c == 'R' || c == 'F' || c == 'C';
+    }
+    if (spec.pattern.empty())
+        fail(ErrorCode::InvalidRequest, "the pattern needs a condition on a channel that has data");
+    return spec;
+}
+/* The first sample after `from` (-1 for the start) that matches, or -1. */
+int64_t search_forward(pv::data::LogicSnapshot *logic, SearchSpec &spec, int64_t from)
+{
+    const int64_t end = static_cast<int64_t>(logic->get_sample_count()) - 1;
+    int64_t index = spec.edge ? std::max<int64_t>(from, 0) : from + 1;
+    if (index > end || (spec.edge && index >= end))
+        return -1;
+    return logic->pattern_search(0, end, index, spec.pattern, true) ? index : -1;
+}
+/* The last sample before `from` that matches, or -1. */
+int64_t search_backward(pv::data::LogicSnapshot *logic, SearchSpec &spec, int64_t from)
+{
+    const int64_t end = static_cast<int64_t>(logic->get_sample_count()) - 1;
+    from = std::min<int64_t>(from, end + 1);
+    if (from <= 0)
+        return -1;
+    int64_t index = from - 1;
+    if (!logic->pattern_search(0, end, index, spec.pattern, false))
+        return -1;
+    // The core reports an edge at the sample after it; a level one past
+    // the sample that held.
+    return spec.edge ? index : index - 1;
+}
+} // namespace
+int64_t search(uint64_t from, bool forward, rust::Str pattern)
+{
+    pv::data::LogicSnapshot *logic = search_snapshot();
+    SearchSpec spec = parse_search(logic, pattern);
+    const int64_t at = static_cast<int64_t>(std::min<uint64_t>(from, INT64_MAX / 2));
+    const int64_t hit = forward ? search_forward(logic, spec, at) : search_backward(logic, spec, at);
+    return hit < 0 ? -1 : hit;
+}
+SearchRaw search_all(rust::Str pattern, uint32_t limit)
+{
+    if (limit == 0)
+        fail(ErrorCode::InvalidRequest, "the limit must be at least 1");
+    pv::data::LogicSnapshot *logic = search_snapshot();
+    SearchSpec spec = parse_search(logic, pattern);
+    SearchRaw r;
+    r.truncated = false;
+    int64_t at = -1;
+    for (;;) {
+        const int64_t hit = search_forward(logic, spec, at);
+        if (hit < 0)
+            break;
+        if (r.hits.size() >= limit) {
+            r.truncated = true;
+            break;
+        }
+        r.hits.push_back(static_cast<uint64_t>(hit));
+        at = hit;
+    }
+    return r;
+}
 
 } // namespace pxbridge
 

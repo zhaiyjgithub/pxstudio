@@ -356,6 +356,13 @@ pub mod ffi {
     }
 
     #[derive(Debug, Clone)]
+    struct SearchRaw {
+        hits: Vec<u64>,
+        /// There are more matches than `limit`.
+        truncated: bool,
+    }
+
+    #[derive(Debug, Clone)]
     struct TriggerCapsRaw {
         present: bool,
         editable: bool,
@@ -457,6 +464,9 @@ pub mod ffi {
         fn set_logic_trigger(trigger: &LogicTriggerRaw) -> Result<()>;
         fn dso_trigger() -> DsoTriggerRaw;
         fn set_dso_trigger(trigger: &DsoTriggerRaw) -> Result<()>;
+        // ---- search ----
+        fn search(from: u64, forward: bool, pattern: &str) -> Result<i64>;
+        fn search_all(pattern: &str, limit: u32) -> Result<SearchRaw>;
 
         // ---- files ----
         fn export_formats() -> Vec<ExportFormatRaw>;

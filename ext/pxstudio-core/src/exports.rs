@@ -305,6 +305,31 @@ impl Session {
         Ok(())
     }
 
+    // ---- search ----
+
+    /// The next (`forward`) or previous sample where `pattern` matches,
+    /// after or before sample `from`; `null` when there is none. `pattern`
+    /// has one condition per channel, channel 0 first: `0 1 X R F C` (low,
+    /// high, any, rising, falling, either edge). Rejects with `noData`
+    /// without a capture, `captureInProgress` while capturing and
+    /// `invalidRequest` for a bad pattern.
+    pub async fn search(this: Instance<Self>, from: f64, forward: bool, pattern: String) -> Result<Option<f64>, JsError> {
+        let _ = this;
+        let from = sample_arg(from, "from")?;
+        Ok(api::search(from, forward, pattern).await?.map(|h| h as f64))
+    }
+
+    /// Every sample where `pattern` matches, in order; at most `limit`
+    /// (10000 by default; `truncated` says there were more).
+    pub async fn search_all(this: Instance<Self>, pattern: String, limit: Option<f64>) -> Result<SearchResult, JsError> {
+        let _ = this;
+        let limit = limit.unwrap_or(10_000.0);
+        if !(1.0..=1_000_000.0).contains(&limit) {
+            return Err(PxError::invalid("the limit is 1 to 1000000").into());
+        }
+        Ok(api::search_all(pattern, limit as u32).await?)
+    }
+
     // ---- channels ----
 
     /// Changes channel `index`: its name, color or whether it is captured.
