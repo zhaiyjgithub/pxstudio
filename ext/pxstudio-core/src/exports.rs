@@ -69,11 +69,24 @@ const DEVICE_CHANGE: Dirty = Dirty {
     decoders: true,
     device: true,
     devices: true,
+    trigger: true,
+    high_rate: false,
+};
+
+const TRIGGER_ONLY: Dirty = Dirty {
+    capture: false,
+    config: false,
+    traces: false,
+    view: false,
+    decoders: false,
+    device: false,
+    devices: false,
+    trigger: true,
     high_rate: false,
 };
 
 const fn only(capture: bool, config: bool, traces: bool, view: bool, decoders: bool) -> Dirty {
-    Dirty { capture, config, traces, view, decoders, device: false, devices: false, high_rate: false }
+    Dirty { capture, config, traces, view, decoders, device: false, devices: false, trigger: false, high_rate: false }
 }
 
 /// The results of the last decoder restore (`openFile`, `loadDecoders`).
@@ -192,6 +205,15 @@ impl Session {
         global::<Vec<DecoderState>>()
     }
 
+    /// The trigger settings and what the device allows; updates after
+    /// `setLogicTrigger`, `setDsoTrigger` and when the device or its mode
+    /// changes.
+    pub async fn trigger(this: Instance<Self>) -> Signal<TriggerState> {
+        let _ = this;
+        pump::ensure();
+        global::<TriggerState>()
+    }
+
     // ---- capture ----
 
     /// Starts a capture (`instant`: without waiting for the trigger).
@@ -256,6 +278,29 @@ impl Session {
         let _ = this;
         api::set_demo_pattern(pattern).await?;
         settle(DEVICE_CHANGE).await?;
+        Ok(())
+    }
+
+    // ---- trigger ----
+
+    /// Sets the logic analyzer's trigger (not while capturing). Rejects
+    /// with `invalidRequest` for a bad pattern, position or stage count and
+    /// `configNotSupported` for an advanced or serial trigger the device
+    /// cannot run (stream mode).
+    pub async fn set_logic_trigger(this: Instance<Self>, trigger: LogicTrigger) -> Result<(), JsError> {
+        let _ = this;
+        api::set_logic_trigger(trigger).await?;
+        settle(TRIGGER_ONLY).await?;
+        Ok(())
+    }
+
+    /// Sets the oscilloscope's trigger (not while capturing); a setting the
+    /// device cannot change rejects with `configNotSupported`
+    /// (`trigger().capabilities.dsoFields` lists what it can).
+    pub async fn set_dso_trigger(this: Instance<Self>, trigger: DsoTrigger) -> Result<(), JsError> {
+        let _ = this;
+        api::set_dso_trigger(trigger).await?;
+        settle(TRIGGER_ONLY).await?;
         Ok(())
     }
 

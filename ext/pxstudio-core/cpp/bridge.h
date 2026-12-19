@@ -57,6 +57,10 @@ struct DataInfoRaw;
 struct LogicColumnsRaw;
 struct AnalogColumnsRaw;
 struct AnnSpansRaw;
+struct TriggerStageRaw;
+struct LogicTriggerRaw;
+struct DsoTriggerRaw;
+struct TriggerCapsRaw;
 
 // ---- lifecycle ----
 void init_core(const CoreOptions &options);
@@ -113,6 +117,13 @@ AnnotationPageRaw annotations(rust::Str instance_id, int32_t row,
                               uint64_t start, uint64_t end,
                               uint64_t offset, uint32_t limit);
 rust::Vec<DecoderLoadRaw> load_decoders(rust::Str json);
+
+// ---- trigger ----
+TriggerCapsRaw trigger_capabilities();
+LogicTriggerRaw logic_trigger();
+void set_logic_trigger(const LogicTriggerRaw &trigger);
+DsoTriggerRaw dso_trigger();
+void set_dso_trigger(const DsoTriggerRaw &trigger);
 
 // ---- files ----
 rust::Vec<ExportFormatRaw> export_formats();

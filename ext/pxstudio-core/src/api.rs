@@ -263,6 +263,33 @@ pub async fn update_decoder(instance_id: String, spec: DecoderSpec) -> Result<()
     .await
 }
 
+// ---- trigger ----
+
+/// The trigger settings and what the device allows.
+pub async fn trigger_state() -> Result<TriggerState, PxError> {
+    core::call(read_trigger_state).await
+}
+
+/// Reads the trigger state; on the core thread.
+pub fn read_trigger_state() -> TriggerState {
+    TriggerState {
+        capabilities: ffi::trigger_capabilities().into(),
+        logic: ffi::logic_trigger().into(),
+        dso: ffi::dso_trigger().into(),
+    }
+}
+
+/// Applies the logic trigger.
+pub async fn set_logic_trigger(trigger: LogicTrigger) -> Result<(), PxError> {
+    core::try_call(move || cxx(ffi::set_logic_trigger(&(&trigger).into()))).await
+}
+
+/// Applies the oscilloscope trigger.
+pub async fn set_dso_trigger(trigger: DsoTrigger) -> Result<(), PxError> {
+    let raw = trigger.to_raw()?;
+    core::try_call(move || cxx(ffi::set_dso_trigger(&raw))).await
+}
+
 pub async fn remove_decoder(instance_id: String) -> Result<(), PxError> {
     core::try_call(move || cxx(ffi::remove_decoder(&instance_id))).await
 }

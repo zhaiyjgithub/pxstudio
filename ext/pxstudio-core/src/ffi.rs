@@ -100,6 +100,8 @@ pub mod ffi {
         samples: u64,
         sample_rate: u64,
         received_bytes: u64,
+        /// 0 none, 1 waiting, 2 triggered, 3 auto (DSO).
+        trigger_phase: i32,
     }
 
     #[derive(Debug, Clone)]
@@ -306,6 +308,66 @@ pub mod ffi {
         spans: Vec<AnnSpanRaw>,
     }
 
+    /// One stage of an advanced trigger.
+    #[derive(Debug, Clone)]
+    struct TriggerStageRaw {
+        /// One symbol per channel (channel 0 first): `0 1 X R F C`.
+        value0: String,
+        value1: String,
+        inv0: bool,
+        inv1: bool,
+        /// 0 or, 1 and.
+        logic: u8,
+        contiguous: bool,
+        count: u32,
+    }
+
+    #[derive(Debug, Clone)]
+    struct LogicTriggerRaw {
+        enabled: bool,
+        /// Percent of the capture before the trigger.
+        position: u32,
+        /// 0 simple, 1 advanced, 2 serial.
+        mode: i32,
+        /// The simple trigger: one symbol per channel.
+        simple: String,
+        stages: Vec<TriggerStageRaw>,
+        serial_start: String,
+        serial_stop: String,
+        serial_clock: String,
+        serial_channel: i32,
+        serial_data: String,
+        serial_bits: u32,
+    }
+
+    #[derive(Debug, Clone)]
+    struct DsoTriggerRaw {
+        position: i32,
+        /// `DSO_TRIGGER_AUTO` .. `DSO_TRIGGER_CH0O1`.
+        source: i32,
+        /// 0 rising, 1 falling.
+        slope: i32,
+        channel: i32,
+        margin: i32,
+        /// Nanoseconds.
+        holdoff: u64,
+    }
+
+    #[derive(Debug, Clone)]
+    struct TriggerCapsRaw {
+        present: bool,
+        editable: bool,
+        logic: bool,
+        dso: bool,
+        advanced: bool,
+        stream: bool,
+        channels: u32,
+        max_stages: u32,
+        min_position: u32,
+        max_position: u32,
+        dso_fields: Vec<String>,
+    }
+
     extern "Rust" {
         /// The view state changed (core thread): the renderer's mirror.
         fn core_view_published(view: ViewRaw);
@@ -386,6 +448,13 @@ pub mod ffi {
             limit: u32,
         ) -> Result<AnnotationPageRaw>;
         fn load_decoders(json: &str) -> Result<Vec<DecoderLoadRaw>>;
+
+        // ---- trigger ----
+        fn trigger_capabilities() -> TriggerCapsRaw;
+        fn logic_trigger() -> LogicTriggerRaw;
+        fn set_logic_trigger(trigger: &LogicTriggerRaw) -> Result<()>;
+        fn dso_trigger() -> DsoTriggerRaw;
+        fn set_dso_trigger(trigger: &DsoTriggerRaw) -> Result<()>;
 
         // ---- files ----
         fn export_formats() -> Vec<ExportFormatRaw>;
