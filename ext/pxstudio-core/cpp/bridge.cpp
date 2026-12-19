@@ -1397,8 +1397,15 @@ DsoTriggerRaw dso_trigger()
 
 void set_dso_trigger(const DsoTriggerRaw &want)
 {
-    require_idle();
-    DeviceAgent *dev = core().session->get_device();
+    // An oscilloscope's trigger changes while it runs (PXTOOL's TrigBar
+    // keeps the DSO trigger dock enabled then), but not in an instant
+    // capture or while saving.
+    pv::SigSession *s = core().session.get();
+    if (s->is_working() && s->is_instant())
+        fail(ErrorCode::CaptureInProgress, "a single capture is running");
+    if (core().store && core().store->is_busy())
+        fail(ErrorCode::SessionBusy, "a save or export is running");
+    DeviceAgent *dev = s->get_device();
     if (!dev->have_instance())
         fail(ErrorCode::MissingDevice, "no device");
     if (dev->get_work_mode() != DSO)

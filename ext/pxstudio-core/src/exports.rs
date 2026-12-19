@@ -294,7 +294,8 @@ impl Session {
         Ok(())
     }
 
-    /// Sets the oscilloscope's trigger (not while capturing); a setting the
+    /// Sets the oscilloscope's trigger, also while the scope runs (not in
+    /// an instant capture); a setting the
     /// device cannot change rejects with `configNotSupported`
     /// (`trigger().capabilities.dsoFields` lists what it can).
     pub async fn set_dso_trigger(this: Instance<Self>, trigger: DsoTrigger) -> Result<(), JsError> {

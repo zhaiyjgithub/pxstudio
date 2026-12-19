@@ -157,7 +157,10 @@ fn demo_trigger_configuration_and_status() {
         api::start_capture(false).await.expect("dso capture");
         let phase = api::capture_status().await.unwrap().trigger_phase;
         assert!(matches!(phase, TriggerPhase::Waiting | TriggerPhase::Triggered), "{phase:?}");
-        assert_eq!(api::set_dso_trigger(dso.clone()).await.unwrap_err().code, PxErrorCode::CaptureInProgress);
+        // The scope's trigger changes while it runs, as in PXTOOL.
+        let live = DsoTrigger { position: 60, ..dso.clone() };
+        api::set_dso_trigger(live.clone()).await.expect("dso trigger while running");
+        assert_eq!(api::trigger_state().await.unwrap().dso, live);
         api::stop_capture().await.expect("stop");
         api::wait_for_capture(TIMEOUT).await.expect("dso capture ends");
 
