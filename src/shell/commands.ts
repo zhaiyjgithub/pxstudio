@@ -4,6 +4,7 @@
 import { keymap } from "nsh";
 import type { IconName } from "../ui";
 import { act } from "../store/act";
+import { requestStep } from "../features/search/steps";
 import type { Core } from "../store/core";
 import { filesOf } from "../features/files/files";
 import { labelsOf } from "../features/files/names";
@@ -73,6 +74,42 @@ export function createCommands(core: Core, shell: ShellActions): Record<string, 
       run: () => {
         if (!core.running()) files.captureStarted();
         core.toggleCapture();
+      },
+    },
+    {
+      id: "capture.clearTrigger",
+      label: "Clear Trigger",
+      // A simple trigger with no condition: captures start at once.
+      enabled: () => {
+        const t = core.trigger();
+        return ready() && !core.running() && !!t?.capabilities.editable && t.logic.mode === "simple" && /[^X]/.test(t.logic.simple);
+      },
+      run: () => {
+        const t = core.trigger();
+        if (!t) return;
+        const { minPosition, maxPosition } = t.capabilities;
+        const position = Math.min(maxPosition, Math.max(minPosition, t.logic.position));
+        act(core.session()?.setLogicTrigger({ ...t.logic, position, simple: "X".repeat(t.logic.simple.length) }));
+      },
+    },
+    {
+      id: "search.next",
+      label: "Find Next",
+      shortcut: "f3",
+      enabled: () => ready() && !core.running() && core.sampleConfig()?.workMode === "logic" && !!core.capture()?.haveData,
+      run: () => {
+        shell.showSidebar("search");
+        requestStep(true);
+      },
+    },
+    {
+      id: "search.previous",
+      label: "Find Previous",
+      shortcut: "shift+f3",
+      enabled: () => ready() && !core.running() && core.sampleConfig()?.workMode === "logic" && !!core.capture()?.haveData,
+      run: () => {
+        shell.showSidebar("search");
+        requestStep(false);
       },
     },
     {

@@ -42,7 +42,10 @@ export function buildMenu(commands: Record<string, Command>, shell: ShellActions
         ...(platform.os === "macos" ? [] : [{ type: "separator" } as MenuItem, { role: "quit" } as MenuItem]),
       ],
     },
-    { label: "Capture", submenu: [item(c["capture.toggle"]), item(c["capture.instant"])] },
+    {
+      label: "Capture",
+      submenu: [item(c["capture.toggle"]), item(c["capture.instant"]), { type: "separator" }, item(c["capture.clearTrigger"])],
+    },
     {
       label: "View",
       submenu: [
@@ -51,6 +54,8 @@ export function buildMenu(commands: Record<string, Command>, shell: ShellActions
         item(c["view.fit"]),
         { type: "separator" },
         ...sidebarSpecs.map((p) => item(c[`sidebar.${p.id}`])),
+        item(c["search.next"]),
+        item(c["search.previous"]),
         { type: "separator" },
         ...panelSpecs
           .filter((p) => p.placement === "bottom")

@@ -165,8 +165,9 @@ function SimpleForm(props: {
   return (
     <View class="gap-1">
       <View class="h-7 flex-row items-center gap-2">
-        <Text class="flex-1 text-sm font-medium">Conditions</Text>
-        <Text class="text-xs tabular-nums text-muted-foreground" testID="trigger:count">
+        <Text class="shrink-0 text-sm font-medium">Conditions</Text>
+        {/* The count gives way to the title in a narrow sidebar: it shortens to one line. */}
+        <Text class="min-w-0 flex-1 text-end text-xs tabular-nums text-muted-foreground line-clamp-1" testID="trigger:count">
           {count() === 0 ? "None: captures start at once" : `${count()} set`}
         </Text>
         <Button

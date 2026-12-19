@@ -3,7 +3,7 @@
 // table. Every match moves the waveform's view. The data, the view and the
 // search are the core's (`Session.search`, `searchAll`, `setScaleOffset`);
 // the panel holds only the pattern asked for and the last answer.
-import { Text, View } from "nsh";
+import { cleanup, Text, View } from "nsh";
 import type { Core } from "../../store/core";
 import { messageOf } from "../../store/act";
 import {
@@ -29,6 +29,7 @@ import {
 } from "../trigger/pattern";
 import { jumpTo } from "./jump";
 import { createSearchState } from "./state";
+import { registerStep } from "./steps";
 
 /** The most matches Search All lists (PXTOOL's limit). */
 const LIMIT = 10000;
@@ -94,6 +95,12 @@ export function SearchPanel(props: { core: Core }) {
       else await show(hit);
     });
 
+  // Find Next / Find Previous (menu, F3) step as the buttons do, while a search can run.
+  cleanup(
+    registerStep((forward) => {
+      if (reason() === null && count() > 0 && !busy()) void step(forward);
+    }),
+  );
   const all = () =>
     run(async () => {
       const session = core.session();

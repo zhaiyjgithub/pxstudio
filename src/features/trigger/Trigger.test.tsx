@@ -212,7 +212,7 @@ test("in oscilloscope mode the panel sets the DSO trigger, also while the scope 
   await app.press("role:option[Auto (no trigger)]");
   await app.waitUntil(() => trigger().dso.source === "auto", { timeout: 5000 });
   await app.waitUntil(() => capture().triggerPhase === "auto", { timeout: 10000 });
-  // A stop right after a DSO start can hang the demo (see NOTES.md); its first frame has come by now.
+  // A stop right after a DSO start can hang the demo (DESIGN.md, Trigger open points); its first frame has come by now.
   await app.waitUntil(() => capture().haveData, { timeout: 10000 });
   await app.press("label:Stop Capture");
   await app.waitUntil(() => app.accessibility("label:Sample rate")?.disabled === false, { timeout: 20000 });
@@ -361,3 +361,21 @@ test("a stored position above the device's maximum is capped when a change is ap
   expect(clampPosition(0, 1, 50)).toBe(1);
   expect(clampPosition(33.4, 1, 50)).toBe(33);
 });
+test("Capture > Clear Trigger clears the simple trigger's conditions", async () => {
+  // Windows draws the application menu in the title bar, so the test can press it.
+  const app = await open("../../../App.tsx", { platform: "windows", width: 1280, height: 1000 });
+  const { session, trigger } = await ready(app);
+  await session.setLogicTrigger({ ...trigger().logic, enabled: true, simple: `R${"X".repeat(trigger().logic.simple.length - 1)}` });
+  await app.waitUntil(() => trigger().logic.simple[0] === "R", { timeout: 5000 });
+  await app.press("text:Capture");
+  await app.waitFor("role:menuitem[Clear Trigger]");
+  expect(app.accessibility("role:menuitem[Clear Trigger]")?.disabled).toBe(false);
+  await app.press("role:menuitem[Clear Trigger]");
+  await app.waitUntil(() => !/[^X]/.test(trigger().logic.simple), { timeout: 5000 });
+  // Nothing to clear: the item is off.
+  await app.press("text:Capture");
+  await app.waitFor("role:menuitem[Clear Trigger]");
+  expect(app.accessibility("role:menuitem[Clear Trigger]")?.disabled).toBe(true);
+  await app.keyboard.press("escape");
+  await reset(session);
+}, 180000);

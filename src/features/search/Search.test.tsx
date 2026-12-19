@@ -269,3 +269,26 @@ test("the core refuses a bad pattern and a search without data", async () => {
   await expect(session.searchAll("R", 0)).rejects.toThrow();
   expect(await session.search(0, true, either)).not.toBeNull();
 }, 180000);
+test("F3 and Shift+F3 step through matches as Next and Previous do, and show the panel", async () => {
+  const app = await shell();
+  const { session, view } = await ready(app);
+  await captured(app, session);
+  await openSearch(app);
+  await setCondition(app, CHANNEL, "Either edge");
+  // Hide the sidebar: F3 shows the Search panel again and steps there.
+  await app.press("role:tab[Search]");
+  await app.waitUntil(() => app.count("id:search:panel") === 0);
+  const before = view().offsetSamples;
+  await app.keyboard.press("f3");
+  await app.waitFor("id:search:panel", { timeout: 5000 });
+  await app.waitUntil(() => view().offsetSamples !== before, { timeout: 10000 });
+  const first = (await session.search(0, true, either))!;
+  expect(first).not.toBeNull();
+  const second = (await session.search(first, true, either))!;
+  await app.keyboard.press("f3");
+  await app.waitUntil(() => inView(view(), second), { timeout: 10000 });
+  await app.keyboard.press("shift+f3");
+  await app.waitUntil(() => inView(view(), first), { timeout: 10000 });
+  // Put the pattern back to none for the next tests.
+  await setCondition(app, CHANNEL, "Any");
+}, 180000);
