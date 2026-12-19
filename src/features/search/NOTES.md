@@ -43,7 +43,7 @@ No number here changes at the sample rate; hit times are shown as text and never
 | Zoom to about 5 samples per pixel when zoomed out | done | See redesigns |
 | "No Sample data!" / "Pattern not found!" messages | redesigned | Empty state; a line of text |
 | Progress dialog while searching | redesigned | Busy button; no cancel (PXTOOL had none) |
-| Pattern kept per session and restored when the device is back (`save_state`, `restore_state`) | not done | The panel keeps its pattern while the app runs; it is cleared when the device changes (the channels are other ones) |
+| Pattern kept per session and restored when the device is back (`save_state`, `restore_state`) | redesigned | The pattern and answers outlive the panel while the app runs (`state.ts`); another device clears the pattern, a new capture clears the answers. Not kept per device |
 | Search cursor drawn in the waveform at the hit | not done | Needs the waveform to draw a marker (an open point) |
 | Search in decoder annotations (the Protocol list) | not done | PXTOOL's search dock did not have it either; the Protocol list is a separate feature |
 | Search in analog or oscilloscope data | not done | PXTOOL's pattern search is logic only; it needs core work for other data |
