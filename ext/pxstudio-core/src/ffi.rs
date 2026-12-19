@@ -55,6 +55,8 @@ pub mod ffi {
         ViewChanged,
         /// Repeat mode waits: `value` is the percentage of the hold.
         RepeatHold,
+        /// The trigger settings changed.
+        TriggerChanged,
     }
 
     #[derive(Debug, Clone)]

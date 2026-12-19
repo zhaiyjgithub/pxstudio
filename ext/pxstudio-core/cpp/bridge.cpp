@@ -1364,6 +1364,7 @@ void set_logic_trigger(const LogicTriggerRaw &trigger)
              "the trigger position can be 1 to " + std::to_string(caps.max_position) + " % here");
     apply_logic_trigger(trigger, static_cast<int>(caps.channels));
     g_logic = trigger;
+    push(EventKind::TriggerChanged);
 }
 
 DsoTriggerRaw dso_trigger()
@@ -1439,6 +1440,7 @@ void set_dso_trigger(const DsoTriggerRaw &want)
     g_dso.channel = want.channel;
     g_dso.margin = want.margin;
     g_dso.holdoff = want.holdoff;
+    push(EventKind::TriggerChanged);
 }
 // ===========================================================================
 // Files

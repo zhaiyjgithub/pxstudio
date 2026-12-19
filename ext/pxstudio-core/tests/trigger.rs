@@ -5,6 +5,7 @@
 use futures_executor::block_on;
 use pxstudio_core::{
     api,
+    core::EventKind,
     error::PxErrorCode,
     model::{
         CaptureState, DsoTrigger, DsoTriggerSlope, DsoTriggerSource, LogicTrigger, TriggerLogic,
@@ -50,8 +51,15 @@ fn demo_trigger_configuration_and_status() {
             stages: state.logic.stages.clone(),
             serial: state.logic.serial.clone(),
         };
+        let mut events = pxstudio_core::core::subscribe();
         api::set_logic_trigger(simple.clone()).await.expect("simple trigger");
         assert_eq!(api::trigger_state().await.unwrap().logic, simple);
+        // Every surface hears it (each JS realm has its own signals).
+        let mut kinds = Vec::new();
+        while let Ok(e) = events.try_recv() {
+            kinds.push(e.kind);
+        }
+        assert!(kinds.contains(&EventKind::TriggerChanged), "{kinds:?}");
 
         // ---- advanced ----
         let stage = |symbols: &[(usize, char)], count| TriggerStage {

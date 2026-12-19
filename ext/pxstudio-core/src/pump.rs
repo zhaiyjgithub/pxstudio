@@ -113,6 +113,7 @@ impl Dirty {
                 self.capture = true;
             }
             EventKind::ViewChanged => self.view = true,
+            EventKind::TriggerChanged => self.trigger = true,
             _ => {}
         }
     }
@@ -273,6 +274,13 @@ mod tests {
         d.add(&event(EventKind::CoreMessage, 5006)); // DSV_MSG_END_COLLECT_WORK
         assert!(d.capture && d.view && d.decoders);
         assert!(!d.device && !d.traces);
+    }
+
+    #[test]
+    fn trigger_changes_mark_only_the_trigger() {
+        let mut d = Dirty::default();
+        d.add(&event(EventKind::TriggerChanged, 0));
+        assert_eq!(d, Dirty { trigger: true, ..Dirty::default() });
     }
 
     #[test]
