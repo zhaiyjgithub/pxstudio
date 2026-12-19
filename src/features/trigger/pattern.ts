@@ -50,3 +50,6 @@ export function parsePattern(text: string, n: number): { pattern: string } | { e
 export function showPattern(pattern: string): string {
   return pattern.replace(/(.{4})(?=.)/g, "$1 ");
 }
+
+/** A trigger position inside the range the device allows now (it shrinks with the sample depth). */
+export const clampPosition = (value: number, min: number, max: number) => Math.min(max, Math.max(min, Math.round(value)));

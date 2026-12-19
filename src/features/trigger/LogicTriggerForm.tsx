@@ -21,7 +21,7 @@ import {
   TabsTrigger,
 } from "../../ui";
 import { PatternField, PatternLegend } from "./PatternField";
-import { anyPattern, type Condition, conditionAt, conditionCount, conditions, withCondition } from "./pattern";
+import { anyPattern, clampPosition, type Condition, conditionAt, conditionCount, conditions, withCondition } from "./pattern";
 
 const logicItems = [
   { value: "and", title: "And" },
@@ -33,7 +33,15 @@ export function LogicTriggerForm(props: { core: Core; trigger: LogicTrigger; cap
   const n = () => props.caps.channels;
   // A change asked for: the trigger as it is, with the change, waiting for a capture.
   const apply = (patch: Partial<LogicTrigger>) =>
-    act(core.session()?.setLogicTrigger({ ...props.trigger, enabled: true, ...patch }));
+    act(
+      core.session()?.setLogicTrigger({
+        ...props.trigger,
+        enabled: true,
+        ...patch,
+        // A stored position above what the device allows now (a deeper capture) is capped, as PXTOOL does.
+        position: clampPosition(patch.position ?? props.trigger.position, props.caps.minPosition, props.caps.maxPosition),
+      }),
+    );
   const setMode = (mode: TriggerMode) => {
     if (mode === props.trigger.mode) return;
     const stages = props.trigger.stages.length > 0 ? props.trigger.stages : [newStage(n())];
@@ -106,7 +114,7 @@ export function PositionField(props: {
 }) {
   // While the thumb is dragged it shows the drag; the core gets the value where the drag ends.
   const dragging = signal<number | null>(null);
-  const clamp = (v: number) => Math.min(props.max, Math.max(props.min, Math.round(v)));
+  const clamp = (v: number) => clampPosition(v, props.min, props.max);
   const shown = () => dragging() ?? clamp(props.value);
   return (
     <Field disabled={props.disabled}>

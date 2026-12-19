@@ -3,6 +3,7 @@
 // what they change (the trigger, the work mode, the collect mode).
 import { expect, open, test } from "nsh/test";
 import { App, type LogicTrigger } from "pxstudio-core";
+import { clampPosition } from "./pattern";
 
 type Session = Awaited<ReturnType<typeof App.session>>;
 type Shell = Awaited<ReturnType<typeof open>>;
@@ -354,3 +355,9 @@ test("a file has no trigger: its panel is locked, and the demo's comes back", as
   await app.waitUntil(() => app.count("id:trigger:locked") === 0, { timeout: 20000 });
   await app.waitFor("role:tablist[Trigger type]");
 }, 180000);
+
+test("a stored position above the device's maximum is capped when a change is applied", () => {
+  expect(clampPosition(80, 1, 50)).toBe(50);
+  expect(clampPosition(0, 1, 50)).toBe(1);
+  expect(clampPosition(33.4, 1, 50)).toBe(33);
+});
