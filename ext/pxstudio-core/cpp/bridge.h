@@ -105,6 +105,8 @@ rust::Vec<MeasurementRaw> measurements();
 rust::Vec<DecoderDescRaw> available_decoders();
 rust::String add_decoder(rust::Str id, rust::Vec<KeyValue> options,
                          rust::Vec<ChannelBinding> channels, rust::Str label);
+void update_decoder(rust::Str instance_id, rust::Vec<KeyValue> options,
+                    rust::Vec<ChannelBinding> channels, rust::Str label);
 void remove_decoder(rust::Str instance_id);
 rust::Vec<DecoderRaw> decoders();
 AnnotationPageRaw annotations(rust::Str instance_id, int32_t row,

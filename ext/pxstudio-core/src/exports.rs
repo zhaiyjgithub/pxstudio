@@ -446,6 +446,17 @@ impl Session {
         Ok(id)
     }
 
+    /// Changes decoder `instanceId`'s channels and options. It keeps its
+    /// instance id and its place in the order, and decodes again. `spec.id`
+    /// is ignored (a decoder keeps its protocol); options `spec` leaves out
+    /// keep their value; the channels are replaced by `spec.channels`.
+    pub async fn update_decoder(this: Instance<Self>, instance_id: String, spec: DecoderSpec) -> Result<(), JsError> {
+        let _ = this;
+        api::update_decoder(instance_id, spec).await?;
+        settle(only(true, false, false, false, true)).await?;
+        Ok(())
+    }
+
     /// Removes decoder `instanceId`.
     pub async fn remove_decoder(this: Instance<Self>, instance_id: String) -> Result<(), JsError> {
         let _ = this;

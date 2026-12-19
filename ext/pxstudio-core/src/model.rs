@@ -577,6 +577,13 @@ pub struct DecoderState {
     pub error: Option<String>,
     /// A required channel is unassigned, so it does not decode.
     pub missing_channels: bool,
+    /// The channels it runs with: channel id to channel index (the shape of
+    /// `DecoderSpec.channels`). Unassigned channels are left out.
+    pub channels: BTreeMap<String, i32>,
+    /// The option values it runs with (the shape of `DecoderSpec.options`):
+    /// numbers, booleans and strings, enum values as `DecoderOption.values`
+    /// lists them.
+    pub options: BTreeMap<String, JsonValue>,
     /// Its annotation rows.
     pub rows: Vec<DecoderRow>,
 }
@@ -591,6 +598,8 @@ impl From<ffi::DecoderRaw> for DecoderState {
             progress: d.progress as f64 / 100.0,
             error: (!d.error.is_empty()).then_some(d.error),
             missing_channels: d.missing_channels,
+            channels: d.channels.into_iter().map(|b| (b.channel, b.index)).collect(),
+            options: serde_json::from_str(&d.options_json).unwrap_or_default(),
             rows: d
                 .rows
                 .into_iter()

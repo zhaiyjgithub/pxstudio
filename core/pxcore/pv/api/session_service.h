@@ -178,6 +178,12 @@ public:
         const std::string &label = "",
         bool wait_for_completion = true,
         const std::string &stack_on_analyzer_id = "") override;
+    /** Reconfigures a decoder in place (same instance id and position). */
+    Result<void> update_decoder(
+        const std::string &instance_id,
+        const std::map<std::string, std::string> &options,
+        const std::map<std::string, int16_t> &channel_map,
+        const std::string &label = "");
     Result<void> remove_decoder(const std::string &instance_id) override;
     Result<void> clear_all_decoders() override;
 

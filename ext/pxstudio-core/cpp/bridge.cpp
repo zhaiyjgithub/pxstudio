@@ -56,6 +56,7 @@
 #include "pv/api/session_service.h"
 #include "pv/data/decoderstack.h"
 #include "pv/data/decode/annotation.h"
+#include "pv/data/decode/decoder.h"
 #include "pv/data/logicsnapshot.h"
 #include "pv/data/analogsnapshot.h"
 #include "pv/data/dsosnapshot.h"
@@ -326,6 +327,49 @@ int find_decoder(const std::string &instance_id, pv::model::DecodeTrace **out = 
         }
     }
     return -1;
+}
+
+/* The options a decoder runs with (committed values, else the defaults), as
+ * a JSON object: ints and doubles as numbers, "b" options as booleans, enum
+ * values as their `get_decoder_options` representation. */
+std::string decoder_options_json(pv::data::decode::Decoder *root)
+{
+    QJsonObject out;
+    const srd_decoder *dec = root->decoder();
+    for (const GSList *o = dec->options; o; o = o->next) {
+        const auto *opt = static_cast<const srd_decoder_option *>(o->data);
+        if (!opt || !opt->id)
+            continue;
+        GVariant *v = root->get_option(opt->id);
+        if (!v)
+            continue;
+        QJsonValue value;
+        if (g_variant_is_of_type(v, G_VARIANT_TYPE("s"))) {
+            value = QString::fromUtf8(g_variant_get_string(v, nullptr));
+        } else if (g_variant_is_of_type(v, G_VARIANT_TYPE("d"))) {
+            value = g_variant_get_double(v);
+        } else if (g_variant_is_of_type(v, G_VARIANT_TYPE("b"))) {
+            const bool b = g_variant_get_boolean(v);
+            value = opt->values ? QJsonValue(QString(b ? "True" : "False")) : QJsonValue(b);
+        } else if (g_variant_is_of_type(v, G_VARIANT_TYPE("x"))) {
+            value = static_cast<double>(g_variant_get_int64(v));
+        } else if (g_variant_is_of_type(v, G_VARIANT_TYPE("t"))) {
+            value = static_cast<double>(g_variant_get_uint64(v));
+        } else if (g_variant_is_of_type(v, G_VARIANT_TYPE("y"))) {
+            value = static_cast<int>(g_variant_get_byte(v));
+        } else if (g_variant_is_of_type(v, G_VARIANT_TYPE("n"))) {
+            value = static_cast<int>(g_variant_get_int16(v));
+        } else if (g_variant_is_of_type(v, G_VARIANT_TYPE("q"))) {
+            value = static_cast<int>(g_variant_get_uint16(v));
+        } else if (g_variant_is_of_type(v, G_VARIANT_TYPE("i"))) {
+            value = static_cast<int>(g_variant_get_int32(v));
+        } else if (g_variant_is_of_type(v, G_VARIANT_TYPE("u"))) {
+            value = static_cast<double>(g_variant_get_uint32(v));
+        }
+        g_variant_unref(v);
+        out[QString::fromUtf8(opt->id)] = value;
+    }
+    return QJsonDocument(out).toJson(QJsonDocument::Compact).toStdString();
 }
 
 /* Starts decoding a decoder added after the capture (the capture pipeline
@@ -900,6 +944,34 @@ rust::String add_decoder(rust::Str id, rust::Vec<KeyValue> options,
     return rust::String(instance);
 }
 
+void update_decoder(rust::Str instance_id, rust::Vec<KeyValue> options,
+                    rust::Vec<ChannelBinding> channels, rust::Str label)
+{
+    if (core().session->is_working())
+        fail(ErrorCode::CaptureInProgress, "a capture is running");
+    std::map<std::string, std::string> opts;
+    for (auto &kv : options)
+        opts[std::string(kv.key)] = std::string(kv.value);
+    std::map<std::string, int16_t> map;
+    for (auto &b : channels)
+        map[std::string(b.channel)] = static_cast<int16_t>(b.index);
+    const std::string instance(instance_id);
+    check(core().service->update_decoder(instance, opts, map, std::string(label)));
+    pv::model::DecodeTrace *trace = nullptr;
+    const int index = find_decoder(instance, &trace);
+    if (index < 0)
+        return;
+    if (core().session->have_view_data() && trace->decoder()->check_required_probes()) {
+        // Commits the new settings, drops the old decode and starts again.
+        trace->decoder()->set_capture_end_flag(true);
+        core().session->rst_decoder(index);
+    } else {
+        // No data to decode yet (or a required channel is unassigned): commit
+        // now so the state reports the new settings; the capture decodes.
+        bool missing = false;
+        trace->apply_options(&missing);
+    }
+}
 void remove_decoder(rust::Str instance_id)
 {
     check(core().service->remove_decoder(std::string(instance_id)));
@@ -921,6 +993,19 @@ rust::Vec<DecoderRaw> decoders()
         r.progress = stack->get_progress();
         r.error = rust::String(stack->error_message().toStdString());
         r.missing_channels = !stack->check_required_probes();
+        if (!stack->stack().empty()) {
+            pv::data::decode::Decoder *dec = stack->stack().front();
+            const srd_decoder *desc = dec->decoder();
+            for (const GSList *l : {desc->channels, desc->opt_channels}) {
+                for (const GSList *c = l; c; c = c->next) {
+                    const auto *ch = static_cast<const srd_channel *>(c->data);
+                    const int index = ch ? dec->binded_probe_index(ch) : -1;
+                    if (index >= 0)
+                        r.channels.push_back(ChannelBinding{rust::String(ch->id ? ch->id : ""), index});
+                }
+            }
+            r.options_json = rust::String(decoder_options_json(dec));
+        }
         const int rows = stack->list_rows_size();
         for (int i = 0; i < rows; i++) {
             RowRaw row;

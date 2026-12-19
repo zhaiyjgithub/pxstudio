@@ -205,6 +205,10 @@ pub mod ffi {
         progress: i32,
         error: String,
         missing_channels: bool,
+        /// The channels it runs with (channel id, index).
+        channels: Vec<ChannelBinding>,
+        /// The option values it runs with, as a JSON object.
+        options_json: String,
         rows: Vec<RowRaw>,
     }
 
@@ -365,6 +369,12 @@ pub mod ffi {
             channels: Vec<ChannelBinding>,
             label: &str,
         ) -> Result<String>;
+        fn update_decoder(
+            instance_id: &str,
+            options: Vec<KeyValue>,
+            channels: Vec<ChannelBinding>,
+            label: &str,
+        ) -> Result<()>;
         fn remove_decoder(instance_id: &str) -> Result<()>;
         fn decoders() -> Vec<DecoderRaw>;
         fn annotations(

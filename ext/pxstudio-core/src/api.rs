@@ -248,6 +248,21 @@ pub async fn add_decoder(spec: DecoderSpec) -> Result<String, PxError> {
     .await
 }
 
+/// Changes decoder `instance_id`'s channels and options in place (its id and
+/// place in the order stay). Options the spec leaves out keep their value;
+/// the channels are replaced by `spec.channels`. It decodes again.
+pub async fn update_decoder(instance_id: String, spec: DecoderSpec) -> Result<(), PxError> {
+    core::try_call(move || {
+        cxx(ffi::update_decoder(
+            &instance_id,
+            spec.option_pairs(),
+            spec.channel_bindings(),
+            spec.label.as_deref().unwrap_or(""),
+        ))
+    })
+    .await
+}
+
 pub async fn remove_decoder(instance_id: String) -> Result<(), PxError> {
     core::try_call(move || cxx(ffi::remove_decoder(&instance_id))).await
 }
