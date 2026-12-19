@@ -5,8 +5,12 @@ import { keymap } from "nsh";
 import type { IconName } from "../ui";
 import { act } from "../store/act";
 import type { Core } from "../store/core";
+import { filesOf } from "../features/files/files";
+import { labelsOf } from "../features/files/names";
 import type { Appearance } from "../store/prefs";
 import { sidebarSpecs } from "./panels";
+/** How many recent files the File menu lists. */
+export const recentSlots = 5;
 export interface Command {
   id: string;
   label: string;
@@ -37,7 +41,24 @@ export interface ShellActions {
 }
 export function createCommands(core: Core, shell: ShellActions): Record<string, Command> {
   const ready = () => core.session() !== undefined;
+  const files = filesOf(core);
   const defs: Command[] = [
+    { id: "file.open", label: "Open…", shortcut: "mod+o", icon: "folder-open", enabled: files.canOpen, run: files.showOpen },
+    { id: "file.save", label: "Save Data…", shortcut: "mod+s", icon: "save", enabled: files.canWrite, run: files.showSave },
+    { id: "file.export", label: "Export Data…", shortcut: "mod+e", icon: "download", enabled: files.canWrite, run: files.showExport },
+    // The recent files, a slot each: the menu shows the ones in use.
+    ...Array.from({ length: recentSlots }, (_, i): Command => ({
+      id: `file.recent.${i}`,
+      get label() {
+        return labelsOf(files.recent().slice(0, recentSlots))[i] ?? "";
+      },
+      enabled: () => files.canOpen() && files.recent()[i] !== undefined,
+      run: () => {
+        const path = files.recent()[i];
+        if (path) files.requestOpen(path);
+      },
+    })),
+    { id: "file.clearRecent", label: "Clear Menu", enabled: () => files.recent().length > 0, run: files.clearRecent },
     {
       id: "capture.toggle",
       // Follows the capture: the menu and the toolbar read it each time they build.
@@ -49,14 +70,20 @@ export function createCommands(core: Core, shell: ShellActions): Record<string, 
       },
       shortcut: "mod+r",
       enabled: ready,
-      run: core.toggleCapture,
+      run: () => {
+        if (!core.running()) files.captureStarted();
+        core.toggleCapture();
+      },
     },
     {
       id: "capture.instant",
       label: "Instant Capture",
       shortcut: "mod+shift+r",
       enabled: () => ready() && !core.running(),
-      run: () => act(core.session()?.start(true)),
+      run: () => {
+        files.captureStarted();
+        act(core.session()?.start(true));
+      },
     },
     { id: "view.zoomIn", label: "Zoom In", shortcut: "mod+plus", icon: "zoom-in", enabled: ready, run: () => void core.session()?.zoomAnimated(1) },
     { id: "view.zoomOut", label: "Zoom Out", shortcut: "mod+minus", icon: "zoom-out", enabled: ready, run: () => void core.session()?.zoomAnimated(-1) },

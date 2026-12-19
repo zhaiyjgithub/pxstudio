@@ -3,7 +3,7 @@
 // Windows and Linux draw it in the title bar (`AppMenuBar`).
 import { platform } from "nsh";
 import type { MenuItem } from "nsh/desktop";
-import type { Command, ShellActions } from "./commands";
+import { type Command, recentSlots, type ShellActions } from "./commands";
 import { panelSpecs, sidebarSpecs } from "./panels";
 import type { Appearance } from "../store/prefs";
 const item = (c: Command): MenuItem => ({
@@ -21,7 +21,27 @@ const appearances: [Appearance, string][] = [
 export function buildMenu(commands: Record<string, Command>, shell: ShellActions): MenuItem[] {
   const c = commands;
   return [
-    ...(platform.os === "macos" ? [] : [{ label: "File", submenu: [{ role: "quit" } as MenuItem] }]),
+    {
+      label: "File",
+      submenu: [
+        item(c["file.open"]),
+        {
+          label: "Open Recent",
+          disabled: !c["file.recent.0"].enabled?.(),
+          submenu: [
+            ...Array.from({ length: recentSlots }, (_, i) => c[`file.recent.${i}`])
+              .filter((r) => r.enabled?.())
+              .map(item),
+            { type: "separator" },
+            item(c["file.clearRecent"]),
+          ],
+        },
+        { type: "separator" },
+        item(c["file.save"]),
+        item(c["file.export"]),
+        ...(platform.os === "macos" ? [] : [{ type: "separator" } as MenuItem, { role: "quit" } as MenuItem]),
+      ],
+    },
     { label: "Capture", submenu: [item(c["capture.toggle"]), item(c["capture.instant"])] },
     {
       label: "View",
