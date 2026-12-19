@@ -239,3 +239,118 @@ test("a DSO setting the device refuses shows the core's message in a toast", asy
   await session.setWorkMode("logic");
   await app.waitUntil(() => config().workMode === "logic" && trigger().capabilities.logic, { timeout: 10000 });
 }, 180000);
+test("the position slider moves the trigger position when the drag ends", async () => {
+  const app = await shell();
+  const { session, trigger } = await ready(app);
+  await openTrigger(app);
+  const before = trigger().logic.position;
+  await app.drag("label:Trigger position slider", { x: 40 });
+  await app.waitUntil(() => trigger().logic.position !== before, { timeout: 5000 });
+  const { minPosition, maxPosition } = trigger().capabilities;
+  expect(trigger().logic.position).toBeGreaterThanOrEqual(minPosition);
+  expect(trigger().logic.position).toBeLessThanOrEqual(maxPosition);
+  await reset(session);
+}, 180000);
+test("the advanced trigger: pattern B, Not B and the stage's second pattern reach the core", async () => {
+  const app = await shell();
+  const { session, trigger } = await ready(app);
+  await openTrigger(app);
+  await app.press("role:tab[Advanced]");
+  await app.waitUntil(() => trigger().logic.mode === "advanced", { timeout: 5000 });
+  await app.clear("label:Stage 1 pattern B");
+  await app.type("label:Stage 1 pattern B", "x0f");
+  await app.waitUntil(() => trigger().logic.stages[0].value1.startsWith("X0F"), { timeout: 5000 });
+  await app.press("label:Stage 1 pattern B must not match");
+  await app.waitUntil(() => trigger().logic.stages[0].inv1 === true, { timeout: 5000 });
+  await app.press("label:Stage 1 pattern B must not match");
+  await app.waitUntil(() => trigger().logic.stages[0].inv1 === false, { timeout: 5000 });
+  // The legend explains the symbols once.
+  await app.waitFor("0 low · 1 high · X any · R rising · F falling · C either edge");
+  await app.press("role:tab[Simple]");
+  await app.waitUntil(() => trigger().logic.mode === "simple", { timeout: 5000 });
+  await reset(session);
+}, 180000);
+test("the serial trigger: stop flag and data value reach the core", async () => {
+  const app = await shell();
+  const { session, trigger } = await ready(app);
+  await openTrigger(app);
+  await app.press("role:tab[Serial]");
+  await app.waitUntil(() => trigger().logic.mode === "serial", { timeout: 5000 });
+  await app.clear("label:Stop flag");
+  await app.type("label:Stop flag", "XXR");
+  await app.waitUntil(() => trigger().logic.serial.stop.startsWith("XXR"), { timeout: 5000 });
+  await app.clear("label:Data value");
+  await app.type("label:Data value", "10");
+  await app.waitUntil(() => trigger().logic.serial.data.startsWith("10"), { timeout: 5000 });
+  await reset(session);
+}, 180000);
+test("the oscilloscope's channel, noise sensitivity and hold-off unit", async () => {
+  const app = await shell();
+  const { session, trigger } = await ready(app);
+  await openTrigger(app);
+  const config = await session.sampleConfig();
+  await session.setWorkMode("dso");
+  await app.waitUntil(() => config().workMode === "dso" && trigger().capabilities.dso, { timeout: 10000 });
+  await app.waitFor("label:Trigger channel");
+  // The demo has no trigger channel and no noise sensitivity: its refusal reaches the user and the core keeps its values.
+  const before = trigger().dso;
+  await app.press("label:Trigger channel");
+  await app.press("role:option >> nth=1");
+  await app.waitFor("the device cannot change the trigger channel", { timeout: 5000 });
+  expect(trigger().dso.channel).toBe(before.channel);
+  await app.drag("label:Noise sensitivity", { x: 40 });
+  await app.waitFor("the device cannot change the trigger noise sensitivity", { timeout: 5000 });
+  expect(trigger().dso.margin).toBe(before.margin);
+  await app.waitFor("id:trigger:margin:value");
+  // The unit only changes how the hold off is shown, not what the core holds.
+  const holdoff = trigger().dso.holdoffNs;
+  await app.press("label:Hold off unit");
+  await app.press("role:option[ms]");
+  await app.waitUntil(() => app.texts().includes("ms"), { timeout: 5000 });
+  expect(trigger().dso.holdoffNs).toBe(holdoff);
+  await session.setWorkMode("logic");
+  await app.waitUntil(() => config().workMode === "logic" && trigger().capabilities.logic, { timeout: 10000 });
+}, 180000);
+test("the panel says why the trigger does not apply: analog mode, and an instant capture of the scope", async () => {
+  const app = await shell();
+  const { session, trigger } = await ready(app);
+  await openTrigger(app);
+  const config = await session.sampleConfig();
+  await session.setWorkMode("analog");
+  await app.waitUntil(() => config().workMode === "analog", { timeout: 10000 });
+  await app.waitFor("No trigger");
+  await app.waitFor("The trigger works in logic analyzer and oscilloscope modes.");
+  expect(app.count("id:trigger:panel")).toBe(0);
+  await session.setWorkMode("dso");
+  await app.waitUntil(() => config().workMode === "dso" && trigger().capabilities.dso, { timeout: 10000 });
+  await app.waitFor("label:Trigger source");
+  expect(app.count("id:trigger:locked")).toBe(0);
+  // A single capture of the scope locks the panel while it runs.
+  await session.start(true);
+  await app.waitFor("The trigger is locked during a single capture.", { timeout: 10000 });
+  expect(app.accessibility("label:Trigger source")?.disabled).toBe(true);
+  await session.waitForCapture(60000);
+  await session.setWorkMode("logic");
+  await app.waitUntil(() => config().workMode === "logic" && trigger().capabilities.logic, { timeout: 10000 });
+}, 180000);
+test("a file has no trigger: its panel is locked, and the demo's comes back", async () => {
+  const app = await shell();
+  const { session, trigger } = await ready(app);
+  await openTrigger(app);
+  const path = "/tmp/pxstudio-trigger-test.dsl";
+  await session.start(false);
+  await session.waitForCapture(60000);
+  await session.save(path);
+  const devices = await App.devices();
+  const demo = devices().find((d) => d.name === "Demo Device");
+  await App.openFile(path);
+  await app.waitUntil(() => trigger().capabilities.editable === false, { timeout: 20000 });
+  await app.waitFor("A file has no trigger.", { timeout: 10000 });
+  expect(app.accessibility("label:Trigger position")?.disabled).toBe(true);
+  expect(app.accessibility("role:tab[Simple]")?.disabled).toBe(true);
+  await app.waitFor("This device has the simple trigger only.");
+  await App.openDevice(demo!.id);
+  await app.waitUntil(() => trigger().capabilities.editable === true, { timeout: 20000 });
+  await app.waitUntil(() => app.count("id:trigger:locked") === 0, { timeout: 20000 });
+  await app.waitFor("role:tablist[Trigger type]");
+}, 180000);
