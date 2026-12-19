@@ -194,7 +194,7 @@ test("the list follows the chosen decoder and falls back to its empty state", as
   await app.press("label:Lists");
   await session.setDemoPattern(pattern);
 }, 240000);
-test("settings are edited inline and applying re-adds the decoder", async () => {
+test("settings are edited inline and applying keeps the decoder where it is", async () => {
   const app = await shell();
   const { session, decoders } = await ready(app);
   const pattern = await capture(session);
@@ -205,18 +205,56 @@ test("settings are edited inline and applying re-adds the decoder", async () => 
   await app.press("id:decoder:new:add");
   await app.waitUntil(() => decoders().length === 1, { timeout: 10000 });
   const before = decoders()[0].instanceId;
+  // A second decoder after it: Apply on the first must not move it behind.
+  const second = await session.addDecoder({ id: "i2c_c", channels: { sda: 0, scl: 1 } });
   await session.waitForDecoders();
+  expect(decoders().map((d) => d.instanceId)).toEqual([before, second]);
   await app.press("label:Settings of UART");
   await app.waitFor(`id:decoder:${before}:edit:editor`);
-  // The settings it was added with are what the editor shows.
+  // The settings it runs with are what the editor shows.
   expect(app.accessibility("label:RX channel")?.value).toBe("5 · UART");
   await app.press(`id:decoder:${before}:edit:option:parity`);
   await app.press("role:option[even]");
   await app.press(`id:decoder:${before}:apply`);
-  await app.waitUntil(() => decoders().length === 1 && decoders()[0].instanceId !== before, { timeout: 10000 });
+  await app.waitUntil(() => decoders()[0].options.parity === "even", { timeout: 10000 });
   await session.waitForDecoders();
+  expect(decoders().map((d) => d.instanceId)).toEqual([before, second]);
   expect(decoders()[0].error ?? null).toBeNull();
   expect(decoders()[0].name).toBe("UART");
+  expect(decoders()[0].channels).toEqual({ rx: 5 });
+  await app.waitUntil(() => app.count(`id:decoder:${before}:edit:editor`) === 0);
+  // Opened again, the editor shows the applied value.
+  await app.press("label:Settings of UART");
+  await app.waitFor(`id:decoder:${before}:edit:editor`);
+  expect(app.accessibility("label:Parity")?.value).toBe("even");
+  await app.press("label:Cancel");
+  await app.waitUntil(() => app.count(`id:decoder:${before}:edit:editor`) === 0);
+  await app.press("label:Remove UART");
+  await app.press("label:Remove I²C");
+  await app.waitFor("0 added");
+  await session.setDemoPattern(pattern);
+}, 240000);
+test("a decoder restored from a session file opens its editor with its saved values", async () => {
+  const app = await shell();
+  const { session, decoders } = await ready(app);
+  const pattern = await capture(session);
+  await openDecoders(app);
+  const saved = JSON.stringify([{ id: "uart", channel: [{ rx: 5 }], options: { baudrate: "9600", parity: "odd" } }]);
+  const results = await session.loadDecoders(saved);
+  expect(results[0].missingChannels).toBe(false);
+  await app.waitUntil(() => decoders().length === 1, { timeout: 10000 });
+  const id = decoders()[0].instanceId;
+  await session.waitForDecoders();
+  expect(decoders()[0].channels).toEqual({ rx: 5 });
+  expect(decoders()[0].options.baudrate).toBe(9600);
+  expect(decoders()[0].options.parity).toBe("odd");
+  await app.waitFor(`id:decoder:${id}`, { timeout: 10000 });
+  await app.press("label:Settings of UART");
+  await app.waitFor(`id:decoder:${id}:edit:editor`);
+  expect(app.accessibility("label:RX channel")?.value).toBe("5 · UART");
+  expect(app.accessibility("label:Parity")?.value).toBe("odd");
+  expect(app.value("label:Baud rate")).toBe("9600");
+  await app.press("label:Cancel");
   await app.press("label:Remove UART");
   await app.waitFor("0 added");
   await session.setDemoPattern(pattern);
@@ -244,9 +282,10 @@ test("a restored decoder with a required channel missing opens its editor on the
   await app.press("role:option[1 · SCL]");
   await app.waitUntil(() => app.enabled(`id:decoder:${before}:apply`));
   await app.press(`id:decoder:${before}:apply`);
-  await app.waitUntil(() => decoders().length === 1 && decoders()[0].instanceId !== before, { timeout: 10000 });
+  await app.waitUntil(() => decoders()[0]?.missingChannels === false, { timeout: 10000 });
   await session.waitForDecoders();
-  expect(decoders()[0].missingChannels).toBe(false);
+  expect(decoders().map((d) => d.instanceId)).toEqual([before]);
+  expect(decoders()[0].channels).toEqual({ sda: 0, scl: 1 });
   await app.waitUntil(() => app.texts().some((t) => /^\d+ annotations?$/.test(t)), { timeout: 20000 });
   await app.press("label:Remove I²C");
   await app.waitFor("0 added");

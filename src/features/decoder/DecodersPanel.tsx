@@ -24,9 +24,7 @@ import { act } from "../../store/act";
 import type { Core } from "../../store/core";
 import { DecoderEditor } from "./DecoderEditor";
 import { listedDecoder } from "./selection";
-import { type Draft, initialDraft, missingRequired, plain, toSpec, total } from "./spec";
-/** What each decoder was last set up with. The core does not report it back (DESIGN.md, Decoders open points). */
-const applied = new Map<string, Draft>();
+import { type Draft, draftOf, initialDraft, missingRequired, plain, toSpec, total } from "./spec";
 function stateBadge(d: DecoderState) {
   if (d.error) return { label: "Error", variant: "destructive" as const };
   if (d.missingChannels) return { label: "Needs channel", variant: "outline" as const };
@@ -43,33 +41,26 @@ function DecoderCard(props: { core: Core; state: DecoderState; info: DecoderInfo
   const editing = () => open() || props.state.missingChannels;
   const toggle = () => {
     if (!props.info) return;
-    if (!open()) draft.set(applied.get(id()) ?? initialDraft(props.info, core.traces()));
+    if (!open()) draft.set(draftOf(props.info, props.state, core.traces()));
+    else draft.set(null);
     open.set(!open());
   };
-  // A decoder from a session file arrives with a channel missing: its editor opens at once.
-  const current = () => draft() ?? (props.info ? (applied.get(id()) ?? initialDraft(props.info, core.traces())) : null);
+  // What the editor shows: the edit in progress, else what the decoder runs with. A decoder from a session file
+  // arrives with its saved values, and with a channel missing its editor opens at once.
+  const current = () => draft() ?? (props.info ? draftOf(props.info, props.state, core.traces()) : null);
   const apply = () => {
     const info = props.info;
     const session = core.session();
     const next = current();
     if (!info || !session || !next) return;
-    const old = id();
-    act(
-      (async () => {
-        await session.removeDecoder(old);
-        applied.delete(old);
-        const added = await session.addDecoder(toSpec(info, next, props.state.name));
-        applied.set(added, next);
-        if (listedDecoder() === old) listedDecoder.set(added);
-      })(),
-    );
+    act(session.updateDecoder(id(), toSpec(info, next, props.state.name)));
+    draft.set(null);
     open.set(false);
   };
   const remove = () => {
     const old = id();
     act(
       core.session()?.removeDecoder(old).then(() => {
-        applied.delete(old);
         if (listedDecoder() === old) listedDecoder.set(null);
       }),
     );
@@ -119,7 +110,14 @@ function DecoderCard(props: { core: Core; state: DecoderState; info: DecoderInfo
             />
             <View class="flex-row justify-end gap-2">
               <If when={open()}>
-                <Button label="Cancel" variant="ghost" onPress={() => open.set(false)} />
+                <Button
+                  label="Cancel"
+                  variant="ghost"
+                  onPress={() => {
+                    draft.set(null);
+                    open.set(false);
+                  }}
+                />
               </If>
               <Button
                 label="Apply"
@@ -141,13 +139,7 @@ function NewDecoder(props: { core: Core; info: DecoderInfo; onDone: () => void }
     const session = core.session();
     if (!session) return;
     const spec = toSpec(props.info, draft());
-    const chosen = draft();
-    act(
-      session.addDecoder(spec).then((id) => {
-        applied.set(id, chosen);
-        listedDecoder.set(id);
-      }),
-    );
+    act(session.addDecoder(spec).then((id) => listedDecoder.set(id)));
     props.onDone();
   };
   return (
