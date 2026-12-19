@@ -660,6 +660,14 @@ void set_work_mode(int32_t mode)
     check(core().service->switch_work_mode(static_cast<pv::api::WorkMode>(mode)));
 }
 
+void set_collect_mode(int32_t mode)
+{
+    require_idle();
+    if (mode < 0 || mode > 2)
+        fail(ErrorCode::InvalidRequest, "unknown collect mode");
+    check(core().service->set_collect_mode(static_cast<pv::api::CollectMode>(mode)));
+    core().session->on_load_config_end();
+}
 void set_demo_pattern(rust::Str pattern)
 {
     require_idle();

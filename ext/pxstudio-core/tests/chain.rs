@@ -10,7 +10,7 @@ use pxstudio_core::{
     api,
     core::EventKind,
     error::PxErrorCode,
-    model::{AnnotationQuery, CaptureState, DecoderSpec, ExportOptions, TracePatch},
+    model::{AnnotationQuery, CaptureState, CollectMode, DecoderSpec, ExportOptions, TracePatch},
 };
 
 const TIMEOUT: u64 = 60_000;
@@ -44,6 +44,11 @@ fn demo_capture_decode_save_export_reopen() {
         let config = api::sample_config().await.unwrap();
         assert_eq!(config.pattern.as_deref(), Some("protocol"));
         assert!(!config.sample_rates.is_empty());
+        // Collect mode round-trips through the session.
+        assert_eq!(config.collect_mode, CollectMode::Single);
+        api::set_collect_mode(CollectMode::Repeat).await.expect("collect mode");
+        assert_eq!(api::sample_config().await.unwrap().collect_mode, CollectMode::Repeat);
+        api::set_collect_mode(CollectMode::Single).await.expect("collect mode");
 
         let traces = api::traces().await.unwrap();
         assert_eq!(traces.len(), 16, "{traces:?}");

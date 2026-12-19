@@ -243,6 +243,13 @@ impl Session {
         Ok(())
     }
 
+    /// Sets how captures repeat: once, again after each, or rolling.
+    pub async fn set_collect_mode(this: Instance<Self>, mode: CollectMode) -> Result<(), JsError> {
+        let _ = this;
+        api::set_collect_mode(mode).await?;
+        settle(only(false, true, false, true, false)).await?;
+        Ok(())
+    }
     /// Sets the demo device's data pattern (one of
     /// `sampleConfig().patterns`).
     pub async fn set_demo_pattern(this: Instance<Self>, pattern: String) -> Result<(), JsError> {

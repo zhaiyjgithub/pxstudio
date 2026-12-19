@@ -333,6 +333,7 @@ pub mod ffi {
         fn set_sample_rate(rate: u64) -> Result<()>;
         fn set_sample_limit(limit: u64) -> Result<()>;
         fn set_work_mode(mode: i32) -> Result<()>;
+        fn set_collect_mode(mode: i32) -> Result<()>;
         fn set_demo_pattern(pattern: &str) -> Result<()>;
 
         // ---- traces ----

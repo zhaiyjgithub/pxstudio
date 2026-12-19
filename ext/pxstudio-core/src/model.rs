@@ -203,6 +203,13 @@ pub enum CollectMode {
 }
 
 impl CollectMode {
+    pub fn raw(self) -> i32 {
+        match self {
+            CollectMode::Single => 0,
+            CollectMode::Repeat => 1,
+            CollectMode::Loop => 2,
+        }
+    }
     pub fn from_raw(mode: i32) -> Self {
         match mode {
             1 => CollectMode::Repeat,
