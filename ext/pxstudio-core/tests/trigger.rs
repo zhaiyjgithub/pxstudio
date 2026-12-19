@@ -133,6 +133,9 @@ fn demo_trigger_configuration_and_status() {
         let state = api::trigger_state().await.unwrap();
         println!("{:?} {:?}", state.capabilities, state.dso);
         assert!(state.capabilities.dso && !state.capabilities.logic);
+        // What it reports is what it takes back (the demo starts at position 0).
+        assert!((1..=99).contains(&state.dso.position), "{:?}", state.dso);
+        api::set_dso_trigger(state.dso.clone()).await.expect("the reported trigger is valid");
         let error = api::set_logic_trigger(simple.clone()).await.unwrap_err();
         assert_eq!(error.code, PxErrorCode::InvalidState);
         let dso = DsoTrigger {
@@ -161,6 +164,15 @@ fn demo_trigger_configuration_and_status() {
         let live = DsoTrigger { position: 60, ..dso.clone() };
         api::set_dso_trigger(live.clone()).await.expect("dso trigger while running");
         assert_eq!(api::trigger_state().await.unwrap().dso, live);
+        // A stop right after a DSO start can leave the demo's collect thread
+        // running (a core race, see src/features/trigger/NOTES.md): stop once
+        // the first frame has arrived.
+        for _ in 0..100 {
+            if api::capture_status().await.unwrap().have_data {
+                break;
+            }
+            pxstudio_core::core::delay(100).await;
+        }
         api::stop_capture().await.expect("stop");
         api::wait_for_capture(TIMEOUT).await.expect("dso capture ends");
 

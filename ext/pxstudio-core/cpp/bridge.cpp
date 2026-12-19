@@ -1392,6 +1392,15 @@ DsoTriggerRaw dso_trigger()
     uint64_t holdoff = 0;
     if (dev->get_config_uint64(SR_CONF_TRIGGER_HOLDOFF, holdoff))
         t.holdoff = holdoff;
+    // Reported in the ranges set_dso_trigger takes (PXTOOL's controls clamp
+    // the same way): the demo starts at position 0.
+    t.position = std::clamp(t.position, 1, 99);
+    t.margin = std::clamp(t.margin, 0, 15);
+    t.channel = std::clamp(t.channel, 0, DS_MAX_DSO_PROBES_NUM - 1);
+    if (t.source < DSO_TRIGGER_AUTO || t.source > DSO_TRIGGER_CH0O1)
+        t.source = DSO_TRIGGER_AUTO;
+    if (t.slope != DSO_TRIGGER_FALLING)
+        t.slope = DSO_TRIGGER_RISING;
     return t;
 }
 
