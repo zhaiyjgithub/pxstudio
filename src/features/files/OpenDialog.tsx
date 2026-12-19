@@ -1,5 +1,5 @@
 // The Open dialog: the path of a `.dsl` file, typed or taken from the recent
-// files. NSH's native open dialog returns bytes, not a path (NOTES.md), so
+// files. NSH's native open dialog returns bytes, not a path (DESIGN.md, Files), so
 // browsing waits for the core to offer one.
 import { View } from "nsh";
 import {

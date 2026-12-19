@@ -1,5 +1,5 @@
 // What the file commands show: the dialogs and the progress card. Mount it
-// once in the shell, last in the window's root view (NOTES.md).
+// once in the shell, last in the window's root view (DESIGN.md, Files).
 import type { Core } from "../../store/core";
 import { filesOf } from "./files";
 import { OpenDialog } from "./OpenDialog";

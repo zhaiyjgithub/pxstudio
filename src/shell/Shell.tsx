@@ -18,6 +18,7 @@ import {
   type ToolbarAction,
 } from "../ui";
 import { CaptureControls } from "../features/capture/CaptureControls";
+import { FilesHost } from "../features/files/FilesHost";
 import { createCore, type Core } from "../store/core";
 import {
   type Appearance,
@@ -129,6 +130,13 @@ function ShellBody(props: { core: Core; prefs: Prefs }) {
           { id: "capture", label: "Capture", priority: 3, actions: [toolbarAction(commands["capture.toggle"])] },
           { id: "sampling", label: "Sampling", content: () => <CaptureControls core={core} /> },
           {
+            // PXTOOL's FileBar; the first group to collapse into More.
+            id: "file",
+            label: "File",
+            priority: 0,
+            actions: ["file.open", "file.save", "file.export"].map((id) => toolbarAction(commands[id])),
+          },
+          {
             id: "view",
             label: "View",
             priority: 1,
@@ -214,6 +222,8 @@ export function Shell() {
     <View class="flex-1 bg-background text-foreground">
       <If when={prefs()}>{(p) => <ShellBody core={core} prefs={p()} />}</If>
       <Toaster />
+      {/* The Open, Save and Export dialogs and the progress card the File commands show. */}
+      <FilesHost core={core} />
     </View>
   );
 }

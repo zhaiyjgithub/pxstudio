@@ -170,3 +170,16 @@ test("the status bar shows the cursor delta once there are two cursors", async (
   expect(app.texts().some((t) => t.startsWith("Δ "))).toBe(true);
   await session.clearCursors();
 }, 180000);
+test("the File toolbar and Mod+O open the files dialogs in the app", async () => {
+  const app = await shell();
+  await app.waitFor("id:status-bar", { timeout: 150000 });
+  expect(app.accessibility("role:toolbar[Capture]")).not.toBeNull();
+  await app.waitUntil(() => app.accessibility("label:Open…")?.disabled === false, { timeout: 10000 });
+  await app.keyboard.press("mod+o");
+  await app.waitFor("label:File path", { timeout: 5000 });
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => app.count("label:File path") === 0, { timeout: 5000 });
+  await app.press("label:Open…");
+  await app.waitFor("label:File path", { timeout: 5000 });
+  await app.keyboard.press("escape");
+}, 180000);
