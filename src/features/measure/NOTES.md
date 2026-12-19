@@ -1,0 +1,43 @@
+# Measure and cursors (P5)
+
+The orchestrator folds this file into DESIGN.md.
+
+## What it is
+
+- `MeasurePanel` (`measure` sidebar panel): the cursors (time, Δ between neighbours and 1/Δ, jump, remove, clear, add at the view centre) and the pulse measurement card (width, period, frequency, duty as numbers with units, channel and position, how to set and clear the measure point).
+- `MeasureReadout`: a compact one-line readout of the same numbers for use without the panel open.
+- Waveform context menu (`WaveformPanel.tsx`): "Add Cursor Here", "Remove Cursor", "Measure Pulse Here" (channel from the lane under the pointer), "Clear Measure Point" while one is set, "Zoom to Fit".
+- State stays in Rust: cursors and the measure point come from `viewState()`, measurements from `Session.measurements()` (re-read when the measure point or the capture changes). The feature holds only UI state (the channel chosen for "measure at cursor").
+
+## Readout placement (for the orchestrator)
+
+`<MeasureReadout core={core} />` from `src/features/measure/MeasureReadout.tsx`. It is meant for the status bar: put it in `StatusBar.tsx` after the sample rate text, before the flex spacer. It is a `flex-row` of `text-xs tabular-nums` texts, `h-full`-neutral, and renders nothing while there are no two cursors and no measure point, so the bar does not jump. Its root has `testID="measure-readout"` and the accessibility label "Measurements".
+
+## Motion inventory: measure
+
+| Change | Motion | Reduced motion |
+|---|---|---|
+| Cursor row added / removed | None: a data row appears in place (the cursor line itself is drawn by the waveform renderer; design 6.4's "new cursor" draw-in belongs to `ext/pxstudio-wave`, see open points) | Same |
+| Cursor time, Δ, measurement numbers change | None: numbers are never animated (they change while dragging a cursor and with every capture) | Same |
+| Icon buttons (add, jump, remove, clear, measure here) | `IconButton`'s press scale and wash (`motionClass.press`) | `motion-reduce` variants of the class set |
+| Channel Select open / close | `ui/Select` popup transition (fade, scale, 150 ms) | NSH skips it |
+| Measure card appears / disappears | None: it swaps with the "no measure point" hint in place | Same |
+| Context menu | The native menu | OS |
+| Hint on icon buttons | `hint()` tooltip | NSH skips it |
+
+## Redesign rows
+
+| PXTOOL UI | Redesign | Reason |
+|---|---|---|
+| Measure dock: a table of hover strings (`"Width: 1.2us"`) filled when the mouse rests over a pulse | A measurement card of numeric values with units (width, period, frequency, duty) formatted by one helper, shown for the measure point that stays set | Hover strings cannot be read after the mouse leaves, copied or tested; the core returns numbers |
+| Cursor times in a dock grid with a combo per cursor pair for the delta | One list: each cursor with its time, then the Δ and 1/Δ to the next cursor in time order | The pair combos needed two choices per delta; neighbours are what is read in practice |
+| Cursors found by looking for the line in the waveform | A "jump" button per cursor that centres it at the current zoom | A cursor out of view is otherwise lost |
+| Measurements only in the dock | `MeasureReadout` for the status bar | Sidebar redesign row: readable with the Measure panel closed |
+
+## Open points
+
+- Cursor times cannot be typed in yet (the list is read-only). A `NumberInput` per cursor in time units goes in when wanted; `Session.moveCursor` is ready.
+- The measure point is set from the waveform context menu or from a cursor (`Measure at cursor` with a chosen channel). Pulse measurement applies to logic channels; analog channels are not offered.
+- Time is `sample / sampleRate` from the capture status, counted from the first sample (no trigger-relative time). Without a sample rate the rows show samples only.
+- "New cursor" draw-in motion (design 6.4) is the renderer's, not done here.
+- `Waveform.tsx` gained a `y` on `WaveContextMenu` (one additive line, outside this feature's file boundary) so the menu can find the lane under the pointer. No bridge change.
