@@ -2,7 +2,6 @@
 // show them, from the core's numbers (seconds, Hz, %).
 import type { Cursor, Measurement, MeasurementKind } from "pxstudio-core";
 import { formatRate } from "../../shell/format";
-import type { WaveLane } from "../../waveform/lanes";
 /** What a value is shown as when it could not be measured. */
 export const none = "—";
 /** A duration in seconds with an SI prefix: `1.25e-6` → `"1.25 µs"`. */
@@ -92,9 +91,4 @@ export function deltaText(d: CursorDelta): { time: string; frequency: string } {
     time: d.seconds === null ? `${Math.round(d.samples)} samples` : formatTime(d.seconds),
     frequency: d.hz === null ? none : formatRate(d.hz),
   };
-}
-/** The logic channel whose lane holds height `y` (points, in the waveform), or `null`. */
-export function channelAt(y: number, lanes: readonly WaveLane[]): number | null {
-  const lane = lanes.find((l) => l.kind === "logic" && l.channel !== undefined && y >= l.y && y < l.y + l.height);
-  return lane?.channel ?? null;
 }

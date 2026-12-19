@@ -6,7 +6,7 @@ The orchestrator folds this file into DESIGN.md.
 
 - `MeasurePanel` (`measure` sidebar panel): the cursors (time, Δ between neighbours and 1/Δ, jump, remove, clear, add at the view centre) and the pulse measurement card (width, period, frequency, duty as numbers with units, channel and position, how to set and clear the measure point).
 - `MeasureReadout`: a compact one-line readout of the same numbers for use without the panel open.
-- Waveform context menu (`WaveformPanel.tsx`): "Add Cursor Here", "Remove Cursor", "Measure Pulse Here" (channel from the lane under the pointer), "Clear Measure Point" while one is set, "Zoom to Fit".
+- Waveform context menu (`WaveformPanel.tsx`): "Add Cursor Here", "Remove Cursor", "Clear Measure Point" while one is set, "Zoom to Fit".
 - State stays in Rust: cursors and the measure point come from `viewState()`, measurements from `Session.measurements()` (re-read when the measure point or the capture changes). The feature holds only UI state (the channel chosen for "measure at cursor").
 
 ## Readout placement (for the orchestrator)
@@ -37,9 +37,9 @@ The orchestrator folds this file into DESIGN.md.
 ## Open points
 
 - Cursor times cannot be typed in yet (the list is read-only). A `NumberInput` per cursor in time units goes in when wanted; `Session.moveCursor` is ready.
-- The measure point is set from the waveform context menu or from a cursor (`Measure at cursor` with a chosen channel). Pulse measurement applies to logic channels; analog channels are not offered.
+- The measure point is set from a cursor (`Measure at cursor` with a chosen channel). Pulse measurement applies to logic channels; analog channels are not offered.
 - Time is `sample / sampleRate` from the capture status, counted from the first sample (no trigger-relative time). Without a sample rate the rows show samples only.
 - "New cursor" draw-in motion (design 6.4) is the renderer's, not done here.
-- `Waveform.tsx` gained a `y` on `WaveContextMenu` (one additive line, outside this feature's file boundary) so the menu can find the lane under the pointer. No bridge change.
+- Open point for the orchestrator: a "Measure Pulse Here" context-menu item needs `y: e.position.y` added to `WaveContextMenu` in `src/waveform/Waveform.tsx` (one line, outside this feature's boundary) plus a lane lookup by y (`layoutLanes` gives each lane `y` and `height`). Left out here. No bridge change.
 - A measure point set or cleared in one JS realm reaches another realm only through its next call that returns the view state (`view()` in `exports.rs` sets only the caller's signal; `setMeasurePoint` emits no core event). The app has one realm, so the UI is unaffected. The tests drive the measure point through the app's controls and read it back with a cursor moved onto itself. Same class as the sample-depth note in DESIGN.md.
 - Not seen in a real window: `nsh run` fails to build on this machine (`nsh-testing 0.10.0` does not match `nsh-dev 0.10.1` in the cargo registry, E0004 `TestStep::PressButton`). A light and dark look is still owed.

@@ -8,8 +8,7 @@
 // through the app's controls.
 import { expect, open, test } from "nsh/test";
 import { App } from "pxstudio-core";
-import type { WaveLane } from "../../waveform/lanes";
-import { channelAt, cursorDeltas, formatAt, formatMeasurement, formatTime, pulseRows } from "./format";
+import { cursorDeltas, formatAt, formatMeasurement, formatTime, pulseRows } from "./format";
 const shell = () => open("../../../App.tsx", { platform: "macos", width: 1280, height: 800 });
 type Session = Awaited<ReturnType<typeof App.session>>;
 type Harness = { waitUntil: Awaited<ReturnType<typeof shell>>["waitUntil"] };
@@ -57,17 +56,6 @@ test("times, deltas and measurements are formatted with units", () => {
   expect(deltas).toHaveLength(1);
   expect(deltas[0]).toMatchObject({ from: 9, to: 7, fromLabel: 2, toLabel: 1, samples: 2000, seconds: 80e-6 });
   expect(Math.round(deltas[0].hz!)).toBe(12500);
-});
-test("the context menu finds the logic channel under the pointer", () => {
-  const lanes: WaveLane[] = [
-    { kind: "logic", y: 24, height: 28, channel: 0, label: "0" },
-    { kind: "logic", y: 52, height: 28, channel: 1, label: "1" },
-    { kind: "decode", y: 80, height: 22, decoder: "d", row: 0, label: "d" },
-  ];
-  expect(channelAt(30, lanes)).toBe(0);
-  expect(channelAt(52, lanes)).toBe(1);
-  expect(channelAt(10, lanes)).toBeNull();
-  expect(channelAt(90, lanes)).toBeNull();
 });
 test("the Measure panel lists the cursors and the distance between them", async () => {
   const app = await shell();

@@ -137,7 +137,7 @@ export function MeasurePanel(props: { core: Core }) {
             when={state.point()}
             else={
               <Text class="text-xs text-muted-foreground">
-                Right-click a pulse in the waveform and choose Measure Pulse Here, or use a cursor's ruler button for the channel above.
+                Use a cursor's ruler button to measure the pulse under it on the channel above.
               </Text>
             }
           >
