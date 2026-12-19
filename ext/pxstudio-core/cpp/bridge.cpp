@@ -639,9 +639,12 @@ CaptureRaw capture_status()
     return r;
 }
 
+void prepare_logic_trigger_for_start(bool instant);
+
 void start_capture(bool instant)
 {
     require_idle();
+    prepare_logic_trigger_for_start(instant);
     if (!core().session->start_capture(instant))
         fail(ErrorCode::DeviceError, "the capture could not start");
 }
@@ -1338,6 +1341,22 @@ TriggerCapsRaw trigger_capabilities()
     return c;
 }
 
+/* PXTOOL's try_commit_trigger resets the trigger for an instant capture and
+ * commits it again for every other one. libsigrok reads the global when the
+ * capture starts, so an instant capture starts with the trigger off and the
+ * next capture puts the stored one back. */
+void prepare_logic_trigger_for_start(bool instant)
+{
+    DeviceAgent *dev = core().session->get_device();
+    if (!g_logic_ready || !dev->have_instance() || dev->get_work_mode() != LOGIC || dev->is_file())
+        return;
+    // Only the enable flag differs from what apply_logic_trigger left.
+    bool en = g_logic.enabled;
+    if (g_logic.mode == 0)
+        en = en && any_condition(g_logic.simple, logic_channel_count());
+    ds_trigger_set_en(!instant && en ? 1 : 0);
+}
+
 LogicTriggerRaw logic_trigger()
 {
     ensure_logic_trigger();
@@ -1431,7 +1450,7 @@ void set_dso_trigger(const DsoTriggerRaw &want)
         fail(ErrorCode::InvalidRequest, "the noise sensitivity must be 0 to 15");
     if (want.channel < 0 || want.channel >= DS_MAX_DSO_PROBES_NUM)
         fail(ErrorCode::ChannelNotFound, "the trigger channel does not exist");
-    if (want.holdoff > 10ull * 1000000000ull)
+    if (want.holdoff > 1000000000ull) // 10 ns units, as the device counts
         fail(ErrorCode::InvalidRequest, "the hold off time can be up to 10 s");
     // A trigger source needs its channels on (as in PXTOOL).
     const bool b0 = dev->channel_is_enable(0), b1 = dev->channel_is_enable(1);

@@ -15,6 +15,10 @@ use pxstudio_core::{
 
 const TIMEOUT: u64 = 60_000;
 
+unsafe extern "C" {
+    fn ds_trigger_get_en() -> u16;
+}
+
 fn pattern(symbols: &[(usize, char)], channels: usize) -> String {
     let mut p = vec!['X'; channels];
     for (channel, symbol) in symbols {
@@ -128,6 +132,15 @@ fn demo_trigger_configuration_and_status() {
         assert_eq!(status.trigger_phase, TriggerPhase::None);
         println!("with a trigger: triggered {} samples {}", status.triggered, status.samples);
 
+        // ---- an instant capture runs without the trigger, the next one with it ----
+        assert_eq!(unsafe { ds_trigger_get_en() }, 1, "armed");
+        api::start_capture(true).await.expect("instant start");
+        assert_eq!(unsafe { ds_trigger_get_en() }, 0, "an instant capture ignores the trigger");
+        api::wait_for_capture(TIMEOUT).await.expect("instant capture ends");
+        assert_eq!(api::trigger_state().await.unwrap().logic, simple, "the stored trigger is kept");
+        api::start_capture(false).await.expect("start again");
+        assert_eq!(unsafe { ds_trigger_get_en() }, 1, "the trigger is back");
+        api::wait_for_capture(TIMEOUT).await.expect("capture ends");
         // ---- oscilloscope ----
         api::set_work_mode(WorkMode::Dso).await.expect("dso mode");
         let state = api::trigger_state().await.unwrap();

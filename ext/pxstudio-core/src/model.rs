@@ -787,6 +787,17 @@ pub struct Message {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn holdoff_is_in_device_units_of_10_ns() {
+        assert_eq!(holdoff_ns_to_raw(1.0e6), 100_000); // 1 ms
+        assert_eq!(holdoff_ns_to_raw(1.0e9), 100_000_000); // 1 s
+        assert_eq!(holdoff_ns_to_raw(HOLDOFF_MAX_NS), 1_000_000_000);
+        assert_eq!(holdoff_raw_to_ns(100_000), 1.0e6);
+        assert_eq!(holdoff_raw_to_ns(holdoff_ns_to_raw(2.5e7)), 2.5e7);
+        let t = DsoTrigger::from(DsoTrigger { holdoff_ns: 1.0e6, ..DsoTrigger::default() }.to_raw().unwrap());
+        assert_eq!(t.holdoff_ns, 1.0e6);
+    }
+
 
     #[test]
     fn samples_are_range_checked() {
@@ -1085,6 +1096,20 @@ pub struct DsoTrigger {
     pub holdoff_ns: f64,
 }
 
+/// The device counts hold off in units of 10 ns (PXTOOL sends `slider * unitNs / 10`
+/// and reads back `raw * 10`); the API speaks nanoseconds.
+pub(crate) const HOLDOFF_UNIT_NS: f64 = 10.0;
+/// The longest hold off, in nanoseconds (raw 1e9).
+pub(crate) const HOLDOFF_MAX_NS: f64 = 10.0e9;
+
+pub(crate) fn holdoff_ns_to_raw(ns: f64) -> u64 {
+    (ns / HOLDOFF_UNIT_NS).round() as u64
+}
+
+pub(crate) fn holdoff_raw_to_ns(raw: u64) -> f64 {
+    raw as f64 * HOLDOFF_UNIT_NS
+}
+
 impl From<ffi::DsoTriggerRaw> for DsoTrigger {
     fn from(t: ffi::DsoTriggerRaw) -> Self {
         Self {
@@ -1093,7 +1118,7 @@ impl From<ffi::DsoTriggerRaw> for DsoTrigger {
             slope: if t.slope == 1 { DsoTriggerSlope::Falling } else { DsoTriggerSlope::Rising },
             channel: t.channel.max(0) as u32,
             margin: t.margin.max(0) as u32,
-            holdoff_ns: t.holdoff as f64,
+            holdoff_ns: holdoff_raw_to_ns(t.holdoff),
         }
     }
 }
@@ -1107,7 +1132,7 @@ impl DsoTrigger {
                 Ok(value as i32)
             }
         };
-        if !self.holdoff_ns.is_finite() || self.holdoff_ns < 0.0 || self.holdoff_ns > 10.0e9 {
+        if !self.holdoff_ns.is_finite() || self.holdoff_ns < 0.0 || self.holdoff_ns > HOLDOFF_MAX_NS {
             return Err(PxError::invalid("`holdoffNs` must be from 0 to 10000000000"));
         }
         Ok(ffi::DsoTriggerRaw {
@@ -1116,7 +1141,7 @@ impl DsoTrigger {
             slope: if self.slope == DsoTriggerSlope::Falling { 1 } else { 0 },
             channel: in_range(self.channel, 1, "channel")?,
             margin: in_range(self.margin, 15, "margin")?,
-            holdoff: self.holdoff_ns.round() as u64,
+            holdoff: holdoff_ns_to_raw(self.holdoff_ns),
         })
     }
 }
