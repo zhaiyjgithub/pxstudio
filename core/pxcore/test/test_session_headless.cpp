@@ -353,6 +353,20 @@ int main(int argc, char **argv)
     CHECK(!saved[0].toObject().contains("engine_hint"));
     CHECK(saved[0].toObject()["options"].toObject()["baudrate"].toInt() == 115200);
 
+    // Loaded onto decoders that are there already: the results and the
+    // labels point at the new traces, not at the first ones.
+    QJsonArray more = QJsonDocument::fromJson(
+        R"([{"id": "uart", "channel": [{"rx": 3}], "options": {}, "label": "UART-B"}])").array();
+    std::vector<pv::DecoderLoadResult> more_results;
+    CHECK(store.load_decoders(more, &more_results));
+    REQUIRE(more_results.size() == 1);
+    CHECK(more_results[0].trace_index == 2);
+    REQUIRE(traces.size() == 3);
+    CHECK(traces[0]->get_name() == "UART-A");
+    CHECK(traces[2]->get_name() == "UART-B");
+    session.remove_decoder(2);
+    CHECK(traces.size() == 2);
+
     // ---- message sink instead of MsgBox ----
     for (GSList *l = dev->get_channels(); l; l = l->next)
         dev->enable_probe((sr_channel *)l->data, false);

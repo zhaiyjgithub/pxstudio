@@ -1781,7 +1781,8 @@ bool StoreSession::load_decoders(QJsonArray &dec_array,
         return false;
     }
 
-    int dec_index = -1;
+    // Index of the last decoder created: positional, after the session's own.
+    int dec_index = static_cast<int>(_session->get_decode_signals().size()) - 1;
     
     for (const QJsonValue &dec_value : dec_array)
     {

@@ -42,6 +42,7 @@ pub struct Dirty {
     pub decoders: bool,
     pub device: bool,
     pub devices: bool,
+    pub trigger: bool,
     /// The batch has high-frequency events: hold it open for a frame.
     pub high_rate: bool,
 }
@@ -57,12 +58,13 @@ impl Dirty {
             decoders: true,
             device: true,
             devices: true,
+            trigger: true,
             high_rate: false,
         }
     }
 
     pub fn any(&self) -> bool {
-        self.capture || self.config || self.traces || self.view || self.decoders || self.device || self.devices
+        self.capture || self.config || self.traces || self.view || self.decoders || self.device || self.devices || self.trigger
     }
 
     /// Folds `event` in.
@@ -84,6 +86,7 @@ impl Dirty {
                         self.decoders = true;
                         self.device = true;
                         self.devices = true;
+                        self.trigger = true;
                     }
                 }
             }
@@ -102,6 +105,7 @@ impl Dirty {
             EventKind::SignalsChanged => {
                 self.traces = true;
                 self.config = true;
+                self.trigger = true;
             }
             EventKind::SessionError => self.capture = true,
             EventKind::DecodeDone => {
@@ -109,6 +113,7 @@ impl Dirty {
                 self.capture = true;
             }
             EventKind::ViewChanged => self.view = true,
+            EventKind::TriggerChanged => self.trigger = true,
             _ => {}
         }
     }
@@ -194,6 +199,7 @@ struct Snapshot {
     decoders: Option<Vec<DecoderState>>,
     device: Option<Option<CurrentDevice>>,
     devices: Option<Vec<DeviceInfo>>,
+    trigger: Option<TriggerState>,
 }
 
 /// Reads what `dirty` names from the core and writes the changed signals.
@@ -211,6 +217,7 @@ pub async fn refresh(dirty: Dirty) -> Result<(), PxError> {
                 (!device.id.is_empty()).then(|| device.into())
             }),
             devices: d.devices.then(|| ffi::device_list().into_iter().map(Into::into).collect()),
+            trigger: d.trigger.then(crate::api::read_trigger_state),
         }
     })
     .await?;
@@ -221,6 +228,7 @@ pub async fn refresh(dirty: Dirty) -> Result<(), PxError> {
     put(snapshot.decoders);
     put(snapshot.device);
     put(snapshot.devices);
+    put(snapshot.trigger);
     Ok(())
 }
 
@@ -266,6 +274,13 @@ mod tests {
         d.add(&event(EventKind::CoreMessage, 5006)); // DSV_MSG_END_COLLECT_WORK
         assert!(d.capture && d.view && d.decoders);
         assert!(!d.device && !d.traces);
+    }
+
+    #[test]
+    fn trigger_changes_mark_only_the_trigger() {
+        let mut d = Dirty::default();
+        d.add(&event(EventKind::TriggerChanged, 0));
+        assert_eq!(d, Dirty { trigger: true, ..Dirty::default() });
     }
 
     #[test]

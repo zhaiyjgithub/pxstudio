@@ -390,6 +390,7 @@ static const char *probeMapUnits[] = {
 static const int hwoptions[] = {
     SR_CONF_PATTERN_MODE,
     SR_CONF_MAX_HEIGHT,
+    SR_CONF_HAVE_ADVANCED_TRIGGER,
 };
 
 static const int32_t sessions[] = {

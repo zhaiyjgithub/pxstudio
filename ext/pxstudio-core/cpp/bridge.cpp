@@ -24,7 +24,9 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cctype>
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -56,6 +58,7 @@
 #include "pv/api/session_service.h"
 #include "pv/data/decoderstack.h"
 #include "pv/data/decode/annotation.h"
+#include "pv/data/decode/decoder.h"
 #include "pv/data/logicsnapshot.h"
 #include "pv/data/analogsnapshot.h"
 #include "pv/data/dsosnapshot.h"
@@ -328,6 +331,49 @@ int find_decoder(const std::string &instance_id, pv::model::DecodeTrace **out = 
     return -1;
 }
 
+/* The options a decoder runs with (committed values, else the defaults), as
+ * a JSON object: ints and doubles as numbers, "b" options as booleans, enum
+ * values as their `get_decoder_options` representation. */
+std::string decoder_options_json(pv::data::decode::Decoder *root)
+{
+    QJsonObject out;
+    const srd_decoder *dec = root->decoder();
+    for (const GSList *o = dec->options; o; o = o->next) {
+        const auto *opt = static_cast<const srd_decoder_option *>(o->data);
+        if (!opt || !opt->id)
+            continue;
+        GVariant *v = root->get_option(opt->id);
+        if (!v)
+            continue;
+        QJsonValue value;
+        if (g_variant_is_of_type(v, G_VARIANT_TYPE("s"))) {
+            value = QString::fromUtf8(g_variant_get_string(v, nullptr));
+        } else if (g_variant_is_of_type(v, G_VARIANT_TYPE("d"))) {
+            value = g_variant_get_double(v);
+        } else if (g_variant_is_of_type(v, G_VARIANT_TYPE("b"))) {
+            const bool b = g_variant_get_boolean(v);
+            value = opt->values ? QJsonValue(QString(b ? "True" : "False")) : QJsonValue(b);
+        } else if (g_variant_is_of_type(v, G_VARIANT_TYPE("x"))) {
+            value = static_cast<double>(g_variant_get_int64(v));
+        } else if (g_variant_is_of_type(v, G_VARIANT_TYPE("t"))) {
+            value = static_cast<double>(g_variant_get_uint64(v));
+        } else if (g_variant_is_of_type(v, G_VARIANT_TYPE("y"))) {
+            value = static_cast<int>(g_variant_get_byte(v));
+        } else if (g_variant_is_of_type(v, G_VARIANT_TYPE("n"))) {
+            value = static_cast<int>(g_variant_get_int16(v));
+        } else if (g_variant_is_of_type(v, G_VARIANT_TYPE("q"))) {
+            value = static_cast<int>(g_variant_get_uint16(v));
+        } else if (g_variant_is_of_type(v, G_VARIANT_TYPE("i"))) {
+            value = static_cast<int>(g_variant_get_int32(v));
+        } else if (g_variant_is_of_type(v, G_VARIANT_TYPE("u"))) {
+            value = static_cast<double>(g_variant_get_uint32(v));
+        }
+        g_variant_unref(v);
+        out[QString::fromUtf8(opt->id)] = value;
+    }
+    return QJsonDocument(out).toJson(QJsonDocument::Compact).toStdString();
+}
+
 /* Starts decoding a decoder added after the capture (the capture pipeline
  * starts the ones that exist when data arrives). Deferred to the next turn
  * of the event loop, as SessionService::add_decoder does. */
@@ -343,6 +389,9 @@ void schedule_decode(const std::string &instance_id)
         const int index = find_decoder(instance_id, &trace);
         if (index < 0 || !trace->decoder()->check_required_probes())
             return;
+        // The whole capture, and a decode that runs even when the settings
+        // were committed already (a restored decoder's are).
+        trace->frame_ended();
         trace->decoder()->set_capture_end_flag(true);
         s->rst_decoder(index);
     });
@@ -574,12 +623,28 @@ CaptureRaw capture_status()
     r.samples = n > 0 ? static_cast<uint64_t>(n) : 0;
     r.sample_rate = s->cur_snap_samplerate();
     r.received_bytes = core().received_bytes.load();
+    // Where the trigger is (PXTOOL's "Waiting for Trigger!", "Trig'd",
+    // "Auto"): only while a triggered capture runs.
+    r.trigger_phase = 0;
+    DeviceAgent *dev = s->get_device();
+    if (s->is_working() && !st.is_instant && dev->have_instance()) {
+        const bool fired = st.triggered || s->is_triged();
+        if (dev->get_work_mode() == LOGIC && ds_trigger_get_en()) {
+            r.trigger_phase = fired ? 2 : 1;
+        } else if (dev->get_work_mode() == DSO) {
+            const int source = dso_trigger().source;
+            r.trigger_phase = source == DSO_TRIGGER_AUTO ? 3 : fired ? 2 : 1;
+        }
+    }
     return r;
 }
+
+void prepare_logic_trigger_for_start(bool instant);
 
 void start_capture(bool instant)
 {
     require_idle();
+    prepare_logic_trigger_for_start(instant);
     if (!core().session->start_capture(instant))
         fail(ErrorCode::DeviceError, "the capture could not start");
 }
@@ -900,6 +965,37 @@ rust::String add_decoder(rust::Str id, rust::Vec<KeyValue> options,
     return rust::String(instance);
 }
 
+void update_decoder(rust::Str instance_id, rust::Vec<KeyValue> options,
+                    rust::Vec<ChannelBinding> channels, rust::Str label)
+{
+    if (core().session->is_working())
+        fail(ErrorCode::CaptureInProgress, "a capture is running");
+    std::map<std::string, std::string> opts;
+    for (auto &kv : options)
+        opts[std::string(kv.key)] = std::string(kv.value);
+    std::map<std::string, int16_t> map;
+    for (auto &b : channels)
+        map[std::string(b.channel)] = static_cast<int16_t>(b.index);
+    const std::string instance(instance_id);
+    check(core().service->update_decoder(instance, opts, map, std::string(label)));
+    pv::model::DecodeTrace *trace = nullptr;
+    const int index = find_decoder(instance, &trace);
+    if (index < 0)
+        return;
+    // Commit first: the state reports the new settings, and the required
+    // channels are checked against them.
+    bool missing = false;
+    trace->apply_options(&missing);
+    pv::SigSession *s = core().session.get();
+    if (s->have_view_data() && !missing) {
+        // Drop the old decode and start again over the whole capture
+        // (PXTOOL's ProtocolDock::OnProtocolSetting). Without data, the next
+        // capture decodes.
+        trace->frame_ended();
+        trace->decoder()->set_capture_end_flag(true);
+        s->rst_decoder(index);
+    }
+}
 void remove_decoder(rust::Str instance_id)
 {
     check(core().service->remove_decoder(std::string(instance_id)));
@@ -921,6 +1017,19 @@ rust::Vec<DecoderRaw> decoders()
         r.progress = stack->get_progress();
         r.error = rust::String(stack->error_message().toStdString());
         r.missing_channels = !stack->check_required_probes();
+        if (!stack->stack().empty()) {
+            pv::data::decode::Decoder *dec = stack->stack().front();
+            const srd_decoder *desc = dec->decoder();
+            for (const GSList *l : {desc->channels, desc->opt_channels}) {
+                for (const GSList *c = l; c; c = c->next) {
+                    const auto *ch = static_cast<const srd_channel *>(c->data);
+                    const int index = ch ? dec->binded_probe_index(ch) : -1;
+                    if (index >= 0)
+                        r.channels.push_back(ChannelBinding{rust::String(ch->id ? ch->id : ""), index});
+                }
+            }
+            r.options_json = rust::String(decoder_options_json(dec));
+        }
         const int rows = stack->list_rows_size();
         for (int i = 0; i < rows; i++) {
             RowRaw row;
@@ -1008,6 +1117,367 @@ rust::Vec<DecoderLoadRaw> load_decoders(rust::Str json)
 }
 
 // ===========================================================================
+// Trigger
+// ===========================================================================
+namespace {
+constexpr int kMaxPosition = DS_MAX_TRIG_PERCENT;
+constexpr int kMaxStages = TriggerStages;
+
+/* libsigrok keeps the logic trigger in a global it has no getters for; this
+ * is the bridge's copy of what was last applied. */
+LogicTriggerRaw g_logic;
+bool g_logic_ready = false;
+
+struct DsoCache {
+    ds_device_handle device = 0;
+    int32_t position = 50, source = 0, slope = 0, channel = 0, margin = 0;
+    uint64_t holdoff = 0;
+} g_dso;
+
+int logic_channel_count()
+{
+    DeviceAgent *dev = core().session->get_device();
+    if (!dev->have_instance() || dev->get_work_mode() != LOGIC)
+        return 0;
+    int n = 0;
+    for (GSList *l = dev->get_channels(); l; l = l->next) {
+        auto *ch = static_cast<sr_channel *>(l->data);
+        if (ch && ch->type == SR_CHANNEL_LOGIC)
+            n++;
+    }
+    return std::min(n, static_cast<int>(MaxTriggerProbes));
+}
+
+LogicTriggerRaw default_logic_trigger()
+{
+    LogicTriggerRaw t;
+    t.enabled = false;
+    t.position = 1;
+    t.mode = 0;
+    t.simple = rust::String(std::string(MaxTriggerProbes, 'X'));
+    t.serial_start = t.serial_stop = t.serial_clock = t.serial_data = t.simple;
+    t.serial_channel = 0;
+    t.serial_bits = 8;
+    for (int i = 0; i < 1; i++) {
+        TriggerStageRaw s;
+        s.value0 = s.value1 = t.simple;
+        s.inv0 = s.inv1 = false;
+        s.logic = 1;
+        s.contiguous = false;
+        s.count = 1;
+        t.stages.push_back(std::move(s));
+    }
+    return t;
+}
+
+/* A pattern as libsigrok takes it: n symbols, the highest channel first,
+ * separated by spaces. */
+std::string pattern_arg(const rust::String &pattern, int n, const char *what)
+{
+    const std::string p(pattern);
+    std::string out;
+    for (int j = 0; j < n; j++) {
+        const int ch = n - 1 - j;
+        char c = ch < static_cast<int>(p.size()) ? p[ch] : 'X';
+        c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        if (!std::strchr("01XRFC", c))
+            fail(ErrorCode::InvalidRequest,
+                 std::string(what) + " has a symbol other than 0 1 X R F C");
+        if (j)
+            out += ' ';
+        out += c;
+    }
+    return out;
+}
+
+bool any_condition(const rust::String &pattern, int n)
+{
+    const std::string p(pattern);
+    for (int i = 0; i < n && i < static_cast<int>(p.size()); i++)
+        if (std::toupper(static_cast<unsigned char>(p[i])) != 'X')
+            return true;
+    return false;
+}
+
+void apply_logic_trigger(const LogicTriggerRaw &t, int n)
+{
+    // Validate everything before touching libsigrok's global.
+    if (t.position < 1 || t.position > static_cast<uint32_t>(kMaxPosition))
+        fail(ErrorCode::InvalidRequest, "the trigger position must be 1 to " + std::to_string(kMaxPosition) + " %");
+    if (t.mode < 0 || t.mode > 2)
+        fail(ErrorCode::InvalidRequest, "unknown trigger mode");
+    const std::string simple_ok = pattern_arg(t.simple, n, "the trigger");
+    (void)simple_ok;
+    const size_t stage_count = t.stages.size();
+    if (t.mode == 1 && (stage_count < 1 || stage_count > static_cast<size_t>(kMaxStages)))
+        fail(ErrorCode::InvalidRequest, "an advanced trigger has 1 to " + std::to_string(kMaxStages) + " stages");
+    std::vector<std::pair<std::string, std::string>> values;
+    for (const auto &s : t.stages) {
+        if (s.count < 1 || s.count > 0x7fffffff)
+            fail(ErrorCode::InvalidRequest, "a stage's count must be 1 or more");
+        if (s.logic > 1)
+            fail(ErrorCode::InvalidRequest, "a stage's logic is or (0) and and (1)");
+        values.emplace_back(pattern_arg(s.value0, n, "a stage"), pattern_arg(s.value1, n, "a stage"));
+    }
+    std::string start, stop, clock, data;
+    if (t.mode == 2) {
+        if (t.serial_channel < 0 || t.serial_channel >= n)
+            fail(ErrorCode::ChannelNotFound, "the serial trigger's data channel does not exist");
+        if (t.serial_bits < 1 || t.serial_bits > 16)
+            fail(ErrorCode::InvalidRequest, "the serial trigger has 1 to 16 bits");
+        start = pattern_arg(t.serial_start, n, "the start flag");
+        stop = pattern_arg(t.serial_stop, n, "the stop flag");
+        clock = pattern_arg(t.serial_clock, n, "the clock flag");
+        data = pattern_arg(t.serial_data, n, "the data value");
+    }
+
+    ds_trigger_reset();
+    ds_trigger_set_pos(static_cast<uint16_t>(t.position));
+    bool en = t.enabled;
+    if (t.mode == 0)
+        en = en && any_condition(t.simple, n);
+    ds_trigger_set_en(en);
+    ds_trigger_set_mode(t.mode == 0 ? SIMPLE_TRIGGER : t.mode == 1 ? ADV_TRIGGER : SERIAL_TRIGGER);
+    // The simple trigger lives in libsigrok's extra stage (probe_set).
+    const std::string simple(t.simple);
+    for (int ch = 0; ch < n; ch++) {
+        char c = ch < static_cast<int>(simple.size()) ? simple[ch] : 'X';
+        c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        ds_trigger_probe_set(static_cast<uint16_t>(ch), static_cast<unsigned char>(c), 'X');
+    }
+    if (t.mode == 0)
+        return;
+    const uint16_t stages = t.mode == 1 ? static_cast<uint16_t>(stage_count) : 1;
+    ds_trigger_set_stage(static_cast<uint16_t>(stages - 1));
+    if (t.mode == 1) {
+        for (size_t i = 0; i < stage_count; i++) {
+            const auto &s = t.stages[i];
+            std::string v0 = values[i].first, v1 = values[i].second;
+            ds_trigger_stage_set_value(static_cast<uint16_t>(i), static_cast<uint16_t>(n), v0.data(), v1.data());
+            ds_trigger_stage_set_logic(static_cast<uint16_t>(i), static_cast<uint16_t>(n),
+                                       static_cast<unsigned char>((s.contiguous ? 2 : 0) + s.logic));
+            ds_trigger_stage_set_inv(static_cast<uint16_t>(i), static_cast<uint16_t>(n), s.inv0, s.inv1);
+            ds_trigger_stage_set_count(static_cast<uint16_t>(i), static_cast<uint16_t>(n), s.count, 0);
+        }
+        return;
+    }
+    // Serial: stage 0 start/stop, 1 clock, 2 data channel, 3 data value.
+    std::string any(static_cast<size_t>(n) * 2 - 1, ' ');
+    for (int j = 0; j < n; j++)
+        any[static_cast<size_t>(j) * 2] = 'X';
+    std::string chan = any;
+    chan[static_cast<size_t>(n - 1 - t.serial_channel) * 2] = '0';
+    ds_trigger_stage_set_value(0, static_cast<uint16_t>(n), start.data(), stop.data());
+    ds_trigger_stage_set_value(1, static_cast<uint16_t>(n), clock.data(), any.data());
+    ds_trigger_stage_set_value(2, static_cast<uint16_t>(n), chan.data(), any.data());
+    ds_trigger_stage_set_value(STriggerDataStage, static_cast<uint16_t>(n), data.data(), any.data());
+    for (uint16_t i = 0; i < stages; i++) {
+        ds_trigger_stage_set_logic(i, static_cast<uint16_t>(n), 1);
+        ds_trigger_stage_set_inv(i, static_cast<uint16_t>(n), 0, 0);
+    }
+    ds_trigger_stage_set_count(1, static_cast<uint16_t>(n), 1, 0);
+    ds_trigger_stage_set_count(STriggerDataStage, static_cast<uint16_t>(n), t.serial_bits - 1, 0);
+}
+
+void ensure_logic_trigger()
+{
+    if (g_logic_ready)
+        return;
+    g_logic = default_logic_trigger();
+    g_logic_ready = true;
+    ds_trigger_reset();
+    ds_trigger_set_pos(static_cast<uint16_t>(g_logic.position));
+}
+
+int dso_value(DeviceAgent *dev, int key, int32_t fallback)
+{
+    int v = 0;
+    return dev->get_config_byte(key, v) ? v : fallback;
+}
+} // namespace
+
+TriggerCapsRaw trigger_capabilities()
+{
+    TriggerCapsRaw c;
+    DeviceAgent *dev = core().session->get_device();
+    c.present = dev->have_instance();
+    c.editable = c.present && !dev->is_file();
+    const int mode = c.present ? dev->get_work_mode() : -1;
+    c.logic = mode == LOGIC;
+    c.dso = mode == DSO;
+    c.channels = static_cast<uint32_t>(logic_channel_count());
+    c.max_stages = kMaxStages;
+    c.min_position = 1;
+    c.max_position = kMaxPosition;
+    c.stream = false;
+    c.advanced = false;
+    if (c.logic) {
+        bool stream = false;
+        if (dev->is_hardware_logic())
+            dev->get_config_bool(SR_CONF_STREAM, stream);
+        c.stream = stream;
+        c.advanced = dev->supports_advanced_trigger() && !stream;
+        uint64_t depth = 0;
+        if (dev->supports_config(SR_CONF_HW_DEPTH) && dev->get_config_uint64(SR_CONF_HW_DEPTH, depth)) {
+            const uint64_t limit = dev->get_sample_limit();
+            if (stream)
+                c.max_position = 1;
+            else if (limit > 0 && depth < limit)
+                c.max_position = static_cast<uint32_t>(
+                    std::ceil(static_cast<double>(depth) * kMaxPosition / static_cast<double>(limit)));
+        }
+        if (c.max_position < 1)
+            c.max_position = 1;
+    } else if (c.dso) {
+        c.max_position = 99;
+        static const std::pair<int, const char *> keys[] = {
+            {SR_CONF_HORIZ_TRIGGERPOS, "position"}, {SR_CONF_TRIGGER_SOURCE, "source"},
+            {SR_CONF_TRIGGER_SLOPE, "slope"},       {SR_CONF_TRIGGER_CHANNEL, "channel"},
+            {SR_CONF_TRIGGER_HOLDOFF, "holdoff"},   {SR_CONF_TRIGGER_MARGIN, "margin"}};
+        for (const auto &k : keys)
+            if (dev->supports_config(k.first) || dev->have_config(k.first))
+                c.dso_fields.push_back(rust::String(k.second));
+    }
+    return c;
+}
+
+/* PXTOOL's try_commit_trigger resets the trigger for an instant capture and
+ * commits it again for every other one. libsigrok reads the global when the
+ * capture starts, so an instant capture starts with the trigger off and the
+ * next capture puts the stored one back. */
+void prepare_logic_trigger_for_start(bool instant)
+{
+    DeviceAgent *dev = core().session->get_device();
+    if (!g_logic_ready || !dev->have_instance() || dev->get_work_mode() != LOGIC || dev->is_file())
+        return;
+    // Only the enable flag differs from what apply_logic_trigger left.
+    bool en = g_logic.enabled;
+    if (g_logic.mode == 0)
+        en = en && any_condition(g_logic.simple, logic_channel_count());
+    ds_trigger_set_en(!instant && en ? 1 : 0);
+}
+
+LogicTriggerRaw logic_trigger()
+{
+    ensure_logic_trigger();
+    return g_logic;
+}
+
+void set_logic_trigger(const LogicTriggerRaw &trigger)
+{
+    require_idle();
+    DeviceAgent *dev = core().session->get_device();
+    if (!dev->have_instance())
+        fail(ErrorCode::MissingDevice, "no device");
+    if (dev->get_work_mode() != LOGIC)
+        fail(ErrorCode::InvalidState, "the logic trigger applies in logic mode");
+    if (dev->is_file())
+        fail(ErrorCode::InvalidState, "a file has no trigger");
+    ensure_logic_trigger();
+    const TriggerCapsRaw caps = trigger_capabilities();
+    if (trigger.mode != 0 && !caps.advanced)
+        fail(ErrorCode::ConfigNotSupported, caps.stream ? "stream mode does not support an advanced trigger"
+                                                         : "the device has no advanced trigger");
+    if (trigger.position > caps.max_position)
+        fail(ErrorCode::InvalidRequest,
+             "the trigger position can be 1 to " + std::to_string(caps.max_position) + " % here");
+    apply_logic_trigger(trigger, static_cast<int>(caps.channels));
+    g_logic = trigger;
+    push(EventKind::TriggerChanged);
+}
+
+DsoTriggerRaw dso_trigger()
+{
+    DeviceAgent *dev = core().session->get_device();
+    if (dev->have_instance() && g_dso.device != dev->handle()) {
+        g_dso = DsoCache();
+        g_dso.device = dev->handle();
+    }
+    DsoTriggerRaw t;
+    t.position = g_dso.position;
+    t.source = g_dso.source;
+    t.slope = g_dso.slope;
+    t.channel = g_dso.channel;
+    t.margin = g_dso.margin;
+    t.holdoff = g_dso.holdoff;
+    if (!dev->have_instance() || dev->get_work_mode() != DSO)
+        return t;
+    // What the device reports; what it does not, the last value set.
+    t.position = dso_value(dev, SR_CONF_HORIZ_TRIGGERPOS, g_dso.position);
+    t.source = dso_value(dev, SR_CONF_TRIGGER_SOURCE, g_dso.source);
+    t.slope = dso_value(dev, SR_CONF_TRIGGER_SLOPE, g_dso.slope);
+    t.channel = dso_value(dev, SR_CONF_TRIGGER_CHANNEL, g_dso.channel);
+    t.margin = dso_value(dev, SR_CONF_TRIGGER_MARGIN, g_dso.margin);
+    uint64_t holdoff = 0;
+    if (dev->get_config_uint64(SR_CONF_TRIGGER_HOLDOFF, holdoff))
+        t.holdoff = holdoff;
+    // Reported in the ranges set_dso_trigger takes (PXTOOL's controls clamp
+    // the same way): the demo starts at position 0.
+    t.position = std::clamp(t.position, 1, 99);
+    t.margin = std::clamp(t.margin, 0, 15);
+    t.channel = std::clamp(t.channel, 0, DS_MAX_DSO_PROBES_NUM - 1);
+    if (t.source < DSO_TRIGGER_AUTO || t.source > DSO_TRIGGER_CH0O1)
+        t.source = DSO_TRIGGER_AUTO;
+    if (t.slope != DSO_TRIGGER_FALLING)
+        t.slope = DSO_TRIGGER_RISING;
+    return t;
+}
+
+void set_dso_trigger(const DsoTriggerRaw &want)
+{
+    // An oscilloscope's trigger changes while it runs (PXTOOL's TrigBar
+    // keeps the DSO trigger dock enabled then), but not in an instant
+    // capture or while saving.
+    pv::SigSession *s = core().session.get();
+    if (s->is_working() && s->is_instant())
+        fail(ErrorCode::CaptureInProgress, "a single capture is running");
+    if (core().store && core().store->is_busy())
+        fail(ErrorCode::SessionBusy, "a save or export is running");
+    DeviceAgent *dev = s->get_device();
+    if (!dev->have_instance())
+        fail(ErrorCode::MissingDevice, "no device");
+    if (dev->get_work_mode() != DSO)
+        fail(ErrorCode::InvalidState, "the oscilloscope trigger applies in oscilloscope mode");
+    if (dev->is_file())
+        fail(ErrorCode::InvalidState, "a file has no trigger");
+    if (want.position < 1 || want.position > 99)
+        fail(ErrorCode::InvalidRequest, "the trigger position must be 1 to 99 %");
+    if (want.source < DSO_TRIGGER_AUTO || want.source > DSO_TRIGGER_CH0O1)
+        fail(ErrorCode::InvalidRequest, "unknown trigger source");
+    if (want.slope != DSO_TRIGGER_RISING && want.slope != DSO_TRIGGER_FALLING)
+        fail(ErrorCode::InvalidRequest, "unknown trigger slope");
+    if (want.margin < 0 || want.margin > 15)
+        fail(ErrorCode::InvalidRequest, "the noise sensitivity must be 0 to 15");
+    if (want.channel < 0 || want.channel >= DS_MAX_DSO_PROBES_NUM)
+        fail(ErrorCode::ChannelNotFound, "the trigger channel does not exist");
+    if (want.holdoff > 1000000000ull) // 10 ns units, as the device counts
+        fail(ErrorCode::InvalidRequest, "the hold off time can be up to 10 s");
+    // A trigger source needs its channels on (as in PXTOOL).
+    const bool b0 = dev->channel_is_enable(0), b1 = dev->channel_is_enable(1);
+    if ((want.source == DSO_TRIGGER_CH0 && !b0) || (want.source == DSO_TRIGGER_CH1 && !b1) ||
+        (want.source == DSO_TRIGGER_CH0A1 && (!b0 || !b1)))
+        fail(ErrorCode::InvalidRequest, "disabled channels cannot be used for triggering");
+    const DsoTriggerRaw now = dso_trigger();
+    auto put = [&](bool changed, const std::function<bool()> &set, const char *what) {
+        if (changed && !set())
+            fail(ErrorCode::ConfigNotSupported, std::string("the device cannot change the trigger ") + what);
+    };
+    put(want.position != now.position, [&] { return dev->set_config_byte(SR_CONF_HORIZ_TRIGGERPOS, want.position); }, "position");
+    put(want.source != now.source, [&] { return dev->set_config_byte(SR_CONF_TRIGGER_SOURCE, want.source); }, "source");
+    put(want.slope != now.slope, [&] { return dev->set_config_byte(SR_CONF_TRIGGER_SLOPE, want.slope); }, "slope");
+    put(want.channel != now.channel, [&] { return dev->set_config_byte(SR_CONF_TRIGGER_CHANNEL, want.channel); }, "channel");
+    put(want.margin != now.margin, [&] { return dev->set_config_byte(SR_CONF_TRIGGER_MARGIN, want.margin); }, "noise sensitivity");
+    put(want.holdoff != now.holdoff, [&] { return dev->set_config_uint64(SR_CONF_TRIGGER_HOLDOFF, want.holdoff); }, "hold off");
+    g_dso.device = dev->handle();
+    g_dso.position = want.position;
+    g_dso.source = want.source;
+    g_dso.slope = want.slope;
+    g_dso.channel = want.channel;
+    g_dso.margin = want.margin;
+    g_dso.holdoff = want.holdoff;
+    push(EventKind::TriggerChanged);
+}
+// ===========================================================================
 // Files
 // ===========================================================================
 
@@ -1077,6 +1547,97 @@ void store_finish()
     const std::string error = store->error().toStdString();
     if (!error.empty())
         fail(core().store_is_save ? ErrorCode::SaveFailed : ErrorCode::ExportFailed, error);
+}
+// ---- search ----
+namespace {
+struct SearchSpec {
+    std::map<uint16_t, QString> pattern;
+    bool edge = false;
+};
+/* The logic data to search, or a refusal. Searching needs a stopped capture. */
+pv::data::LogicSnapshot *search_snapshot()
+{
+    require_idle();
+    pv::data::LogicSnapshot *logic = core().session->get_view_logic_snapshot();
+    if (!logic || !logic->have_data() || logic->get_sample_count() == 0)
+        fail(ErrorCode::NoData, "there is no logic data to search");
+    return logic;
+}
+/* "0 1 X R F C" per channel, channel 0 first (what the trigger takes too).
+ * A channel without data is left out, as the core's search leaves it out. */
+SearchSpec parse_search(pv::data::LogicSnapshot *logic, rust::Str text)
+{
+    SearchSpec spec;
+    const std::string s(text);
+    if (s.size() > 64)
+        fail(ErrorCode::InvalidRequest, "the pattern has more channels than the device");
+    for (size_t i = 0; i < s.size(); i++) {
+        const char c = static_cast<char>(std::toupper(static_cast<unsigned char>(s[i])));
+        if (c == '\0' || std::strchr("01XRFC", c) == nullptr)
+            fail(ErrorCode::InvalidRequest, std::string("channel ") + std::to_string(i) +
+                                                 ": a condition is one of 0 1 X R F C");
+        if (c == 'X' || !logic->has_data(static_cast<int>(i)))
+            continue;
+        spec.pattern[static_cast<uint16_t>(i)] = QString(QChar(c));
+        spec.edge = spec.edge || c == 'R' || c == 'F' || c == 'C';
+    }
+    if (spec.pattern.empty())
+        fail(ErrorCode::InvalidRequest, "the pattern needs a condition on a channel that has data");
+    return spec;
+}
+/* The first sample after `from` (-1 for the start) that matches, or -1. */
+int64_t search_forward(pv::data::LogicSnapshot *logic, SearchSpec &spec, int64_t from)
+{
+    const int64_t end = static_cast<int64_t>(logic->get_sample_count()) - 1;
+    int64_t index = spec.edge ? std::max<int64_t>(from, 0) : from + 1;
+    if (index > end || (spec.edge && index >= end))
+        return -1;
+    return logic->pattern_search(0, end, index, spec.pattern, true) ? index : -1;
+}
+/* The last sample before `from` that matches, or -1. */
+int64_t search_backward(pv::data::LogicSnapshot *logic, SearchSpec &spec, int64_t from)
+{
+    const int64_t end = static_cast<int64_t>(logic->get_sample_count()) - 1;
+    from = std::min<int64_t>(from, end + 1);
+    if (from <= 0)
+        return -1;
+    int64_t index = from - 1;
+    if (!logic->pattern_search(0, end, index, spec.pattern, false))
+        return -1;
+    // The core reports an edge at the sample after it; a level one past
+    // the sample that held.
+    return spec.edge ? index : index - 1;
+}
+} // namespace
+int64_t search(uint64_t from, bool forward, rust::Str pattern)
+{
+    pv::data::LogicSnapshot *logic = search_snapshot();
+    SearchSpec spec = parse_search(logic, pattern);
+    const int64_t at = static_cast<int64_t>(std::min<uint64_t>(from, INT64_MAX / 2));
+    const int64_t hit = forward ? search_forward(logic, spec, at) : search_backward(logic, spec, at);
+    return hit < 0 ? -1 : hit;
+}
+SearchRaw search_all(rust::Str pattern, uint32_t limit)
+{
+    if (limit == 0)
+        fail(ErrorCode::InvalidRequest, "the limit must be at least 1");
+    pv::data::LogicSnapshot *logic = search_snapshot();
+    SearchSpec spec = parse_search(logic, pattern);
+    SearchRaw r;
+    r.truncated = false;
+    int64_t at = -1;
+    for (;;) {
+        const int64_t hit = search_forward(logic, spec, at);
+        if (hit < 0)
+            break;
+        if (r.hits.size() >= limit) {
+            r.truncated = true;
+            break;
+        }
+        r.hits.push_back(static_cast<uint64_t>(hit));
+        at = hit;
+    }
+    return r;
 }
 
 } // namespace pxbridge

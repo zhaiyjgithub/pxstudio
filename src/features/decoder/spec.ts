@@ -1,6 +1,6 @@
 // Plain helpers of the decoder feature: what a decoder is set up with,
 // and the numbers the lists show.
-import type { DecoderInfo, DecoderOption, DecoderSpec, TraceInfo } from "pxstudio-core";
+import type { DecoderInfo, DecoderOption, DecoderSpec, DecoderState, TraceInfo } from "pxstudio-core";
 /** What a new or edited decoder is set up with, as the editor holds it. */
 export interface Draft {
   /** Channel id → trace index; a channel left out is unassigned. */
@@ -42,6 +42,19 @@ export function initialDraft(info: DecoderInfo, traces: readonly TraceInfo[]): D
   const options: Record<string, unknown> = {};
   for (const o of info.options) options[o.id] = defaultOption(o);
   return { channels, options };
+}
+/**
+ * What a decoder of the session runs with: its channels and option values from the core (options the core does not
+ * report stay at their defaults). While a required channel is unassigned, the channels named like the decoder's are
+ * suggested for the empty ones.
+ */
+export function draftOf(info: DecoderInfo, state: DecoderState, traces: readonly TraceInfo[]): Draft {
+  const suggested = initialDraft(info, traces);
+  const channels = { ...state.channels };
+  if (state.missingChannels) {
+    for (const [id, index] of Object.entries(suggested.channels)) channels[id] ??= index;
+  }
+  return { channels, options: { ...suggested.options, ...state.options } };
 }
 /** The required channels still unassigned, by name. */
 export function missingRequired(info: DecoderInfo, draft: Draft): string[] {

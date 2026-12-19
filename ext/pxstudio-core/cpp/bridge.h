@@ -57,6 +57,11 @@ struct DataInfoRaw;
 struct LogicColumnsRaw;
 struct AnalogColumnsRaw;
 struct AnnSpansRaw;
+struct TriggerStageRaw;
+struct LogicTriggerRaw;
+struct DsoTriggerRaw;
+struct TriggerCapsRaw;
+struct SearchRaw;
 
 // ---- lifecycle ----
 void init_core(const CoreOptions &options);
@@ -105,6 +110,8 @@ rust::Vec<MeasurementRaw> measurements();
 rust::Vec<DecoderDescRaw> available_decoders();
 rust::String add_decoder(rust::Str id, rust::Vec<KeyValue> options,
                          rust::Vec<ChannelBinding> channels, rust::Str label);
+void update_decoder(rust::Str instance_id, rust::Vec<KeyValue> options,
+                    rust::Vec<ChannelBinding> channels, rust::Str label);
 void remove_decoder(rust::Str instance_id);
 rust::Vec<DecoderRaw> decoders();
 AnnotationPageRaw annotations(rust::Str instance_id, int32_t row,
@@ -112,6 +119,19 @@ AnnotationPageRaw annotations(rust::Str instance_id, int32_t row,
                               uint64_t offset, uint32_t limit);
 rust::Vec<DecoderLoadRaw> load_decoders(rust::Str json);
 
+// ---- trigger ----
+TriggerCapsRaw trigger_capabilities();
+LogicTriggerRaw logic_trigger();
+void set_logic_trigger(const LogicTriggerRaw &trigger);
+DsoTriggerRaw dso_trigger();
+void set_dso_trigger(const DsoTriggerRaw &trigger);
+
+// ---- search ----
+/* The next (forward) or previous match of `pattern` (one of 0 1 X R F C per
+ * channel) after or before sample `from`; -1 when there is none. */
+int64_t search(uint64_t from, bool forward, rust::Str pattern);
+/* Every match in order, at most `limit`. */
+SearchRaw search_all(rust::Str pattern, uint32_t limit);
 // ---- files ----
 rust::Vec<ExportFormatRaw> export_formats();
 void store_start(bool save, rust::Str path, rust::Str format);

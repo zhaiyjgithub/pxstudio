@@ -172,6 +172,33 @@ pub struct CaptureStatus {
     pub sample_rate: f64,
     /// Bytes received in the running capture.
     pub received_bytes: f64,
+    /// Where the trigger of the running capture is.
+    pub trigger_phase: TriggerPhase,
+}
+
+/// Where the trigger of a running capture is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum)]
+pub enum TriggerPhase {
+    /// No capture runs, it runs without a trigger, or it is instant.
+    #[default]
+    None,
+    /// The capture waits for the trigger.
+    Waiting,
+    /// The trigger fired; the capture records.
+    Triggered,
+    /// The oscilloscope runs without a trigger source (auto).
+    Auto,
+}
+
+impl TriggerPhase {
+    fn from_raw(phase: i32) -> Self {
+        match phase {
+            1 => TriggerPhase::Waiting,
+            2 => TriggerPhase::Triggered,
+            3 => TriggerPhase::Auto,
+            _ => TriggerPhase::None,
+        }
+    }
 }
 
 impl From<ffi::CaptureRaw> for CaptureStatus {
@@ -186,6 +213,7 @@ impl From<ffi::CaptureRaw> for CaptureStatus {
             samples: c.samples as f64,
             sample_rate: c.sample_rate as f64,
             received_bytes: c.received_bytes as f64,
+            trigger_phase: TriggerPhase::from_raw(c.trigger_phase),
         }
     }
 }
@@ -577,6 +605,13 @@ pub struct DecoderState {
     pub error: Option<String>,
     /// A required channel is unassigned, so it does not decode.
     pub missing_channels: bool,
+    /// The channels it runs with: channel id to channel index (the shape of
+    /// `DecoderSpec.channels`). Unassigned channels are left out.
+    pub channels: BTreeMap<String, i32>,
+    /// The option values it runs with (the shape of `DecoderSpec.options`):
+    /// numbers, booleans and strings, enum values as `DecoderOption.values`
+    /// lists them.
+    pub options: BTreeMap<String, JsonValue>,
     /// Its annotation rows.
     pub rows: Vec<DecoderRow>,
 }
@@ -591,6 +626,8 @@ impl From<ffi::DecoderRaw> for DecoderState {
             progress: d.progress as f64 / 100.0,
             error: (!d.error.is_empty()).then_some(d.error),
             missing_channels: d.missing_channels,
+            channels: d.channels.into_iter().map(|b| (b.channel, b.index)).collect(),
+            options: serde_json::from_str(&d.options_json).unwrap_or_default(),
             rows: d
                 .rows
                 .into_iter()
@@ -750,6 +787,17 @@ pub struct Message {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn holdoff_is_in_device_units_of_10_ns() {
+        assert_eq!(holdoff_ns_to_raw(1.0e6), 100_000); // 1 ms
+        assert_eq!(holdoff_ns_to_raw(1.0e9), 100_000_000); // 1 s
+        assert_eq!(holdoff_ns_to_raw(HOLDOFF_MAX_NS), 1_000_000_000);
+        assert_eq!(holdoff_raw_to_ns(100_000), 1.0e6);
+        assert_eq!(holdoff_raw_to_ns(holdoff_ns_to_raw(2.5e7)), 2.5e7);
+        let t = DsoTrigger::from(DsoTrigger { holdoff_ns: 1.0e6, ..DsoTrigger::default() }.to_raw().unwrap());
+        assert_eq!(t.holdoff_ns, 1.0e6);
+    }
+
 
     #[test]
     fn samples_are_range_checked() {
@@ -824,4 +872,343 @@ pub struct HitInfo {
     pub sample: f64,
     /// The cursor there (within 5 points), or `null`.
     pub cursor: Option<f64>,
+}
+
+// ---- trigger ----
+
+/// How a logic trigger is set up.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum)]
+pub enum TriggerMode {
+    /// One condition per channel.
+    #[default]
+    Simple,
+    /// Stages, each matching two patterns.
+    Advanced,
+    /// Start, stop and clock flags, then the data bits.
+    Serial,
+}
+
+impl TriggerMode {
+    fn from_raw(mode: i32) -> Self {
+        match mode {
+            1 => TriggerMode::Advanced,
+            2 => TriggerMode::Serial,
+            _ => TriggerMode::Simple,
+        }
+    }
+
+    fn raw(self) -> i32 {
+        match self {
+            TriggerMode::Simple => 0,
+            TriggerMode::Advanced => 1,
+            TriggerMode::Serial => 2,
+        }
+    }
+}
+
+/// How a stage combines its two patterns.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum)]
+pub enum TriggerLogic {
+    /// Either pattern matches.
+    Or,
+    /// Both patterns match.
+    #[default]
+    And,
+}
+
+/// One stage of an advanced trigger. A pattern has one symbol per channel,
+/// channel 0 first: `0` low, `1` high, `X` any, `R` rising, `F` falling,
+/// `C` either edge.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct TriggerStage {
+    /// The first pattern.
+    pub value0: String,
+    /// The second pattern.
+    pub value1: String,
+    /// The first pattern must not match.
+    pub inv0: bool,
+    /// The second pattern must not match.
+    pub inv1: bool,
+    /// How the two combine.
+    pub logic: TriggerLogic,
+    /// The matches must follow each other directly.
+    pub contiguous: bool,
+    /// How many times the first pattern matches before the stage passes
+    /// (1 or more).
+    pub count: u32,
+}
+
+/// The serial trigger: it waits for the start flag, then clocks in the data
+/// bits on the data channel at each clock flag, up to the stop flag.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct SerialTrigger {
+    /// Pattern of the start flag.
+    pub start: String,
+    /// Pattern of the stop flag.
+    pub stop: String,
+    /// Pattern of the clock flag.
+    pub clock: String,
+    /// The data channel's index.
+    pub data_channel: i32,
+    /// The data value to match, a pattern.
+    pub data: String,
+    /// Data bits, 1 to 16.
+    pub bits: u32,
+}
+
+/// The logic analyzer's trigger.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct LogicTrigger {
+    /// A capture waits for the trigger. A simple trigger with no condition
+    /// is no trigger.
+    pub enabled: bool,
+    /// Percent of the capture before the trigger (1 to
+    /// `TriggerCapabilities.maxPosition`).
+    pub position: u32,
+    pub mode: TriggerMode,
+    /// The simple trigger's pattern, one symbol per channel.
+    pub simple: String,
+    /// The advanced trigger's stages (1 to `maxStages`).
+    pub stages: Vec<TriggerStage>,
+    pub serial: SerialTrigger,
+}
+
+impl From<ffi::LogicTriggerRaw> for LogicTrigger {
+    fn from(t: ffi::LogicTriggerRaw) -> Self {
+        Self {
+            enabled: t.enabled,
+            position: t.position,
+            mode: TriggerMode::from_raw(t.mode),
+            simple: t.simple,
+            stages: t
+                .stages
+                .into_iter()
+                .map(|s| TriggerStage {
+                    value0: s.value0,
+                    value1: s.value1,
+                    inv0: s.inv0,
+                    inv1: s.inv1,
+                    logic: if s.logic == 0 { TriggerLogic::Or } else { TriggerLogic::And },
+                    contiguous: s.contiguous,
+                    count: s.count,
+                })
+                .collect(),
+            serial: SerialTrigger {
+                start: t.serial_start,
+                stop: t.serial_stop,
+                clock: t.serial_clock,
+                data_channel: t.serial_channel,
+                data: t.serial_data,
+                bits: t.serial_bits,
+            },
+        }
+    }
+}
+
+impl From<&LogicTrigger> for ffi::LogicTriggerRaw {
+    fn from(t: &LogicTrigger) -> Self {
+        Self {
+            enabled: t.enabled,
+            position: t.position,
+            mode: t.mode.raw(),
+            simple: t.simple.clone(),
+            stages: t
+                .stages
+                .iter()
+                .map(|s| ffi::TriggerStageRaw {
+                    value0: s.value0.clone(),
+                    value1: s.value1.clone(),
+                    inv0: s.inv0,
+                    inv1: s.inv1,
+                    logic: if s.logic == TriggerLogic::Or { 0 } else { 1 },
+                    contiguous: s.contiguous,
+                    count: s.count,
+                })
+                .collect(),
+            serial_start: t.serial.start.clone(),
+            serial_stop: t.serial.stop.clone(),
+            serial_clock: t.serial.clock.clone(),
+            serial_channel: t.serial.data_channel,
+            serial_data: t.serial.data.clone(),
+            serial_bits: t.serial.bits,
+        }
+    }
+}
+
+/// What a DSO trigger watches.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum)]
+pub enum DsoTriggerSource {
+    /// No trigger: the capture runs on its own.
+    #[default]
+    Auto,
+    /// Channel 0.
+    Ch0,
+    /// Channel 1.
+    Ch1,
+    /// Channel 0 and channel 1.
+    Ch0AndCh1,
+    /// Channel 0 or channel 1.
+    Ch0OrCh1,
+}
+
+impl DsoTriggerSource {
+    fn from_raw(source: i32) -> Self {
+        match source {
+            1 => DsoTriggerSource::Ch0,
+            2 => DsoTriggerSource::Ch1,
+            3 => DsoTriggerSource::Ch0AndCh1,
+            4 => DsoTriggerSource::Ch0OrCh1,
+            _ => DsoTriggerSource::Auto,
+        }
+    }
+
+    fn raw(self) -> i32 {
+        match self {
+            DsoTriggerSource::Auto => 0,
+            DsoTriggerSource::Ch0 => 1,
+            DsoTriggerSource::Ch1 => 2,
+            DsoTriggerSource::Ch0AndCh1 => 3,
+            DsoTriggerSource::Ch0OrCh1 => 4,
+        }
+    }
+}
+
+/// The edge a DSO trigger fires on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum)]
+pub enum DsoTriggerSlope {
+    #[default]
+    Rising,
+    Falling,
+}
+
+/// The oscilloscope's trigger.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct DsoTrigger {
+    /// Percent of the capture before the trigger (1 to 99).
+    pub position: u32,
+    pub source: DsoTriggerSource,
+    pub slope: DsoTriggerSlope,
+    /// The channel the edge is on, when the source is a single channel.
+    pub channel: u32,
+    /// Noise sensitivity, 0 to 15.
+    pub margin: u32,
+    /// Hold off time in nanoseconds (0 to 10 s).
+    pub holdoff_ns: f64,
+}
+
+/// The device counts hold off in units of 10 ns (PXTOOL sends `slider * unitNs / 10`
+/// and reads back `raw * 10`); the API speaks nanoseconds.
+pub(crate) const HOLDOFF_UNIT_NS: f64 = 10.0;
+/// The longest hold off, in nanoseconds (raw 1e9).
+pub(crate) const HOLDOFF_MAX_NS: f64 = 10.0e9;
+
+pub(crate) fn holdoff_ns_to_raw(ns: f64) -> u64 {
+    (ns / HOLDOFF_UNIT_NS).round() as u64
+}
+
+pub(crate) fn holdoff_raw_to_ns(raw: u64) -> f64 {
+    raw as f64 * HOLDOFF_UNIT_NS
+}
+
+impl From<ffi::DsoTriggerRaw> for DsoTrigger {
+    fn from(t: ffi::DsoTriggerRaw) -> Self {
+        Self {
+            position: t.position.max(0) as u32,
+            source: DsoTriggerSource::from_raw(t.source),
+            slope: if t.slope == 1 { DsoTriggerSlope::Falling } else { DsoTriggerSlope::Rising },
+            channel: t.channel.max(0) as u32,
+            margin: t.margin.max(0) as u32,
+            holdoff_ns: holdoff_raw_to_ns(t.holdoff),
+        }
+    }
+}
+
+impl DsoTrigger {
+    pub fn to_raw(&self) -> Result<ffi::DsoTriggerRaw, PxError> {
+        let in_range = |value: u32, max: u32, what: &str| {
+            if value > max {
+                Err(PxError::invalid(format!("`{what}` must be at most {max}, got {value}")))
+            } else {
+                Ok(value as i32)
+            }
+        };
+        if !self.holdoff_ns.is_finite() || self.holdoff_ns < 0.0 || self.holdoff_ns > HOLDOFF_MAX_NS {
+            return Err(PxError::invalid("`holdoffNs` must be from 0 to 10000000000"));
+        }
+        Ok(ffi::DsoTriggerRaw {
+            position: in_range(self.position, 99, "position")?,
+            source: self.source.raw(),
+            slope: if self.slope == DsoTriggerSlope::Falling { 1 } else { 0 },
+            channel: in_range(self.channel, 1, "channel")?,
+            margin: in_range(self.margin, 15, "margin")?,
+            holdoff: holdoff_ns_to_raw(self.holdoff_ns),
+        })
+    }
+}
+
+/// What the open device's trigger can do.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct TriggerCapabilities {
+    /// A device is open.
+    pub present: bool,
+    /// The trigger can be changed (a file has none).
+    pub editable: bool,
+    /// The device is in logic mode: `TriggerState.logic` applies.
+    pub logic: bool,
+    /// The device is in oscilloscope mode: `TriggerState.dso` applies.
+    pub dso: bool,
+    /// Advanced and serial triggers work (not in stream mode).
+    pub advanced: bool,
+    /// The device streams (a trigger position of 1 only).
+    pub stream: bool,
+    /// Logic channels a pattern has symbols for.
+    pub channels: u32,
+    /// Most advanced stages.
+    pub max_stages: u32,
+    pub min_position: u32,
+    pub max_position: u32,
+    /// The DSO trigger settings the device can change: `position`,
+    /// `source`, `slope`, `channel`, `holdoff`, `margin`.
+    pub dso_fields: Vec<String>,
+}
+
+impl From<ffi::TriggerCapsRaw> for TriggerCapabilities {
+    fn from(c: ffi::TriggerCapsRaw) -> Self {
+        Self {
+            present: c.present,
+            editable: c.editable,
+            logic: c.logic,
+            dso: c.dso,
+            advanced: c.advanced,
+            stream: c.stream,
+            channels: c.channels,
+            max_stages: c.max_stages,
+            min_position: c.min_position,
+            max_position: c.max_position,
+            dso_fields: c.dso_fields,
+        }
+    }
+}
+
+/// What a search for a pattern found.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct SearchResult {
+    /// The matching samples, in order.
+    pub hits: Vec<f64>,
+    /// There are more matches than the limit; `hits` holds the first ones.
+    pub truncated: bool,
+}
+
+impl From<ffi::SearchRaw> for SearchResult {
+    fn from(r: ffi::SearchRaw) -> Self {
+        Self { hits: r.hits.into_iter().map(|h| h as f64).collect(), truncated: r.truncated }
+    }
+}
+
+/// The trigger settings and what the device allows.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct TriggerState {
+    pub capabilities: TriggerCapabilities,
+    pub logic: LogicTrigger,
+    pub dso: DsoTrigger,
 }

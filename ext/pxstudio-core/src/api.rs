@@ -248,6 +248,48 @@ pub async fn add_decoder(spec: DecoderSpec) -> Result<String, PxError> {
     .await
 }
 
+/// Changes decoder `instance_id`'s channels and options in place (its id and
+/// place in the order stay). Options the spec leaves out keep their value;
+/// the channels are replaced by `spec.channels`. It decodes again.
+pub async fn update_decoder(instance_id: String, spec: DecoderSpec) -> Result<(), PxError> {
+    core::try_call(move || {
+        cxx(ffi::update_decoder(
+            &instance_id,
+            spec.option_pairs(),
+            spec.channel_bindings(),
+            spec.label.as_deref().unwrap_or(""),
+        ))
+    })
+    .await
+}
+
+// ---- trigger ----
+
+/// The trigger settings and what the device allows.
+pub async fn trigger_state() -> Result<TriggerState, PxError> {
+    core::call(read_trigger_state).await
+}
+
+/// Reads the trigger state; on the core thread.
+pub fn read_trigger_state() -> TriggerState {
+    TriggerState {
+        capabilities: ffi::trigger_capabilities().into(),
+        logic: ffi::logic_trigger().into(),
+        dso: ffi::dso_trigger().into(),
+    }
+}
+
+/// Applies the logic trigger.
+pub async fn set_logic_trigger(trigger: LogicTrigger) -> Result<(), PxError> {
+    core::try_call(move || cxx(ffi::set_logic_trigger(&(&trigger).into()))).await
+}
+
+/// Applies the oscilloscope trigger.
+pub async fn set_dso_trigger(trigger: DsoTrigger) -> Result<(), PxError> {
+    let raw = trigger.to_raw()?;
+    core::try_call(move || cxx(ffi::set_dso_trigger(&raw))).await
+}
+
 pub async fn remove_decoder(instance_id: String) -> Result<(), PxError> {
     core::try_call(move || cxx(ffi::remove_decoder(&instance_id))).await
 }
@@ -335,4 +377,20 @@ pub async fn save(path: String, progress: impl FnMut(f64)) -> Result<(), PxError
 /// Exports the data to `options.path`.
 pub async fn export(options: ExportOptions, progress: impl FnMut(f64)) -> Result<(), PxError> {
     store(false, options.path, options.format.unwrap_or_default(), progress).await
+}
+
+// ---- search ----
+
+/// The next (`forward`) or previous sample where `pattern` matches, after or
+/// before sample `from`. `pattern` has one condition per channel, channel 0
+/// first: `0 1 X R F C` (low, high, any, rising, falling, either edge).
+/// `None` when there is no match.
+pub async fn search(from: u64, forward: bool, pattern: String) -> Result<Option<u64>, PxError> {
+    let hit = core::try_call(move || cxx(ffi::search(from, forward, &pattern))).await?;
+    Ok(u64::try_from(hit).ok())
+}
+
+/// Every sample where `pattern` matches, in order, at most `limit`.
+pub async fn search_all(pattern: String, limit: u32) -> Result<SearchResult, PxError> {
+    core::try_call(move || cxx(ffi::search_all(&pattern, limit)).map(Into::into)).await
 }

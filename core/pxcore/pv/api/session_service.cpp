@@ -1903,6 +1903,192 @@ std::vector<DecoderInstance> SessionService::get_active_decoders() const {
     return result;
 }
 
+/* Sets options (with the GVariant type each option declares) and channel
+ * bindings on a decoder stack's root decoder. Shared by add_decoder and
+ * update_decoder. */
+static void configure_root_decoder(const srd_decoder *dec,
+                                   pv::data::decode::Decoder *root_decoder,
+                                   pv::data::DecoderStack *decoder_stack,
+                                   const std::map<std::string, std::string> &options,
+                                   const std::map<std::string, int16_t> &channel_map) {
+    // Apply options with correct GVariant types (matching DecoderOptions binding)
+    for (const auto &opt : options) {
+        GVariant *val = nullptr;
+        bool found_type = false;
+
+        for (const GSList *o = dec->options; o; o = o->next) {
+            auto *opt_def = static_cast<srd_decoder_option*>(o->data);
+            if (!opt_def || !opt_def->id) continue;
+            if (opt.first != opt_def->id) continue;
+
+            if (opt_def->values) {
+                // Enum type: find matching value in the values list
+                // Create a NEW GVariant instead of reusing the shared one from values list,
+                // to avoid floating reference issues with shared GVariant pointers.
+                for (const GSList *v = opt_def->values; v; v = v->next) {
+                    auto *enum_val = static_cast<GVariant*>(v->data);
+                    if (!enum_val) continue;
+                    // Compare by string representation
+                    gchar *enum_str = g_variant_print(enum_val, false);
+                    std::string cmp_str = enum_str ? enum_str : "";
+                    g_free(enum_str);
+                    // Strip quotes from string variants for comparison
+                    if (cmp_str.size() >= 2 && cmp_str.front() == '\'' && cmp_str.back() == '\'')
+                        cmp_str = cmp_str.substr(1, cmp_str.size() - 2);
+                    if (cmp_str == opt.second) {
+                        // Create a new GVariant of the same type instead of
+                        // reusing the shared one from the values list.
+                        // The values list GVariants may be floating references
+                        // (C decoders use g_variant_new_*() which returns floats),
+                        // and sharing them causes refcount corruption.
+                        if (g_variant_is_of_type(enum_val, G_VARIANT_TYPE("s")))
+                            val = g_variant_new_string(g_variant_get_string(enum_val, nullptr));
+                        else if (g_variant_is_of_type(enum_val, G_VARIANT_TYPE("t")))
+                            val = g_variant_new_uint64(g_variant_get_uint64(enum_val));
+                        else if (g_variant_is_of_type(enum_val, G_VARIANT_TYPE("x")))
+                            val = g_variant_new_int64(g_variant_get_int64(enum_val));
+                        else if (g_variant_is_of_type(enum_val, G_VARIANT_TYPE("d")))
+                            val = g_variant_new_double(g_variant_get_double(enum_val));
+                        else if (g_variant_is_of_type(enum_val, G_VARIANT_TYPE("b")))
+                            val = g_variant_new_boolean(g_variant_get_boolean(enum_val));
+                        else if (g_variant_is_of_type(enum_val, G_VARIANT_TYPE("y")))
+                            val = g_variant_new_byte(g_variant_get_byte(enum_val));
+                        else if (g_variant_is_of_type(enum_val, G_VARIANT_TYPE("n")))
+                            val = g_variant_new_int16(g_variant_get_int16(enum_val));
+                        else if (g_variant_is_of_type(enum_val, G_VARIANT_TYPE("q")))
+                            val = g_variant_new_uint16(g_variant_get_uint16(enum_val));
+                        else if (g_variant_is_of_type(enum_val, G_VARIANT_TYPE("i")))
+                            val = g_variant_new_int32(g_variant_get_int32(enum_val));
+                        else if (g_variant_is_of_type(enum_val, G_VARIANT_TYPE("u")))
+                            val = g_variant_new_uint32(g_variant_get_uint32(enum_val));
+                        else
+                            val = g_variant_new_string(opt.second.c_str());
+                        break;
+                    }
+                }
+                // If no match found, try creating from the default value type
+                if (!val && opt_def->def) {
+                    if (g_variant_is_of_type(opt_def->def, G_VARIANT_TYPE("s")))
+                        val = g_variant_new_string(opt.second.c_str());
+                    else if (g_variant_is_of_type(opt_def->def, G_VARIANT_TYPE("d")))
+                        val = g_variant_new_double(std::stod(opt.second));
+                    else if (g_variant_is_of_type(opt_def->def, G_VARIANT_TYPE("x")))
+                        val = g_variant_new_int64(std::stoll(opt.second));
+                    else if (g_variant_is_of_type(opt_def->def, G_VARIANT_TYPE("b")))
+                        val = g_variant_new_boolean(opt.second == "True" || opt.second == "1");
+                    else
+                        val = g_variant_new_string(opt.second.c_str());
+                }
+                if (!val)
+                    val = g_variant_new_string(opt.second.c_str());
+            } else if (opt_def->def) {
+                if (g_variant_is_of_type(opt_def->def, G_VARIANT_TYPE("d"))) {
+                    val = g_variant_new_double(std::stod(opt.second));
+                } else if (g_variant_is_of_type(opt_def->def, G_VARIANT_TYPE("x"))) {
+                    val = g_variant_new_int64(std::stoll(opt.second));
+                } else if (g_variant_is_of_type(opt_def->def, G_VARIANT_TYPE("s"))) {
+                    val = g_variant_new_string(opt.second.c_str());
+                } else if (g_variant_is_of_type(opt_def->def, G_VARIANT_TYPE("b"))) {
+                    val = g_variant_new_boolean(opt.second == "True" || opt.second == "1");
+                } else if (g_variant_is_of_type(opt_def->def, G_VARIANT_TYPE("y"))) {
+                    val = g_variant_new_byte(static_cast<guchar>(std::stoi(opt.second)));
+                } else if (g_variant_is_of_type(opt_def->def, G_VARIANT_TYPE("n"))) {
+                    val = g_variant_new_int16(static_cast<gint16>(std::stoi(opt.second)));
+                } else if (g_variant_is_of_type(opt_def->def, G_VARIANT_TYPE("q"))) {
+                    val = g_variant_new_uint16(static_cast<guint16>(std::stoi(opt.second)));
+                } else if (g_variant_is_of_type(opt_def->def, G_VARIANT_TYPE("i"))) {
+                    val = g_variant_new_int32(std::stoi(opt.second));
+                } else if (g_variant_is_of_type(opt_def->def, G_VARIANT_TYPE("u"))) {
+                    val = g_variant_new_uint32(static_cast<guint32>(std::stoul(opt.second)));
+                } else if (g_variant_is_of_type(opt_def->def, G_VARIANT_TYPE("t"))) {
+                    val = g_variant_new_uint64(std::stoull(opt.second));
+                } else {
+                    val = g_variant_new_string(opt.second.c_str());
+                }
+            } else {
+                val = g_variant_new_string(opt.second.c_str());
+            }
+            found_type = true;
+            break;
+        }
+
+        if (!found_type) {
+            val = g_variant_new_string(opt.second.c_str());
+        }
+
+        root_decoder->set_option(opt.first.c_str(), val);
+    }
+
+    // Build channel map from provided map.
+    // Match channel keys against srd_channel id, name, and desc
+    // (case-insensitive) so MCP clients can use any of them.
+    // If channelMap has only one entry and the decoder has only one
+    // required channel, auto-map regardless of key name.
+    auto match_channel = [&channel_map](const srd_channel *ch) -> std::pair<bool, int16_t> {
+        if (!ch) return {false, 0};
+        std::string ch_id = ch->id ? ch->id : "";
+        std::string ch_name = ch->name ? ch->name : "";
+        std::string ch_desc = ch->desc ? ch->desc : "";
+
+        // Helper: case-insensitive compare
+        auto ci_eq = [](const std::string& a, const std::string& b) {
+            if (a.size() != b.size()) return false;
+            for (size_t i = 0; i < a.size(); i++)
+                if (tolower(a[i]) != tolower(b[i])) return false;
+            return true;
+        };
+
+        for (const auto& [key, val] : channel_map) {
+            if (ci_eq(key, ch_id) || ci_eq(key, ch_name) || ci_eq(key, ch_desc))
+                return {true, val};
+        }
+        return {false, 0};
+    };
+
+    std::map<const srd_channel*, int> probes;
+    std::list<int> index_list;
+
+    // Count required channels
+    int required_ch_count = 0;
+    for (const GSList *c = dec->channels; c; c = c->next)
+        required_ch_count++;
+
+    // Auto-map: if channelMap has exactly one entry and decoder
+    // has exactly one required channel, map regardless of key name
+    bool auto_map = (channel_map.size() == 1 && required_ch_count == 1);
+
+    for (const GSList *c = dec->channels; c; c = c->next) {
+        auto *ch = static_cast<srd_channel*>(c->data);
+        auto [found, val] = match_channel(ch);
+        if (!found && auto_map) {
+            // Auto-map: use the single channelMap value
+            val = channel_map.begin()->second;
+            found = true;
+        }
+        if (found) {
+            probes[ch] = val;
+            index_list.push_back(val);
+        }
+    }
+
+    for (const GSList *c = dec->opt_channels; c; c = c->next) {
+        auto *ch = static_cast<srd_channel*>(c->data);
+        auto [found, val] = match_channel(ch);
+        if (found) {
+            probes[ch] = val;
+            index_list.push_back(val);
+        }
+    }
+
+    root_decoder->set_probes(probes);
+
+    if (!index_list.empty()) {
+        (void)index_list;
+    }
+
+    decoder_stack->set_options_changed(true);
+}
+
 Result<std::string> SessionService::add_decoder(
     const std::string &decoder_id,
     const std::map<std::string, std::string> &options,
@@ -2241,182 +2427,7 @@ Result<std::string> SessionService::add_decoder(
             if (!stack.empty()) {
                 auto *root_decoder = stack.front();
 
-                // Apply options with correct GVariant types (matching DecoderOptions binding)
-                for (const auto &opt : options) {
-                    GVariant *val = nullptr;
-                    bool found_type = false;
-
-                    for (const GSList *o = dec->options; o; o = o->next) {
-                        auto *opt_def = static_cast<srd_decoder_option*>(o->data);
-                        if (!opt_def || !opt_def->id) continue;
-                        if (opt.first != opt_def->id) continue;
-
-                        if (opt_def->values) {
-                            // Enum type: find matching value in the values list
-                            // Create a NEW GVariant instead of reusing the shared one from values list,
-                            // to avoid floating reference issues with shared GVariant pointers.
-                            for (const GSList *v = opt_def->values; v; v = v->next) {
-                                auto *enum_val = static_cast<GVariant*>(v->data);
-                                if (!enum_val) continue;
-                                // Compare by string representation
-                                gchar *enum_str = g_variant_print(enum_val, false);
-                                std::string cmp_str = enum_str ? enum_str : "";
-                                g_free(enum_str);
-                                // Strip quotes from string variants for comparison
-                                if (cmp_str.size() >= 2 && cmp_str.front() == '\'' && cmp_str.back() == '\'')
-                                    cmp_str = cmp_str.substr(1, cmp_str.size() - 2);
-                                if (cmp_str == opt.second) {
-                                    // Create a new GVariant of the same type instead of
-                                    // reusing the shared one from the values list.
-                                    // The values list GVariants may be floating references
-                                    // (C decoders use g_variant_new_*() which returns floats),
-                                    // and sharing them causes refcount corruption.
-                                    if (g_variant_is_of_type(enum_val, G_VARIANT_TYPE("s")))
-                                        val = g_variant_new_string(g_variant_get_string(enum_val, nullptr));
-                                    else if (g_variant_is_of_type(enum_val, G_VARIANT_TYPE("t")))
-                                        val = g_variant_new_uint64(g_variant_get_uint64(enum_val));
-                                    else if (g_variant_is_of_type(enum_val, G_VARIANT_TYPE("x")))
-                                        val = g_variant_new_int64(g_variant_get_int64(enum_val));
-                                    else if (g_variant_is_of_type(enum_val, G_VARIANT_TYPE("d")))
-                                        val = g_variant_new_double(g_variant_get_double(enum_val));
-                                    else if (g_variant_is_of_type(enum_val, G_VARIANT_TYPE("b")))
-                                        val = g_variant_new_boolean(g_variant_get_boolean(enum_val));
-                                    else if (g_variant_is_of_type(enum_val, G_VARIANT_TYPE("y")))
-                                        val = g_variant_new_byte(g_variant_get_byte(enum_val));
-                                    else if (g_variant_is_of_type(enum_val, G_VARIANT_TYPE("n")))
-                                        val = g_variant_new_int16(g_variant_get_int16(enum_val));
-                                    else if (g_variant_is_of_type(enum_val, G_VARIANT_TYPE("q")))
-                                        val = g_variant_new_uint16(g_variant_get_uint16(enum_val));
-                                    else if (g_variant_is_of_type(enum_val, G_VARIANT_TYPE("i")))
-                                        val = g_variant_new_int32(g_variant_get_int32(enum_val));
-                                    else if (g_variant_is_of_type(enum_val, G_VARIANT_TYPE("u")))
-                                        val = g_variant_new_uint32(g_variant_get_uint32(enum_val));
-                                    else
-                                        val = g_variant_new_string(opt.second.c_str());
-                                    break;
-                                }
-                            }
-                            // If no match found, try creating from the default value type
-                            if (!val && opt_def->def) {
-                                if (g_variant_is_of_type(opt_def->def, G_VARIANT_TYPE("s")))
-                                    val = g_variant_new_string(opt.second.c_str());
-                                else if (g_variant_is_of_type(opt_def->def, G_VARIANT_TYPE("d")))
-                                    val = g_variant_new_double(std::stod(opt.second));
-                                else if (g_variant_is_of_type(opt_def->def, G_VARIANT_TYPE("x")))
-                                    val = g_variant_new_int64(std::stoll(opt.second));
-                                else if (g_variant_is_of_type(opt_def->def, G_VARIANT_TYPE("b")))
-                                    val = g_variant_new_boolean(opt.second == "True" || opt.second == "1");
-                                else
-                                    val = g_variant_new_string(opt.second.c_str());
-                            }
-                            if (!val)
-                                val = g_variant_new_string(opt.second.c_str());
-                        } else if (opt_def->def) {
-                            if (g_variant_is_of_type(opt_def->def, G_VARIANT_TYPE("d"))) {
-                                val = g_variant_new_double(std::stod(opt.second));
-                            } else if (g_variant_is_of_type(opt_def->def, G_VARIANT_TYPE("x"))) {
-                                val = g_variant_new_int64(std::stoll(opt.second));
-                            } else if (g_variant_is_of_type(opt_def->def, G_VARIANT_TYPE("s"))) {
-                                val = g_variant_new_string(opt.second.c_str());
-                            } else if (g_variant_is_of_type(opt_def->def, G_VARIANT_TYPE("b"))) {
-                                val = g_variant_new_boolean(opt.second == "True" || opt.second == "1");
-                            } else if (g_variant_is_of_type(opt_def->def, G_VARIANT_TYPE("y"))) {
-                                val = g_variant_new_byte(static_cast<guchar>(std::stoi(opt.second)));
-                            } else if (g_variant_is_of_type(opt_def->def, G_VARIANT_TYPE("n"))) {
-                                val = g_variant_new_int16(static_cast<gint16>(std::stoi(opt.second)));
-                            } else if (g_variant_is_of_type(opt_def->def, G_VARIANT_TYPE("q"))) {
-                                val = g_variant_new_uint16(static_cast<guint16>(std::stoi(opt.second)));
-                            } else if (g_variant_is_of_type(opt_def->def, G_VARIANT_TYPE("i"))) {
-                                val = g_variant_new_int32(std::stoi(opt.second));
-                            } else if (g_variant_is_of_type(opt_def->def, G_VARIANT_TYPE("u"))) {
-                                val = g_variant_new_uint32(static_cast<guint32>(std::stoul(opt.second)));
-                            } else if (g_variant_is_of_type(opt_def->def, G_VARIANT_TYPE("t"))) {
-                                val = g_variant_new_uint64(std::stoull(opt.second));
-                            } else {
-                                val = g_variant_new_string(opt.second.c_str());
-                            }
-                        } else {
-                            val = g_variant_new_string(opt.second.c_str());
-                        }
-                        found_type = true;
-                        break;
-                    }
-
-                    if (!found_type) {
-                        val = g_variant_new_string(opt.second.c_str());
-                    }
-
-                    root_decoder->set_option(opt.first.c_str(), val);
-                }
-
-                // Build channel map from provided map.
-                // Match channel keys against srd_channel id, name, and desc
-                // (case-insensitive) so MCP clients can use any of them.
-                // If channelMap has only one entry and the decoder has only one
-                // required channel, auto-map regardless of key name.
-                auto match_channel = [&channel_map](const srd_channel *ch) -> std::pair<bool, int16_t> {
-                    if (!ch) return {false, 0};
-                    std::string ch_id = ch->id ? ch->id : "";
-                    std::string ch_name = ch->name ? ch->name : "";
-                    std::string ch_desc = ch->desc ? ch->desc : "";
-
-                    // Helper: case-insensitive compare
-                    auto ci_eq = [](const std::string& a, const std::string& b) {
-                        if (a.size() != b.size()) return false;
-                        for (size_t i = 0; i < a.size(); i++)
-                            if (tolower(a[i]) != tolower(b[i])) return false;
-                        return true;
-                    };
-
-                    for (const auto& [key, val] : channel_map) {
-                        if (ci_eq(key, ch_id) || ci_eq(key, ch_name) || ci_eq(key, ch_desc))
-                            return {true, val};
-                    }
-                    return {false, 0};
-                };
-
-                std::map<const srd_channel*, int> probes;
-                std::list<int> index_list;
-
-                // Count required channels
-                int required_ch_count = 0;
-                for (const GSList *c = dec->channels; c; c = c->next)
-                    required_ch_count++;
-
-                // Auto-map: if channelMap has exactly one entry and decoder
-                // has exactly one required channel, map regardless of key name
-                bool auto_map = (channel_map.size() == 1 && required_ch_count == 1);
-
-                for (const GSList *c = dec->channels; c; c = c->next) {
-                    auto *ch = static_cast<srd_channel*>(c->data);
-                    auto [found, val] = match_channel(ch);
-                    if (!found && auto_map) {
-                        // Auto-map: use the single channelMap value
-                        val = channel_map.begin()->second;
-                        found = true;
-                    }
-                    if (found) {
-                        probes[ch] = val;
-                        index_list.push_back(val);
-                    }
-                }
-
-                for (const GSList *c = dec->opt_channels; c; c = c->next) {
-                    auto *ch = static_cast<srd_channel*>(c->data);
-                    auto [found, val] = match_channel(ch);
-                    if (found) {
-                        probes[ch] = val;
-                        index_list.push_back(val);
-                    }
-                }
-
-                root_decoder->set_probes(probes);
-
-                if (!index_list.empty()) {
-                    (void)index_list;
-                }
-
-                decoder_stack->set_options_changed(true);
+                configure_root_decoder(dec, root_decoder, decoder_stack, options, channel_map);
 
                 // Note: We do NOT need to set decode_region here.
                 // When silent=true, create_popup() is skipped, so
@@ -2425,22 +2436,7 @@ Result<std::string> SessionService::add_decoder(
                 // dec->decode_end() is 0, it uses _sample_count - 1
                 // (the full data range) automatically.
 
-                // Debug: log channel mapping result
-                {
-                    QString probe_info;
-                    for (const auto& [ch, idx] : probes) {
-                        probe_info += QString("  %1(id=%2) -> ch%3, ")
-                            .arg(ch->name ? ch->name : "?")
-                            .arg(ch->id ? ch->id : "?")
-                            .arg(idx);
-                    }
-                    dsv_info("add_decoder channel mapping: %s probes=%d index_list=%d have_view_data=%d",
-                             probe_info.toUtf8().constData(),
-                             (int)probes.size(), (int)index_list.size(),
-                             _session->have_view_data() ? 1 : 0);
-                }
             }
-
             // Prepare decode parameters but do NOT start the decode task here.
             // Starting the decode task while do_add() is still running on the
             // main thread causes a crash: the decode thread emits
@@ -2611,6 +2607,39 @@ Result<std::string> SessionService::add_decoder(
     }
 
     return result;
+}
+
+/* Reconfigures a decoder in place: the same trace, so the same instance id
+ * and position. Options not named keep their value; the channel bindings are
+ * replaced by `channel_map`. The caller restarts decoding. */
+Result<void> SessionService::update_decoder(
+    const std::string &instance_id,
+    const std::map<std::string, std::string> &options,
+    const std::map<std::string, int16_t> &channel_map,
+    const std::string &label) {
+    if (!_session)
+        return Result<void>::Fail(ErrorCode::InternalError, "Session is null");
+    auto &traces = _session->get_decode_signals();
+    for (auto *trace : traces) {
+        if (!trace || std::to_string(reinterpret_cast<intptr_t>(trace)) != instance_id)
+            continue;
+        auto *decoder_stack = trace->decoder();
+        if (!decoder_stack || decoder_stack->stack().empty())
+            return Result<void>::Fail(ErrorCode::DecoderError, "The decoder has no stack");
+        auto *root_decoder = decoder_stack->stack().front();
+        try {
+            configure_root_decoder(root_decoder->decoder(), root_decoder, decoder_stack,
+                                   options, channel_map);
+        } catch (const std::exception &) {
+            return Result<void>::Fail(ErrorCode::InvalidRequest,
+                                      "An option value does not fit its type");
+        }
+        if (!label.empty())
+            trace->set_name(QString::fromStdString(label));
+        return Result<void>::Success();
+    }
+    return Result<void>::Fail(ErrorCode::DecoderNotFound,
+                              "Decoder not found: " + instance_id);
 }
 
 Result<void> SessionService::remove_decoder(const std::string &instance_id) {

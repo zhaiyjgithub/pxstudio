@@ -69,11 +69,24 @@ const DEVICE_CHANGE: Dirty = Dirty {
     decoders: true,
     device: true,
     devices: true,
+    trigger: true,
+    high_rate: false,
+};
+
+const TRIGGER_ONLY: Dirty = Dirty {
+    capture: false,
+    config: false,
+    traces: false,
+    view: false,
+    decoders: false,
+    device: false,
+    devices: false,
+    trigger: true,
     high_rate: false,
 };
 
 const fn only(capture: bool, config: bool, traces: bool, view: bool, decoders: bool) -> Dirty {
-    Dirty { capture, config, traces, view, decoders, device: false, devices: false, high_rate: false }
+    Dirty { capture, config, traces, view, decoders, device: false, devices: false, trigger: false, high_rate: false }
 }
 
 /// The results of the last decoder restore (`openFile`, `loadDecoders`).
@@ -192,6 +205,15 @@ impl Session {
         global::<Vec<DecoderState>>()
     }
 
+    /// The trigger settings and what the device allows; updates after
+    /// `setLogicTrigger`, `setDsoTrigger` and when the device or its mode
+    /// changes.
+    pub async fn trigger(this: Instance<Self>) -> Signal<TriggerState> {
+        let _ = this;
+        pump::ensure();
+        global::<TriggerState>()
+    }
+
     // ---- capture ----
 
     /// Starts a capture (`instant`: without waiting for the trigger).
@@ -257,6 +279,55 @@ impl Session {
         api::set_demo_pattern(pattern).await?;
         settle(DEVICE_CHANGE).await?;
         Ok(())
+    }
+
+    // ---- trigger ----
+
+    /// Sets the logic analyzer's trigger (not while capturing). Rejects
+    /// with `invalidRequest` for a bad pattern, position or stage count and
+    /// `configNotSupported` for an advanced or serial trigger the device
+    /// cannot run (stream mode).
+    pub async fn set_logic_trigger(this: Instance<Self>, trigger: LogicTrigger) -> Result<(), JsError> {
+        let _ = this;
+        api::set_logic_trigger(trigger).await?;
+        settle(TRIGGER_ONLY).await?;
+        Ok(())
+    }
+
+    /// Sets the oscilloscope's trigger, also while the scope runs (not in
+    /// an instant capture); a setting the
+    /// device cannot change rejects with `configNotSupported`
+    /// (`trigger().capabilities.dsoFields` lists what it can).
+    pub async fn set_dso_trigger(this: Instance<Self>, trigger: DsoTrigger) -> Result<(), JsError> {
+        let _ = this;
+        api::set_dso_trigger(trigger).await?;
+        settle(TRIGGER_ONLY).await?;
+        Ok(())
+    }
+
+    // ---- search ----
+
+    /// The next (`forward`) or previous sample where `pattern` matches,
+    /// after or before sample `from`; `null` when there is none. `pattern`
+    /// has one condition per channel, channel 0 first: `0 1 X R F C` (low,
+    /// high, any, rising, falling, either edge). Rejects with `noData`
+    /// without a capture, `captureInProgress` while capturing and
+    /// `invalidRequest` for a bad pattern.
+    pub async fn search(this: Instance<Self>, from: f64, forward: bool, pattern: String) -> Result<Option<f64>, JsError> {
+        let _ = this;
+        let from = sample_arg(from, "from")?;
+        Ok(api::search(from, forward, pattern).await?.map(|h| h as f64))
+    }
+
+    /// Every sample where `pattern` matches, in order; at most `limit`
+    /// (10000 by default; `truncated` says there were more).
+    pub async fn search_all(this: Instance<Self>, pattern: String, limit: Option<f64>) -> Result<SearchResult, JsError> {
+        let _ = this;
+        let limit = limit.unwrap_or(10_000.0);
+        if !(1.0..=1_000_000.0).contains(&limit) {
+            return Err(PxError::invalid("the limit is 1 to 1000000").into());
+        }
+        Ok(api::search_all(pattern, limit as u32).await?)
     }
 
     // ---- channels ----
@@ -444,6 +515,17 @@ impl Session {
         let id = api::add_decoder(spec).await?;
         settle(only(true, false, false, false, true)).await?;
         Ok(id)
+    }
+
+    /// Changes decoder `instanceId`'s channels and options. It keeps its
+    /// instance id and its place in the order, and decodes again. `spec.id`
+    /// is ignored (a decoder keeps its protocol); options `spec` leaves out
+    /// keep their value; the channels are replaced by `spec.channels`.
+    pub async fn update_decoder(this: Instance<Self>, instance_id: String, spec: DecoderSpec) -> Result<(), JsError> {
+        let _ = this;
+        api::update_decoder(instance_id, spec).await?;
+        settle(only(true, false, false, false, true)).await?;
+        Ok(())
     }
 
     /// Removes decoder `instanceId`.

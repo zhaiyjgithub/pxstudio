@@ -22,7 +22,8 @@
 /*
  * Capture from the libsigrok "virtual-demo" device in logic mode through
  * the ds_* API and check that the requested number of samples arrives,
- * followed by exactly one SR_DF_END.
+ * followed by exactly one SR_DF_END, and that the demo reports the
+ * advanced-trigger capability.
  * Usage: test_sr_demo <resources dir containing demo/>
  */
 
@@ -117,6 +118,9 @@ int main(int argc, char **argv)
         REQUIRE(ds_set_actived_device_config(NULL, NULL, SR_CONF_DEVICE_MODE,
             g_variant_new_int16(LOGIC)) == SR_OK);
     CHECK(ds_get_actived_device_mode() == LOGIC);
+    /* The demo lists the advanced trigger, so the app offers it as PXTOOL
+     * did ("allow advanced trigger UI for testing"). */
+    CHECK(ds_actived_device_supports_capability(DS_DEVICE_CAP_ADVANCED_TRIGGER) == 1);
 
     /* The random generator honours LIMIT_SAMPLES; the file patterns
      * (demo/logic/<name>.demo) bring their own length. */

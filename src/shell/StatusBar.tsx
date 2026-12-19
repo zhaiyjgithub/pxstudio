@@ -3,6 +3,7 @@
 import { Text, View } from "nsh";
 import type { Core } from "../store/core";
 import { MeasureReadout } from "../features/measure/MeasureReadout";
+import { phaseLabel } from "../features/trigger/TriggerPanel";
 import { captureLabel, formatCount, formatRate } from "./format";
 export function StatusBar(props: { core: Core }) {
   const core = props.core;
@@ -25,6 +26,14 @@ export function StatusBar(props: { core: Core }) {
           }
         />
         <Text class="text-xs text-foreground">{captureLabel(status())}</Text>
+        {/* PXTOOL's "Waiting for Trigger!" / "Trig'd" / "Auto" while a capture runs. */}
+        <If when={phaseLabel(status()?.triggerPhase)}>
+          {(label) => (
+            <Text class="text-xs text-trigger" testID="status:trigger">
+              {label()}
+            </Text>
+          )}
+        </If>
         <If when={recording()}>
           <Text class="text-xs tabular-nums text-muted-foreground">
             {`${Math.round((status()?.progress ?? 0) * 100)}%`}

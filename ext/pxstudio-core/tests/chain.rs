@@ -135,6 +135,100 @@ fn demo_capture_decode_save_export_reopen() {
         let total: f64 = state.rows.iter().map(|r| r.count).sum();
         assert!(total > 0.0, "no annotations: {state:?}");
 
+        // ---- the state reports what the decoder runs with ----
+        assert_eq!(state.channels, BTreeMap::from([("rx".to_string(), 5)]), "{state:?}");
+        assert_eq!(state.options["baudrate"].as_f64(), Some(115200.0), "{state:?}");
+        assert!(state.options.contains_key("parity"), "{state:?}");
+        // ---- update in place: same id, same place, new values ----
+        let second = api::add_decoder(DecoderSpec {
+            id: "uart_c".into(),
+            channels: BTreeMap::from([("rx".into(), 6)]),
+            label: Some("UART 2".into()),
+            ..Default::default()
+        })
+        .await
+        .expect("add a second uart_c");
+        let states = api::wait_for_decoders(TIMEOUT).await.unwrap();
+        assert_eq!(states.iter().map(|d| d.instance_id.as_str()).collect::<Vec<_>>(), [id.as_str(), second.as_str()]);
+        api::update_decoder(
+            id.clone(),
+            DecoderSpec {
+                id: "uart_c".into(),
+                channels: BTreeMap::from([("rx".into(), 7)]),
+                options: Some(BTreeMap::from([("baudrate".into(), 9600.into())])),
+                label: None,
+            },
+        )
+        .await
+        .expect("update uart_c");
+        let states = api::wait_for_decoders(TIMEOUT).await.unwrap();
+        assert_eq!(states.iter().map(|d| d.instance_id.as_str()).collect::<Vec<_>>(), [id.as_str(), second.as_str()]);
+        assert_eq!(states[0].name, "UART");
+        assert_eq!(states[0].channels, BTreeMap::from([("rx".to_string(), 7)]), "{:?}", states[0]);
+        assert_eq!(states[0].options["baudrate"].as_f64(), Some(9600.0));
+        assert_eq!(states[0].options["parity"], state.options["parity"], "options not named keep their value");
+        assert!(states[0].error.is_none(), "{:?}", states[0]);
+        assert_eq!(states[1].channels, BTreeMap::from([("rx".to_string(), 6)]));
+        let bad = api::update_decoder("0".into(), DecoderSpec::default()).await;
+        assert_eq!(bad.unwrap_err().code, PxErrorCode::DecoderNotFound);
+        let bad = api::update_decoder(
+            id.clone(),
+            DecoderSpec { options: Some(BTreeMap::from([("baudrate".into(), "fast".into())])), ..Default::default() },
+        )
+        .await;
+        assert_eq!(bad.unwrap_err().code, PxErrorCode::InvalidRequest);
+        // Back to the first values; the second decoder goes.
+        api::update_decoder(
+            id.clone(),
+            DecoderSpec {
+                id: "uart_c".into(),
+                channels: BTreeMap::from([("rx".into(), 5)]),
+                options: Some(BTreeMap::from([("baudrate".into(), 115200.into())])),
+                label: None,
+            },
+        )
+        .await
+        .expect("restore uart_c");
+        api::remove_decoder(second).await.unwrap();
+        let states = api::wait_for_decoders(TIMEOUT).await.unwrap();
+        assert_eq!(states.len(), 1);
+        assert_eq!(states[0].instance_id, id);
+        assert_eq!(states[0].channels, state.channels);
+        let again: f64 = states[0].rows.iter().map(|r| r.count).sum();
+        assert_eq!(again, total, "decoding again gives the same annotations");
+        // Restored from a session file's JSON onto the current data: it decodes
+        // and reports the saved values.
+        let loaded = api::load_decoders(
+            r#"[{"id":"uart","channel":[{"rx":5}],"options":{"baudrate":"115200","parity":"odd"}}]"#.into(),
+        )
+        .await
+        .expect("load decoders");
+        let restored = loaded[0].instance_id.clone().expect("restored");
+        let states = api::wait_for_decoders(TIMEOUT).await.expect("the restored decoder decodes");
+        let state2 = states.iter().find(|d| d.instance_id == restored).unwrap();
+        assert_eq!(state2.channels, BTreeMap::from([("rx".to_string(), 5)]));
+        assert_eq!(state2.options["baudrate"].as_f64(), Some(115200.0));
+        assert_eq!(state2.options["parity"].as_str(), Some("odd"));
+        assert!(state2.progress >= 1.0, "{state2:?}");
+        api::remove_decoder(restored).await.unwrap();
+        // Restored with a required channel missing, then given it: it decodes
+        // in place.
+        let loaded = api::load_decoders(r#"[{"id":"i2c","channel":[{"sda":0}],"options":{}}]"#.into())
+            .await
+            .expect("load i2c");
+        assert!(loaded[0].missing_channels);
+        let i2c = loaded[0].instance_id.clone().expect("restored");
+        api::update_decoder(
+            i2c.clone(),
+            DecoderSpec { channels: BTreeMap::from([("sda".into(), 0), ("scl".into(), 1)]), ..Default::default() },
+        )
+        .await
+        .expect("assign scl");
+        let states = api::wait_for_decoders(TIMEOUT).await.expect("i2c decodes");
+        let i2c_state = states.iter().find(|d| d.instance_id == i2c).unwrap();
+        assert!(!i2c_state.missing_channels, "{i2c_state:?}");
+        assert!(i2c_state.rows.iter().map(|r| r.count).sum::<f64>() > 0.0, "{i2c_state:?}");
+        api::remove_decoder(i2c).await.unwrap();
         // ---- annotations, paged ----
         let all = api::annotations(AnnotationQuery { instance_id: id.clone(), limit: Some(10_000), ..Default::default() })
             .await
@@ -206,6 +300,9 @@ fn demo_capture_decode_save_export_reopen() {
         assert_eq!(states.len(), 1);
         let total_again: f64 = states[0].rows.iter().map(|r| r.count).sum();
         assert_eq!(total_again, total);
+        // A decoder restored from the file reports its saved values.
+        assert_eq!(states[0].channels, BTreeMap::from([("rx".to_string(), 5)]), "{:?}", states[0]);
+        assert_eq!(states[0].options["baudrate"].as_f64(), Some(115200.0), "{:?}", states[0]);
 
         let missing = api::open_file("/no/such/file.dsl".into()).await.unwrap_err();
         assert_eq!(missing.code, PxErrorCode::LoadFailed);
