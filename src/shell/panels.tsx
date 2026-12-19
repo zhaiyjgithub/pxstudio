@@ -1,36 +1,47 @@
-// The panels of the dock: their ids, titles and where they start. The
-// features fill `render`; a panel with none shows its placeholder until its
-// feature lands (P5 order: capture options, trigger, measure, decoders,
-// search, files, log).
+// The app's panels: their ids, titles and where they live. The waveform is
+// the dock's center; the lists (protocol, log) are tabs of the dock's
+// bottom; the rest are sidebar panels, one shown at a time and chosen from
+// the activity bar. The features fill `render`; a panel with none shows its
+// placeholder until its feature lands.
 import { type JSX } from "nsh";
-import type { DockAreaLayout } from "../ui";
+import type { Core } from "../store/core";
+import { DevicePanel } from "../features/capture/DevicePanel";
+import { WaveformPanel } from "../features/waveform/WaveformPanel";
+import type { DockAreaLayout, IconName } from "../ui";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui";
-export type PanelPlacement = "center" | "right" | "bottom";
+export type PanelPlacement = "center" | "sidebar" | "bottom";
 export interface PanelSpec {
   id: string;
   title: string;
   placement: PanelPlacement;
+  /** Sidebar panels: the activity bar's icon. */
+  icon?: IconName;
   /** The panel's content; the placeholder without it. */
-  render?: () => JSX.Element;
+  render?: (core: Core) => JSX.Element;
 }
 export const panelSpecs: PanelSpec[] = [
-  { id: "waveform", title: "Waveform", placement: "center" },
-  { id: "device", title: "Device", placement: "right" },
-  { id: "trigger", title: "Trigger", placement: "right" },
-  { id: "measure", title: "Measure", placement: "right" },
-  { id: "decoders", title: "Decoders", placement: "right" },
-  { id: "search", title: "Search", placement: "right" },
+  { id: "waveform", title: "Waveform", placement: "center", render: (core) => <WaveformPanel core={core} /> },
+  { id: "device", title: "Device", placement: "sidebar", icon: "cpu", render: (core) => <DevicePanel core={core} /> },
+  { id: "trigger", title: "Trigger", placement: "sidebar", icon: "flag-triangle-right" },
+  { id: "measure", title: "Measure", placement: "sidebar", icon: "ruler" },
+  { id: "decoders", title: "Decoders", placement: "sidebar", icon: "binary" },
+  { id: "search", title: "Search", placement: "sidebar", icon: "search" },
   { id: "protocol", title: "Protocol", placement: "bottom" },
   { id: "log", title: "Log", placement: "bottom" },
 ];
-export const panelIds = panelSpecs.map((p) => p.id);
-export const titleOf = (id: string) => panelSpecs.find((p) => p.id === id)?.title ?? id;
+export const specOf = (id: string) => panelSpecs.find((p) => p.id === id);
+export const titleOf = (id: string) => specOf(id)?.title ?? id;
 const ids = (placement: PanelPlacement) => panelSpecs.filter((p) => p.placement === placement).map((p) => p.id);
-/** The layout a first launch (and Reset Layout) shows: the waveform alone in the middle, the panels in a dock on the right, the lists in a closed dock below. */
+/** The sidebar's panels, in the activity bar's order. */
+export const sidebarSpecs = panelSpecs.filter((p) => p.placement === "sidebar");
+/** The dock's panels: the waveform and the lists. */
+export const dockPanelIds = [...ids("center"), ...ids("bottom")];
+/** The sidebar's width at first, in points, and its range. */
+export const sidebarWidth = { initial: 320, min: 240, max: 560 } as const;
+/** The dock a first launch (and Reset Layout) shows: the waveform, and the lists in a closed dock below. */
 export function defaultLayout(): DockAreaLayout {
   return {
     center: { type: "tabs", panels: ids("center") },
-    right: { layout: { type: "tabs", panels: ids("right") }, size: 300, open: true },
     bottom: { layout: { type: "tabs", panels: ids("bottom") }, size: 220, open: false },
   };
 }

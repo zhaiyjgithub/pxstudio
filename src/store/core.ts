@@ -3,6 +3,8 @@
 // the app changes state only by calling `Session` methods. `createCore` is
 // called once, by the shell, while it renders.
 import { type Accessor, computed, resource } from "nsh";
+import { toast } from "../ui";
+import { act } from "./act";
 import {
   App,
   type CaptureStatus,
@@ -62,7 +64,14 @@ export function createCore(): Core {
     running,
     toggleCapture: () => {
       const s = session();
-      if (s) void (running() ? s.stop() : s.start());
+      if (!s) return;
+      if (running()) return act(s.stop());
+      // Said here rather than by the core's generic refusal.
+      if (!(traces()?.() ?? []).some((t) => t.enabled)) {
+        toast.error("No channels are on", { description: "Turn on a channel in the Device panel to capture." });
+        return;
+      }
+      act(s.start());
     },
     openDevice: (id) => void App.openDevice(id),
   };

@@ -5,6 +5,7 @@
 import { colorScheme, effect, cleanup, Scroll, setColorScheme, signal, Text, token, View, type JSX } from "nsh";
 import { Menu } from "nsh/desktop";
 import {
+  ActivityBar,
   Alert,
   AlertDescription,
   AlertDialog,
@@ -60,6 +61,8 @@ import {
   Separator,
   Skeleton,
   Spinner,
+  Split,
+  SplitPanel,
   Switch,
   Tabs,
   TabsContent,
@@ -319,11 +322,10 @@ function Inputs() {
             ]}
             value={rate()}
             onValueChange={({ value }) => rate.set(value)}
-            size="sm"
             accessibilityLabel="Sample rate"
             class="w-36"
           />
-          <Select items={[]} placeholder="Disabled" disabled size="sm" accessibilityLabel="Disabled select" class="w-36" />
+          <Select items={[]} placeholder="Disabled" disabled accessibilityLabel="Disabled select" class="w-36" />
         </Row>
         <Row label="Switch">
           <Switch checked={on()} onCheckedChange={({ checked: c }) => on.set(c)} accessibilityLabel="RLE compression" />
@@ -604,6 +606,41 @@ function Docks() {
   );
 }
 
+function Sidebars() {
+  const active = signal<string | null>("device");
+  const width = signal(220);
+  return (
+    <Section title="ActivityBar and Split (the sidebar)">
+      <View class="h-72 flex-row overflow-hidden rounded-lg border border-border">
+        <Split class="flex-1" handleLabel="Resize sidebar" onResize={(e) => width.set(e.sizes[e.sizes.length - 1] ?? 220)}>
+          <SplitPanel minSize={160}>
+            <View class="flex-1 items-center justify-center bg-wave-bg">
+              <Text class="text-sm text-muted-foreground">Waveform</Text>
+            </View>
+          </SplitPanel>
+          <SplitPanel fixed size={width()} minSize={160} maxSize={320} visible={active() !== null}>
+            <View class="flex-1 p-3">
+              <Text class="text-sm text-muted-foreground">{`${active() ?? ""} panel`}</Text>
+            </View>
+          </SplitPanel>
+        </Split>
+        <ActivityBar
+          label="Gallery panels"
+          items={[
+            { id: "device", label: "Device", icon: "cpu" },
+            { id: "trigger", label: "Trigger", icon: "flag-triangle-right" },
+            { id: "measure", label: "Measure", icon: "ruler" },
+            { id: "decoders", label: "Decoders", icon: "binary" },
+            { id: "search", label: "Search", icon: "search" },
+          ]}
+          active={active()}
+          onActiveChange={(id) => active.set(id)}
+        />
+      </View>
+    </Section>
+  );
+}
+
 // Overlays and feedback ---------------------------------------------------------
 
 function Feedback() {
@@ -712,7 +749,12 @@ const sections: [string, string, () => JSX.Element][] = [
   ["toolbar", "Toolbar", Toolbars],
   ["menus", "Menus", Menus],
   ["table", "DataTable", Tables],
-  ["dock", "Dock", Docks],
+  ["dock", "Dock", () => (
+    <View class="gap-6">
+      <Docks />
+      <Sidebars />
+    </View>
+  )],
   ["feedback", "Feedback", Feedback],
 ];
 

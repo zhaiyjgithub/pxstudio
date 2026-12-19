@@ -4,7 +4,7 @@
 import { Menu } from "nsh/desktop";
 import { mount, resource, signal, Storage, Text, View, type JSX } from "nsh";
 import { Window } from "nsh/desktop";
-import { AppMenuBar, DataTable, Dock, type DockAreaLayout, NumberInput, Toolbar } from "../index";
+import { ActivityBar, AppMenuBar, DataTable, Select, Dock, type DockAreaLayout, NumberInput, Toolbar } from "../index";
 
 function ToolbarFixture() {
   const last = signal("none");
@@ -158,7 +158,50 @@ function MenuBarFixture() {
   );
 }
 
+function ActivityFixture() {
+  const active = signal<string | null>("device");
+  return (
+    <View class="flex-1 flex-row">
+      <View class="flex-1 p-4">
+        <Text class="text-foreground">{`Shown: ${active() ?? "none"}`}</Text>
+      </View>
+      <ActivityBar
+        label="Panels"
+        items={[
+          { id: "device", label: "Device", icon: "cpu", shortcut: "⌥⌘1" },
+          { id: "trigger", label: "Trigger", icon: "flag-triangle-right" },
+          { id: "measure", label: "Measure", icon: "ruler" },
+        ]}
+        active={active()}
+        onActiveChange={(id) => active.set(id)}
+      />
+    </View>
+  );
+}
+
+function SelectFixture() {
+  const value = signal<string | null>("b");
+  return (
+    <View class="gap-2 p-4">
+      <Select
+        accessibilityLabel="Rate"
+        items={[
+          { value: "a", title: "Alpha" },
+          { value: "b", title: "Beta" },
+          { value: "c", title: "Gamma", disabled: true },
+        ]}
+        value={value()}
+        onValueChange={({ value: v }) => value.set(v)}
+        class="w-40"
+      />
+      <Text class="text-foreground">{`Value: ${value() ?? "none"}`}</Text>
+    </View>
+  );
+}
+
 const fixtures: Record<string, () => JSX.Element> = {
+  activity: ActivityFixture,
+  select: SelectFixture,
   toolbar: ToolbarFixture,
   "narrow-toolbar": NarrowToolbarFixture,
   number: NumberFixture,

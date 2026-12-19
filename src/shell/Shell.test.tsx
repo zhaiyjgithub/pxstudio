@@ -3,7 +3,8 @@
 // per process, so the tests share one session and run in order.
 import { expect, open, test } from "nsh/test";
 import { App } from "pxstudio-core";
-const layoutKey = "pxstudio.layout.v1";
+const layoutKey = "pxstudio.layout.v2";
+const sidebarKey = "pxstudio.sidebar.v1";
 const shell = (storage: Record<string, string> = {}) =>
   open("../../App.tsx", { platform: "macos", width: 1280, height: 800, storage });
 const savedLayout = (app: Awaited<ReturnType<typeof shell>>) => {
@@ -19,11 +20,15 @@ test("the shell shows the title bar, toolbar, waveform and status bar", async ()
   expect(app.count("id:title-bar")).toBe(1);
   expect(app.accessibility("role:toolbar[Capture]")).not.toBeNull();
   expect(app.accessibility("label:Start Capture")).not.toBeNull();
-  // The waveform is the dock's only center panel; the side panels are tabs.
+  // The waveform is the dock's center; the side panels are the activity bar's icons.
   expect(app.accessibility("role:tab[Waveform]")?.selected).toBe(true);
-  expect(app.count("role:tab[Device]")).toBe(1);
-  expect(app.count("role:tab[Decoders]")).toBe(1);
-  // The bottom dock starts closed.
+  expect(app.accessibility("role:tablist[Sidebar panels]")).not.toBeNull();
+  for (const name of ["Device", "Trigger", "Measure", "Decoders", "Search"]) {
+    expect(app.count(`role:tab[${name}]`)).toBe(1);
+  }
+  // The Device panel shows at first; the bottom dock starts closed.
+  expect(app.accessibility("role:tab[Device]")?.selected).toBe(true);
+  await app.waitFor("id:sidebar");
   expect(app.count("role:tab[Protocol]")).toBe(0);
   await app.waitFor("0 samples");
 }, 180000);
@@ -70,31 +75,26 @@ test("the zoom actions drive the view", async () => {
   await app.keyboard.press("mod+0");
   await app.waitUntil(() => view().samplesPerPixel === fit, { timeout: 5000 });
 }, 180000);
-test("the dock toggles open and closed, and the layout is saved", async () => {
+test("the lists dock toggles open and closed, and the layout is saved", async () => {
   const app = await shell();
   await app.waitFor("id:status-bar", { timeout: 150000 });
-  expect(app.accessibility("label:Side Panels")?.pressed).toBe("true");
   expect(app.accessibility("label:Lists")?.pressed).toBe("false");
   await app.press("label:Lists");
   await app.waitFor("role:tab[Protocol]");
   expect(app.accessibility("label:Lists")?.pressed).toBe("true");
-  await app.press("label:Side Panels");
-  await app.waitUntil(() => app.count("role:tab[Decoders]") === 0);
-  expect(app.accessibility("label:Side Panels")?.pressed).toBe("false");
-  await app.waitUntil(() => savedLayout(app)?.right?.open === false, { timeout: 5000 });
-  expect(savedLayout(app).bottom.open).toBe(true);
+  await app.waitUntil(() => savedLayout(app)?.bottom?.open === true, { timeout: 5000 });
+  await app.keyboard.press("mod+j");
+  await app.waitUntil(() => app.count("role:tab[Protocol]") === 0);
 }, 180000);
 test("a saved layout is restored", async () => {
   const saved = {
     center: { type: "tabs", panels: ["waveform"] },
-    right: { layout: { type: "tabs", panels: ["device", "trigger", "measure", "decoders", "search"] }, size: 300, open: false },
     bottom: { layout: { type: "tabs", panels: ["protocol", "log"] }, size: 220, open: true },
   };
   const app = await shell({ [layoutKey]: JSON.stringify(saved) });
   await app.waitFor("id:status-bar", { timeout: 150000 });
   await app.waitFor("role:tab[Log]");
-  expect(app.count("role:tab[Decoders]")).toBe(0);
-  expect(app.accessibility("label:Side Panels")?.pressed).toBe("false");
+  expect(app.accessibility("label:Lists")?.pressed).toBe("true");
 }, 180000);
 test("a saved layout of another panel set is dropped for the default", async () => {
   const stale = { center: { type: "tabs", panels: ["waveform", "old-panel"] } };
@@ -112,4 +112,40 @@ test("the device tab lists the devices and marks the open one", async () => {
   expect(demo?.checked).toBe("true");
   await app.press("role:menuitemradio[Demo Device]");
   await app.waitFor("Demo Device");
+}, 180000);
+test("an activity bar icon shows its panel; pressing it again hides the sidebar", async () => {
+  const app = await shell();
+  await app.waitFor("id:status-bar", { timeout: 150000 });
+  await app.press("role:tab[Measure]");
+  await app.waitUntil(() => app.accessibility("role:tab[Measure]")?.selected === true);
+  expect(app.accessibility("role:tab[Device]")?.selected).toBe(false);
+  expect(app.accessibility("id:sidebar")?.name).toContain("Measure");
+  expect(JSON.parse(app.storage()[sidebarKey] ?? "{}").active ?? "measure").toBe("measure");
+  await app.press("role:tab[Measure]");
+  await app.waitUntil(() => app.count("id:sidebar") === 0);
+  expect(app.accessibility("role:tab[Measure]")?.selected).toBe(false);
+  expect(app.accessibility("label:Sidebar")?.pressed).toBe("false");
+  // Mod+B brings back the last panel.
+  await app.keyboard.press("mod+b");
+  await app.waitFor("id:sidebar");
+  expect(app.accessibility("role:tab[Measure]")?.selected).toBe(true);
+}, 180000);
+test("the sidebar's shortcuts and menu items choose its panel", async () => {
+  const app = await shell();
+  await app.waitFor("id:status-bar", { timeout: 150000 });
+  await app.keyboard.press("mod+alt+4");
+  await app.waitUntil(() => app.accessibility("role:tab[Decoders]")?.selected === true);
+  await app.keyboard.press("mod+alt+1");
+  await app.waitUntil(() => app.accessibility("role:tab[Device]")?.selected === true);
+}, 180000);
+test("a saved sidebar is restored, and a panel that no longer exists falls back", async () => {
+  const app = await shell({ [sidebarKey]: JSON.stringify({ active: "search", width: 400 }) });
+  await app.waitFor("id:status-bar", { timeout: 150000 });
+  expect(app.accessibility("role:tab[Search]")?.selected).toBe(true);
+  const hiddenApp = await shell({ [sidebarKey]: JSON.stringify({ active: null, width: 400 }) });
+  await hiddenApp.waitFor("id:status-bar", { timeout: 150000 });
+  expect(hiddenApp.count("id:sidebar")).toBe(0);
+  const stale = await shell({ [sidebarKey]: JSON.stringify({ active: "old-panel", width: 400 }) });
+  await stale.waitFor("id:status-bar", { timeout: 150000 });
+  expect(stale.accessibility("role:tab[Device]")?.selected).toBe(true);
 }, 180000);

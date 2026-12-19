@@ -29,13 +29,16 @@ when its screen is built.
 | Three fixed bars (`SamplingBar`, `TrigBar`, `FileBar`) of text-and-icon buttons that clip in a narrow window | One `Toolbar` of named groups; icon actions with hints that name the action and its shortcut; groups collapse into a "More" menu by priority, so Start/Stop and the sampling controls stay | The minimum window keeps the frequent actions reachable; one keyboard stop with arrow keys (WAI-ARIA toolbar) instead of a Tab stop per button |
 | `dsldial` knob for DSO settings | `NumberInput`: typed value, steps by buttons, Up/Down and Page Up/Down, unit suffix | A knob is hard to set exactly with a pointer and has no keyboard model; the spin button is screen reader friendly |
 | `protocollist` QTableView model | `DataTable`: virtualized both ways, rows paged from Rust by `rowCount` / `dataStart` / `onVisibleRowsChange`, keyboard selection, 28pt rows | A million decoded rows scroll as a small table; the view never holds the whole list |
-| `SideBar` icon strip with stacked docks | `Dock` (DockArea): tab groups the user drags, splits and docks at the edges, with the layout as saved data | The user arranges panels instead of switching one stack; layouts persist as JSON |
+| `SideBar` icon strip with stacked docks | `Dock` (DockArea) for the waveform and the lists below it: tab groups the user drags and splits, with the layout as saved data. The side panels went back to an icon strip in P5 (next row) | Lists need width under the waveform; layouts persist as JSON |
 | `QMenuBar` hidden behind the custom title bar on Windows | `AppMenuBar` draws the same `Menu.setApplicationMenu` definition in the app's title bar on Windows and Linux; macOS keeps the system menu bar | One menu definition, shown where each platform shows menus |
 | Multi-session tabs of the Qt `MainWindow` | One document tab in the title bar that names the open device and opens a device list (a radio menu) | The core has one session per app for now; the tab is where more sessions go when it has them, and the device switch is the thing the user does there |
 | `SamplingBar`, `TrigBar`, `FileBar` in three rows | One toolbar row under the title bar (capture, view groups; later groups join it) | Redesign table above; shell hosts it, features add groups |
-| `SideBar` icon strip with stacked panels | The dock's right and bottom docks, each panel a tab; the View menu and the two dock toggles in the title bar show and hide them | The icon strip could show one panel at a time and had no place for lists under the waveform |
+| `SideBar` icon strip with stacked panels (first tried as a right dock of tabs in P5) | An activity bar at the right edge (one Lucide icon per panel: Device `cpu`, Trigger `flag-triangle-right`, Measure `ruler`, Decoders `binary`, Search `search`) and one sidebar panel the full height beside it; a press on the shown icon hides the sidebar. The lists stay in the dock's bottom | In the real window the right dock's tab bar fit 2–3 text tabs at 300pt and split into two half-height groups; the Device panel could not show 16 channels. These panels are set once and closed, so one at a time at full height suits them, and an icon strip has room for the panels still to come (glitch filter, MCP). Decided with the user. What is lost: two side panels side by side, and dragging them into the dock; measurements will also show outside the Measure panel (status bar or cursor labels) so reading them does not need it open |
 | Error popups (`QMessageBox`) | Toasts from `App.messages` (info, warning, error) | A transient message is not a decision; nothing blocks the capture |
 | Start/Stop and zoom reachable only from buttons and Qt shortcuts | One command list: the menu item, the toolbar action and the shortcut call the same function | A label, check or disabled state is defined once |
+| `SamplingBar` sample-depth and rate combo boxes with free text, mode switch as a separate bar button | Four `Select`s in the toolbar's Sampling group (work mode, rate, depth, single/repeat/rolling), locked while a capture runs | One control type for every choice from a list; the core rejects changes during a capture, so the controls say so instead of failing |
+| `DeviceOptions` modal with channel checkboxes in a grid | The Device panel in the sidebar: demo pattern, a channel list (on/off, colour, name), All / None | Channels are edited next to the waveform they change, without a modal in the way |
+| "No channels enabled" modal on Start | An error toast that names the fix ("Turn on a channel in the Device panel") | A transient message; the toolbar stays usable |
 
 ## Design system (P3)
 
@@ -202,21 +205,27 @@ The window root sets `bg-background text-foreground`.
 
 | Part | What |
 |---|---|
-| Title bar (`src/shell/TitleBar.tsx`, `ui/TitleBar`) | App name, `AppMenuBar` (Windows and Linux; nothing on macOS), the device tab, and a `Toolbar` of two toggles (side panels, lists). Dragging moves the window; NSH pads it for the system's window buttons |
-| Toolbar | `Toolbar` under the title bar: capture group (Start/Stop, priority 3), view group (zoom out, in, fit, priority 1). Capture options, trigger and file groups join it in their steps |
-| Dock | `Dock`: the waveform is the center panel (not hideable); right dock holds Device, Trigger, Measure, Decoders, Search; the bottom dock (closed at first) holds Protocol and Log. Panels without a feature yet show a placeholder (`Empty`); a feature gives its panel a `render` in `src/shell/panels.tsx` |
+| Title bar (`src/shell/TitleBar.tsx`, `ui/TitleBar`) | App name, `AppMenuBar` (Windows and Linux; nothing on macOS), the device tab, and a `Toolbar` of two toggles (sidebar `mod+b`, lists `mod+j`). Dragging moves the window; NSH pads it for the system's window buttons |
+| Toolbar | `Toolbar` under the title bar: capture group (Start/Stop, priority 3), the Sampling group (step 2), view group (zoom out, in, fit, priority 1). Trigger and file groups join it in their steps |
+| Dock | `Dock`: the waveform is the center panel (not hideable); the bottom dock (closed at first) holds Protocol and Log |
+| Sidebar and activity bar (`src/shell/Sidebar.tsx`, `ui/ActivityBar`, `ui/Split`) | The activity bar (44pt) at the right edge is a vertical tab list of the sidebar panels; the sidebar (320pt at first, 240–560pt, resized by the hairline, fixed as the window resizes) shows the chosen panel with its title. Device shows at first. `mod+alt+1`…`5` choose a panel, `mod+b` hides the sidebar or brings back the last panel |
+| Panels | Panels without a feature yet show a placeholder (`Empty`); a feature gives its panel a `render` in `src/shell/panels.tsx` |
 | Status bar | Capture state with a dot, sample count, sample rate, enabled channels, device |
-| Menu | `Menu.setApplicationMenu` rebuilt in an effect from the command list (`src/shell/commands.ts`, `menu.ts`): Capture, View (zoom, panels, docks, reset layout, appearance); File only off macOS (Quit; the system's app menu has it). Shortcuts: Start/Stop `mod+r`, Instant `mod+shift+r`, zoom `mod+plus`, `mod+minus`, `mod+0`, docks `mod+alt+r` and `mod+alt+b` |
-| Persistence (`src/store/prefs.ts`) | `Storage` keys `pxstudio.layout.v1`, `pxstudio.hidden.v1`, `pxstudio.appearance.v1`. A saved layout whose panels differ from the registered set is dropped for the default (a new panel resets the layout once) |
+| Menu | `Menu.setApplicationMenu` rebuilt in an effect from the command list (`src/shell/commands.ts`, `menu.ts`): Capture, View (zoom, panels, docks, reset layout, appearance); File only off macOS (Quit; the system's app menu has it). Shortcuts: Start/Stop `mod+r`, Instant `mod+shift+r`, zoom `mod+plus`, `mod+minus`, `mod+0`, sidebar `mod+b`, lists `mod+j`, sidebar panels `mod+alt+1`…`5` |
+| Persistence (`src/store/prefs.ts`) | `Storage` keys `pxstudio.layout.v2`, `pxstudio.hidden.v2` (v2: the side panels left the dock), `pxstudio.sidebar.v1` (shown panel or `null`, width), `pxstudio.appearance.v1`. A saved sidebar panel that no longer exists falls back to Device. A saved layout whose panels differ from the registered set is dropped for the default (a new panel resets the layout once) |
 | Messages | The core's messages become toasts (info, warning, error); the last three of a batch show |
 
 ### Motion inventory: shell
 
 | Change | Motion | Reduced motion |
 |---|---|---|
-| Dock open and close (toggle, View menu) | NSH's own dock sizing (no `LayoutAnimation` yet; the design doc's `base` is to be added when the dock offers a hook) | Same |
+| Lists dock open and close | NSH's own dock sizing (no `LayoutAnimation` yet; the design doc's `base` is to be added when the dock offers a hook) | Same |
+| Activity bar selection | The `accent` fill slides to the chosen icon (Tabs indicator, NSH's native motion); icon color `instant` | NSH jumps |
+| Activity bar press | Scale 0.95 on the soft settle, `fast` | No scale |
+| Sidebar show / hide, panel switch | The sidebar appears or leaves and the waveform takes its width at once; the panel content swaps. A `base` width animation needs `ResizablePanel` to animate `visible`, which it does not in 0.10. Open | Same |
+| Sidebar resize | Follows the pointer 1:1; the hairline turns `ring` on hover and drag, `instant` | Same |
 | Dock handle and tab hover | See the Dock rows above | Same |
-| Panel tab selection | Text color and fill, `instant` (Dock) | Instant |
+| Dock tab selection | Text color and fill, `instant` (Dock) | Instant |
 | Start ↔ Stop | The glyph and label are replaced in place. The design doc's shrink/fade swap is not built: nsh/base's Toolbar items have no keyed enter/leave. Open | Same |
 | Recording | The status dot breathes (`animate-pulse`); the percentage changes without animation | The dot is still (`motion-reduce:animate-none`) |
 | Status text and numbers | Replaced without animation: they change many times a second | Same |
@@ -227,11 +236,36 @@ The window root sets `bg-background text-foreground`.
 
 - The Qt toolbars hid actions by clipping; the shell's toolbar collapses whole groups into More, lowest priority first.
 - The waveform's tab bar ("Waveform") stays: DockArea draws a tab bar for every group and has no option to hide it for a lone, fixed panel. It costs 32pt of height; revisit when nsh/base offers one.
-- Panels cannot be closed from their tabs (`closable: false`); hiding goes through the View menu so the menu's check and the dock agree on one `visible` state.
+- Dock panels cannot be closed from their tabs (`closable: false`); hiding a list goes through the View menu so the menu's check and the dock agree on one `visible` state.
+- The activity bar's Tab and arrow keys follow WAI-ARIA tabs with automatic activation: Down/Up show the next panel; Space on the shown icon hides the sidebar.
 
 ### Notes from the first real window (P4's waveform)
 
 `nsh run` on macOS (debug host) draws the P4 waveform correctly in the real window: channel rows, ruler, grid, cursor line, and the 16-channel demo capture. Wheel zoom and drag pan work with a mouse. The debug host logs "a signal was written" warnings (the known nsh/base ones), not from app code.
+
+## Capture toolbar and Device panel (P5, step 2)
+
+- Toolbar group "Sampling" (`src/features/capture/CaptureControls.tsx`): work mode (only when the device has more than one), sample rate (`sampleConfig().sampleRates`), sample depth, and Single / Repeat / Rolling (`Session.setCollectMode`, new in this step). All four lock while a capture is starting, recording or stopping. The group has its own controls, so it never collapses into More.
+- Device panel (`src/features/capture/DevicePanel.tsx`): demo pattern (demo device only), the channels with an on/off checkbox, their colour dot (trace data), index and an editable name; All / None. Locked while capturing.
+- Every user-started core call goes through `act()` (`src/store/act.ts`): a rejection becomes an error toast.
+- `ui/Select` wraps nsh-shadcn's Select at the 28pt `md` density; features use it instead of the raw nsh-shadcn one.
+
+### Motion inventory: capture controls and Device panel
+
+| Change | Motion | Reduced motion |
+|---|---|---|
+| Select open / close | nsh-shadcn's popup transition (fade, scale, slide, 150ms) | NSH skips it |
+| Select and checkbox hover, focus | nsh-shadcn's washes and rings | Instant |
+| Controls lock while capturing | Disabled opacity changes without a transition | Same |
+| Channel toggled, renamed | The row and the waveform lane change in place; no animation (data) | Same |
+| Error toast | Sonner's slide | NSH skips it |
+
+### Open points
+
+- The core does not list a device's sample depths. The depth Select offers 10 K, 100 K, 1 M, 10 M plus the device's current depth. When `SampleConfig` gets the device's own list (`SR_CONF_LIMIT_SAMPLES` choices), the presets go.
+- Device options from the driver's SR_CONF description (threshold, filters, clock edge, RLE, and so on) are not exposed by the core yet. They go in the Device panel when it is; that is a core change first.
+- Channel colour is shown but not editable; the colour picker comes with the waveform lane headers.
+- A sample depth change emits no core event, so another JS realm (the test runner) sees it only after its next settled call. The app has one realm, so the UI is unaffected; the tests read the value back through a settled call.
 
 ## Bridge surface (P2)
 

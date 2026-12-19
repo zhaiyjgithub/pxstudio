@@ -12,7 +12,7 @@ import {
   Toolbar,
 } from "../ui";
 import type { Core } from "../store/core";
-import type { Command } from "./commands";
+import { type Command, shortcutLabel } from "./commands";
 // The one session, shown as a document tab that names the open device and
 // switches it (the core has one session for now).
 function DeviceTab(props: { core: Core }) {
@@ -56,7 +56,7 @@ export function ShellTitleBar(props: { core: Core; commands: Record<string, Comm
       id,
       label: c.label,
       icon: c.icon!,
-      shortcut: c.shortcut,
+      shortcut: shortcutLabel(c.shortcut),
       pressed: c.checked!(),
       onPressedChange: () => c.run(),
     };
@@ -70,7 +70,7 @@ export function ShellTitleBar(props: { core: Core; commands: Record<string, Comm
       <Toolbar
         label="Layout"
         class="shrink-0"
-        groups={[{ id: "dock", label: "Panels", actions: [dock("view.rightDock"), dock("view.bottomDock")] }]}
+        groups={[{ id: "dock", label: "Panels", actions: [dock("view.sidebar"), dock("view.lists")] }]}
       />
     </TitleBar>
   );

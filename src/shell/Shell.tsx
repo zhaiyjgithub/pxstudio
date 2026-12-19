@@ -1,11 +1,23 @@
-// The shell of the window: title bar, toolbar, the dock (the waveform in the
-// middle, panels at the side and below) and the status bar. State of the
-// window (layout, hidden panels, appearance) is kept in `Storage`; state of
-// the capture is the core's.
-import { cleanup, effect, keymap, resource, signal, View } from "nsh";
+// The shell of the window: title bar, toolbar, then the dock (the waveform,
+// the lists below it), the sidebar and the activity bar that chooses the
+// sidebar's panel, and the status bar. State of the window (dock layout,
+// hidden lists, sidebar, appearance) is kept in `Storage`; state of the
+// capture is the core's.
+import { cleanup, effect, resource, signal, View } from "nsh";
 import { Menu } from "nsh/desktop";
-import { Dock, type DockAreaLayout, type DockAreaRef, Toaster, Toolbar, toast, type ToolbarAction } from "../ui";
-import { WaveformPanel } from "../features/waveform/WaveformPanel";
+import {
+  ActivityBar,
+  Dock,
+  type DockAreaLayout,
+  type DockAreaRef,
+  Split,
+  SplitPanel,
+  Toaster,
+  Toolbar,
+  toast,
+  type ToolbarAction,
+} from "../ui";
+import { CaptureControls } from "../features/capture/CaptureControls";
 import { createCore, type Core } from "../store/core";
 import {
   type Appearance,
@@ -14,26 +26,28 @@ import {
   saveAppearance,
   saveHidden,
   saveLayout,
+  saveSidebar,
   type Prefs,
 } from "../store/prefs";
-import { type Command, createCommands, type ShellActions } from "./commands";
+import { type Command, createCommands, type ShellActions, shortcutLabel } from "./commands";
 import { buildMenu } from "./menu";
-import { defaultLayout, panelIds, Placeholder, panelSpecs, titleOf } from "./panels";
+import {
+  defaultLayout,
+  dockPanelIds,
+  Placeholder,
+  sidebarSpecs,
+  sidebarWidth,
+  specOf,
+  titleOf,
+} from "./panels";
+import { Sidebar } from "./Sidebar";
 import { StatusBar } from "./StatusBar";
 import { ShellTitleBar } from "./TitleBar";
-const label = (shortcut?: string) => {
-  if (!shortcut) return undefined;
-  try {
-    return keymap.label(shortcut);
-  } catch {
-    return undefined;
-  }
-};
 const toolbarAction = (c: Command): ToolbarAction => ({
   id: c.id,
   label: c.label,
   icon: c.icon!,
-  shortcut: label(c.shortcut),
+  shortcut: shortcutLabel(c.shortcut),
   disabled: !(c.enabled?.() ?? true),
   onPress: c.run,
 });
@@ -51,13 +65,23 @@ function showMessages(core: Core) {
     }
   });
 }
+const firstSidebar = sidebarSpecs[0].id;
 function ShellBody(props: { core: Core; prefs: Prefs }) {
   const core = props.core;
   const layout = signal<DockAreaLayout>(props.prefs.layout ?? defaultLayout());
   const hidden = signal<string[]>(props.prefs.hidden);
   const appearance = signal<Appearance>(props.prefs.appearance);
+  const sidePanel = signal<string | null>(props.prefs.sidebar.active);
+  const sideWidth = signal(props.prefs.sidebar.width);
+  // The panel Mod+B brings back after hiding the sidebar.
+  let lastSide = props.prefs.sidebar.active ?? firstSidebar;
   let dock: DockAreaRef | undefined;
-  const placement = (id: string) => panelSpecs.find((p) => p.id === id)?.placement ?? "center";
+  const persistSidebar = () => saveSidebar({ active: sidePanel(), width: sideWidth() });
+  const showSidebar = (id: string | null) => {
+    if (id) lastSide = id;
+    sidePanel.set(id);
+    persistSidebar();
+  };
   const actions: ShellActions = {
     panelVisible: (id) => !hidden().includes(id),
     togglePanel: (id) => {
@@ -65,16 +89,21 @@ function ShellBody(props: { core: Core; prefs: Prefs }) {
       hidden.set(showing ? hidden().filter((h) => h !== id) : [...hidden(), id]);
       saveHidden(hidden());
       if (showing) {
-        const where = placement(id);
-        if (where !== "center") dock?.setDockOpen(where, true);
+        dock?.setDockOpen("bottom", true);
         dock?.selectPanel(id);
       }
     },
-    dockOpen: (side) => layout()[side]?.open !== false,
-    toggleDock: (side) => dock?.toggleDock(side),
+    listsOpen: () => layout().bottom?.open !== false,
+    toggleLists: () => dock?.toggleDock("bottom"),
+    sidebarPanel: sidePanel,
+    showSidebar,
+    toggleSidebar: () => showSidebar(sidePanel() ? null : lastSide),
     resetLayout: () => {
       hidden.set([]);
       layout.set(defaultLayout());
+      sideWidth.set(sidebarWidth.initial);
+      lastSide = firstSidebar;
+      sidePanel.set(firstSidebar);
       resetLayout();
     },
     appearance,
@@ -98,6 +127,7 @@ function ShellBody(props: { core: Core; prefs: Prefs }) {
         class="h-10 shrink-0 border-b border-border px-2"
         groups={[
           { id: "capture", label: "Capture", priority: 3, actions: [toolbarAction(commands["capture.toggle"])] },
+          { id: "sampling", label: "Sampling", content: () => <CaptureControls core={core} /> },
           {
             id: "view",
             label: "View",
@@ -106,30 +136,80 @@ function ShellBody(props: { core: Core; prefs: Prefs }) {
           },
         ]}
       />
-      <Dock
-        class="flex-1"
-        testID="dock"
-        ref={(r) => (dock = r)}
-        layout={layout()}
-        onLayoutChange={(e) => {
-          layout.set(e.layout);
-          saveLayout(e.layout);
-        }}
-        panels={panelIds.map((id) => ({ id, closable: false, zoomable: id !== "waveform", visible: !hidden().includes(id) }))}
-        title={titleOf}
-        renderPanel={(panel) => (
-          <View class="flex-1">
-            {panel.id === "waveform" ? <WaveformPanel core={core} /> : <Placeholder title={titleOf(panel.id)} />}
-          </View>
-        )}
-      />
+      <View class="flex-1 flex-row">
+        <Split
+          class="flex-1"
+          handleLabel="Resize sidebar"
+          onResize={(e) => {
+            // The sidebar is the last visible panel.
+            const w = e.sizes[e.sizes.length - 1];
+            if (sidePanel() && e.sizes.length > 1 && w !== undefined) {
+              sideWidth.set(w);
+              persistSidebar();
+            }
+          }}
+        >
+          <SplitPanel minSize={320}>
+            <Dock
+              class="flex-1"
+              testID="dock"
+              ref={(r) => (dock = r)}
+              layout={layout()}
+              onLayoutChange={(e) => {
+                layout.set(e.layout);
+                saveLayout(e.layout);
+              }}
+              panels={dockPanelIds.map((id) => ({
+                id,
+                closable: false,
+                zoomable: id !== "waveform",
+                visible: !hidden().includes(id),
+              }))}
+              title={titleOf}
+              renderPanel={(panel) => (
+                <View class="flex-1">
+                  {specOf(panel.id)?.render?.(core) ?? <Placeholder title={titleOf(panel.id)} />}
+                </View>
+              )}
+            />
+          </SplitPanel>
+          <SplitPanel
+            fixed
+            size={sideWidth()}
+            minSize={sidebarWidth.min}
+            maxSize={sidebarWidth.max}
+            visible={sidePanel() !== null}
+          >
+            <If when={sidePanel()}>{(id) => <Sidebar core={core} panel={id()} />}</If>
+          </SplitPanel>
+        </Split>
+        <ActivityBar
+          label="Sidebar panels"
+          testID="activity-bar"
+          items={sidebarSpecs.map((p, i) => ({
+            id: p.id,
+            label: p.title,
+            icon: p.icon!,
+            shortcut: shortcutLabel(`mod+alt+${i + 1}`),
+          }))}
+          active={sidePanel()}
+          onActiveChange={showSidebar}
+        />
+      </View>
       <StatusBar core={core} />
     </View>
   );
 }
 export function Shell() {
   const core = createCore();
-  const prefs = resource(() => loadPrefs(panelIds));
+  const prefs = resource(() =>
+    loadPrefs(dockPanelIds, {
+      ids: sidebarSpecs.map((p) => p.id),
+      initial: { active: firstSidebar, width: sidebarWidth.initial },
+      min: sidebarWidth.min,
+      max: sidebarWidth.max,
+    }),
+  );
   return (
     <View class="flex-1 bg-background text-foreground">
       <If when={prefs()}>{(p) => <ShellBody core={core} prefs={p()} />}</If>

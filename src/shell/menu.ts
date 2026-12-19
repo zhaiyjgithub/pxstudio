@@ -4,7 +4,7 @@
 import { platform } from "nsh";
 import type { MenuItem } from "nsh/desktop";
 import type { Command, ShellActions } from "./commands";
-import { panelSpecs } from "./panels";
+import { panelSpecs, sidebarSpecs } from "./panels";
 import type { Appearance } from "../store/prefs";
 const item = (c: Command): MenuItem => ({
   label: c.label,
@@ -30,16 +30,18 @@ export function buildMenu(commands: Record<string, Command>, shell: ShellActions
         item(c["view.zoomOut"]),
         item(c["view.fit"]),
         { type: "separator" },
+        ...sidebarSpecs.map((p) => item(c[`sidebar.${p.id}`])),
+        { type: "separator" },
         ...panelSpecs
-          .filter((p) => p.placement !== "center")
+          .filter((p) => p.placement === "bottom")
           .map((p): MenuItem => ({
             label: p.title,
             checked: shell.panelVisible(p.id),
             onSelect: () => shell.togglePanel(p.id),
           })),
         { type: "separator" },
-        item(c["view.rightDock"]),
-        item(c["view.bottomDock"]),
+        item(c["view.sidebar"]),
+        item(c["view.lists"]),
         item(c["view.resetLayout"]),
         { type: "separator" },
         {

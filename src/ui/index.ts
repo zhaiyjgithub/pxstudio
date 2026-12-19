@@ -99,7 +99,6 @@ export {
   ResizablePanelGroup,
   ScrollArea,
   ScrollBar,
-  Select,
   Separator,
   Sheet,
   SheetClose,
@@ -125,14 +124,16 @@ export {
   TooltipContent,
   toast,
 } from "nsh-shadcn";
-export type { SelectItem } from "nsh-shadcn";
 
 // nsh-shadcn at the desktop density, with the app's icons.
 export { Button, IconButton, type ButtonProps, type ButtonVariant, type IconButtonProps } from "./Button";
 export { Input, type InputProps } from "./Input";
+export { Select, type SelectItem, type SelectProps } from "./Select";
 
 // The gap components, on nsh/base.
+export { ActivityBar, type ActivityBarProps, type ActivityItem } from "./ActivityBar";
 export { AppMenuBar, type AppMenuBarProps } from "./AppMenuBar";
+export { Split, SplitPanel, type SplitPanelProps, type SplitProps } from "./Split";
 export * from "./DataTable";
 export * from "./Dock";
 export { TitleBar, type TitleBarProps } from "./TitleBar";
