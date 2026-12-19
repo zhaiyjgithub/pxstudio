@@ -2,6 +2,7 @@
 // the device. Numbers that change while capturing are never animated.
 import { Text, View } from "nsh";
 import type { Core } from "../store/core";
+import { MeasureReadout } from "../features/measure/MeasureReadout";
 import { captureLabel, formatCount, formatRate } from "./format";
 export function StatusBar(props: { core: Core }) {
   const core = props.core;
@@ -36,6 +37,8 @@ export function StatusBar(props: { core: Core }) {
       <If when={(status()?.sampleRate ?? 0) > 0}>
         <Text class="text-xs tabular-nums text-muted-foreground">{formatRate(status()?.sampleRate ?? 0)}</Text>
       </If>
+      {/* Cursor delta and pulse measurements, readable with the Measure panel closed. */}
+      <MeasureReadout core={core} />
       <View class="flex-1" />
       <Text class="text-xs text-muted-foreground">{`${enabled()} channels`}</Text>
       <Text class="text-xs text-muted-foreground">{core.device()?.name ?? "No device"}</Text>

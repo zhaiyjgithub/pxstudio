@@ -149,3 +149,24 @@ test("a saved sidebar is restored, and a panel that no longer exists falls back"
   await stale.waitFor("id:status-bar", { timeout: 150000 });
   expect(stale.accessibility("role:tab[Device]")?.selected).toBe(true);
 }, 180000);
+test("the status bar shows the cursor delta once there are two cursors", async () => {
+  const app = await shell();
+  await app.waitFor("id:status-bar", { timeout: 150000 });
+  const session = await App.session();
+  const capture = await session.capture();
+  if (capture().samples === 0) {
+    await app.press("label:Start Capture");
+    await app.waitUntil(() => capture().samples > 0 && capture().state === "stopped", { timeout: 30000 });
+  }
+  await session.clearCursors();
+  expect(app.count("id:measure-readout")).toBe(0);
+  // Cursors added through the app's own Measure panel reach its realm.
+  await app.press("role:tab[Measure]");
+  await app.waitFor("id:measure:add");
+  await app.press("id:measure:add");
+  await session.zoomFit(false);
+  await app.press("id:measure:add");
+  await app.waitFor("id:measure-readout", { timeout: 5000 });
+  expect(app.texts().some((t) => t.startsWith("Δ "))).toBe(true);
+  await session.clearCursors();
+}, 180000);
