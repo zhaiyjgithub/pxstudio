@@ -41,3 +41,5 @@ The orchestrator folds this file into DESIGN.md.
 - Time is `sample / sampleRate` from the capture status, counted from the first sample (no trigger-relative time). Without a sample rate the rows show samples only.
 - "New cursor" draw-in motion (design 6.4) is the renderer's, not done here.
 - `Waveform.tsx` gained a `y` on `WaveContextMenu` (one additive line, outside this feature's file boundary) so the menu can find the lane under the pointer. No bridge change.
+- A measure point set or cleared in one JS realm reaches another realm only through its next call that returns the view state (`view()` in `exports.rs` sets only the caller's signal; `setMeasurePoint` emits no core event). The app has one realm, so the UI is unaffected. The tests drive the measure point through the app's controls and read it back with a cursor moved onto itself. Same class as the sample-depth note in DESIGN.md.
+- Not seen in a real window: `nsh run` fails to build on this machine (`nsh-testing 0.10.0` does not match `nsh-dev 0.10.1` in the cargo registry, E0004 `TestStep::PressButton`). A light and dark look is still owed.

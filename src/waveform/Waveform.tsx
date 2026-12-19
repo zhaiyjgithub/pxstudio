@@ -33,6 +33,8 @@ export interface WaveContextMenu {
   sample: number;
   /** The cursor under the pointer, or `null`. */
   cursor: number | null;
+  /** The y in the waveform (points). */
+  y: number;
 }
 
 type RendererProps = {
@@ -86,6 +88,7 @@ export function Waveform(props: WaveformProps) {
     props.onContextMenu?.({
       pagePosition: e.pagePosition,
       x: e.position.x,
+      y: e.position.y,
       sample: hit.sample,
       cursor: hit.cursor ?? null,
     });

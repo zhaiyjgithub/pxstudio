@@ -6,6 +6,7 @@
 import { type JSX } from "nsh";
 import type { Core } from "../store/core";
 import { DevicePanel } from "../features/capture/DevicePanel";
+import { MeasurePanel } from "../features/measure/MeasurePanel";
 import { WaveformPanel } from "../features/waveform/WaveformPanel";
 import type { DockAreaLayout, IconName } from "../ui";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui";
@@ -23,7 +24,7 @@ export const panelSpecs: PanelSpec[] = [
   { id: "waveform", title: "Waveform", placement: "center", render: (core) => <WaveformPanel core={core} /> },
   { id: "device", title: "Device", placement: "sidebar", icon: "cpu", render: (core) => <DevicePanel core={core} /> },
   { id: "trigger", title: "Trigger", placement: "sidebar", icon: "flag-triangle-right" },
-  { id: "measure", title: "Measure", placement: "sidebar", icon: "ruler" },
+  { id: "measure", title: "Measure", placement: "sidebar", icon: "ruler", render: (core) => <MeasurePanel core={core} /> },
   { id: "decoders", title: "Decoders", placement: "sidebar", icon: "binary" },
   { id: "search", title: "Search", placement: "sidebar", icon: "search" },
   { id: "protocol", title: "Protocol", placement: "bottom" },
