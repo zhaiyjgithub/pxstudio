@@ -16,7 +16,6 @@ The Trigger sidebar panel (`trigger` in `src/shell/panels.tsx`, icon `flag-trian
 | Change | Motion | Reduced motion |
 |---|---|---|
 | Mode switch (Simple / Advanced / Serial) | nsh-shadcn `Tabs`: the selection fill moves natively; the form below swaps in place | NSH jumps |
-| Enable switch | nsh-shadcn `Switch` thumb slide (its own transition) | NSH skips it |
 | Position slider drag | Follows the pointer; the number field updates without animation | Same |
 | Stage added / removed | No motion: the stage list reflows at once (rows of a data list; nsh/base has no keyed enter/leave) | Same |
 | Condition Select, source Select open / close | `ui/Select` popup transition (fade, scale, 150 ms) | NSH skips it |
@@ -78,6 +77,10 @@ The Trigger sidebar panel (`trigger` in `src/shell/panels.tsx`, icon `flag-trian
 
 - The demo device does not run a logic trigger: its captures report `triggered: false` and no trigger sample, and the "Triggered" phase shows once data arrives. The bridge tests check the configuration round trip, the phase while running and the refusals; a real trigger position needs hardware.
 - The demo's DSO accepts the position, source and slope but not the channel, hold off or noise sensitivity; setting those on the demo returns `configNotSupported` and the panel shows the core's message. `capabilities.dsoFields` lists only what the device reads back (on the demo, `position`), so the panel does not disable by it.
+- There is no enable switch: as in PXTOOL, a simple trigger with no condition is no trigger, and Advanced / Serial are always armed; the panel sends `enabled: true` with each change. "Instant" capture (`mod+shift+r`) ignores the trigger.
+- Core race (not fixed here, outside the bridge): on the demo, a Stop pressed right after a DSO Start (before the first frame) can leave libsigrok's collect thread running, and the capture never ends. It is not caused by the trigger; `tests/trigger.rs` and `Trigger.test.tsx` wait for the first frame before stopping. Worth a core issue: `SigSession::stop_capture` against a collect thread that is still starting.
+- Debug warnings: nsh-shadcn 0.1.3 `Tabs` logs "a signal was written in a component body" twice when it mounts (a window with only `<Tabs value="a">…</Tabs>` repeats it; `Slider` and the panel's own code log none). Same class as the known nsh/base Toolbar/DockArea/MenuBar warnings; worth adding to DESIGN.md's known issues.
+- Not seen in a real window: `nsh run` in this worktree fails to build (`nsh-testing 0.10.0` against `nsh-dev 0.10.1`, E0004 `TestStep::PressButton`, as in the Measure step). Light and dark look, and the Tabs/Slider motion, are to be checked in the main checkout after the merge; everything else is covered headless (`Trigger.test.tsx`).
 - Trigger settings are not part of the session file yet (parity row "needs core"). A bridge change: write `LogicTrigger`/`DsoTrigger` into the session JSON on save and apply it on open.
 - Requests for the orchestrator (files this step may not edit):
   - DESIGN.md: add a "Trigger (P5)" section from this file (bridge surface: `Session.trigger`, `setLogicTrigger`, `setDsoTrigger`, `CaptureStatus.triggerPhase`, the `TriggerChanged` event), and the redesign rows above.

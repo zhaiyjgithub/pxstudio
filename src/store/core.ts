@@ -15,6 +15,7 @@ import {
   type SampleConfig,
   type Session,
   type TraceInfo,
+  type TriggerState,
   type ViewState,
 } from "pxstudio-core";
 export interface Core {
@@ -28,6 +29,8 @@ export interface Core {
   traces: Accessor<TraceInfo[]>;
   viewState: Accessor<ViewState | undefined>;
   decoders: Accessor<DecoderState[]>;
+  /** The trigger settings and what the device allows. */
+  trigger: Accessor<TriggerState | undefined>;
   /** A capture is starting, recording or stopping. */
   running: Accessor<boolean>;
   /** Starts a capture, or stops the running one. */
@@ -47,6 +50,7 @@ export function createCore(): Core {
   const traces = live((s) => s.traces());
   const viewState = live((s) => s.viewState());
   const decoders = live((s) => s.decoders());
+  const trigger = live((s) => s.trigger());
   const running = computed(() => {
     const state = capture()?.()?.state;
     return state === "starting" || state === "recording" || state === "stopping";
@@ -61,6 +65,7 @@ export function createCore(): Core {
     traces: () => traces()?.() ?? [],
     viewState: () => viewState()?.(),
     decoders: () => decoders()?.() ?? [],
+    trigger: () => trigger()?.(),
     running,
     toggleCapture: () => {
       const s = session();

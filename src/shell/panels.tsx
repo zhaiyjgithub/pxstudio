@@ -9,6 +9,7 @@ import { DevicePanel } from "../features/capture/DevicePanel";
 import { DecodersPanel } from "../features/decoder/DecodersPanel";
 import { ProtocolPanel } from "../features/decoder/ProtocolPanel";
 import { MeasurePanel } from "../features/measure/MeasurePanel";
+import { TriggerPanel } from "../features/trigger/TriggerPanel";
 import { WaveformPanel } from "../features/waveform/WaveformPanel";
 import type { DockAreaLayout, IconName } from "../ui";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui";
@@ -25,7 +26,7 @@ export interface PanelSpec {
 export const panelSpecs: PanelSpec[] = [
   { id: "waveform", title: "Waveform", placement: "center", render: (core) => <WaveformPanel core={core} /> },
   { id: "device", title: "Device", placement: "sidebar", icon: "cpu", render: (core) => <DevicePanel core={core} /> },
-  { id: "trigger", title: "Trigger", placement: "sidebar", icon: "flag-triangle-right" },
+  { id: "trigger", title: "Trigger", placement: "sidebar", icon: "flag-triangle-right", render: (core) => <TriggerPanel core={core} /> },
   { id: "measure", title: "Measure", placement: "sidebar", icon: "ruler", render: (core) => <MeasurePanel core={core} /> },
   { id: "decoders", title: "Decoders", placement: "sidebar", icon: "binary", render: (core) => <DecodersPanel core={core} /> },
   { id: "search", title: "Search", placement: "sidebar", icon: "search" },
