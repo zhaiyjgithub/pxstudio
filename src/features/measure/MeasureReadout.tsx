@@ -1,7 +1,7 @@
 // The measurements without the Measure panel open: the distance between the
 // first two cursors in time and the pulse at the measure point, as one line
 // of numbers. It shows nothing while there is nothing to read. Meant for
-// the status bar (see NOTES.md); numbers are never animated.
+// the status bar (DESIGN.md, Measure and cursors); numbers are never animated.
 import { Text, View } from "nsh";
 import type { Core } from "../../store/core";
 import { cursorDeltas, deltaText, pulseRows } from "./format";

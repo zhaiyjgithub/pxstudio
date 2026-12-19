@@ -1,5 +1,5 @@
 // The readout on its own, for tests: the shell places it in the status bar
-// (NOTES.md). The Measure panel beside it drives the measure point, as a
+// (DESIGN.md, Measure and cursors). The Measure panel beside it drives the measure point, as a
 // view change made by another realm (the test) does not reach this one.
 import { mount, View } from "nsh";
 import { Window } from "nsh/desktop";

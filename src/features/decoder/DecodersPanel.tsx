@@ -25,7 +25,7 @@ import type { Core } from "../../store/core";
 import { DecoderEditor } from "./DecoderEditor";
 import { listedDecoder } from "./selection";
 import { type Draft, initialDraft, missingRequired, plain, toSpec, total } from "./spec";
-/** What each decoder was last set up with. The core does not report it back (see NOTES.md). */
+/** What each decoder was last set up with. The core does not report it back (DESIGN.md, Decoders open points). */
 const applied = new Map<string, Draft>();
 function stateBadge(d: DecoderState) {
   if (d.error) return { label: "Error", variant: "destructive" as const };
