@@ -196,6 +196,39 @@ fn demo_capture_decode_save_export_reopen() {
         assert_eq!(states[0].channels, state.channels);
         let again: f64 = states[0].rows.iter().map(|r| r.count).sum();
         assert_eq!(again, total, "decoding again gives the same annotations");
+        // Restored from a session file's JSON onto the current data: it decodes
+        // and reports the saved values.
+        let loaded = api::load_decoders(
+            r#"[{"id":"uart","channel":[{"rx":5}],"options":{"baudrate":"115200","parity":"odd"}}]"#.into(),
+        )
+        .await
+        .expect("load decoders");
+        let restored = loaded[0].instance_id.clone().expect("restored");
+        let states = api::wait_for_decoders(TIMEOUT).await.expect("the restored decoder decodes");
+        let state2 = states.iter().find(|d| d.instance_id == restored).unwrap();
+        assert_eq!(state2.channels, BTreeMap::from([("rx".to_string(), 5)]));
+        assert_eq!(state2.options["baudrate"].as_f64(), Some(115200.0));
+        assert_eq!(state2.options["parity"].as_str(), Some("odd"));
+        assert!(state2.progress >= 1.0, "{state2:?}");
+        api::remove_decoder(restored).await.unwrap();
+        // Restored with a required channel missing, then given it: it decodes
+        // in place.
+        let loaded = api::load_decoders(r#"[{"id":"i2c","channel":[{"sda":0}],"options":{}}]"#.into())
+            .await
+            .expect("load i2c");
+        assert!(loaded[0].missing_channels);
+        let i2c = loaded[0].instance_id.clone().expect("restored");
+        api::update_decoder(
+            i2c.clone(),
+            DecoderSpec { channels: BTreeMap::from([("sda".into(), 0), ("scl".into(), 1)]), ..Default::default() },
+        )
+        .await
+        .expect("assign scl");
+        let states = api::wait_for_decoders(TIMEOUT).await.expect("i2c decodes");
+        let i2c_state = states.iter().find(|d| d.instance_id == i2c).unwrap();
+        assert!(!i2c_state.missing_channels, "{i2c_state:?}");
+        assert!(i2c_state.rows.iter().map(|r| r.count).sum::<f64>() > 0.0, "{i2c_state:?}");
+        api::remove_decoder(i2c).await.unwrap();
         // ---- annotations, paged ----
         let all = api::annotations(AnnotationQuery { instance_id: id.clone(), limit: Some(10_000), ..Default::default() })
             .await

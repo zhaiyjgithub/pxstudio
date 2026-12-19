@@ -387,6 +387,9 @@ void schedule_decode(const std::string &instance_id)
         const int index = find_decoder(instance_id, &trace);
         if (index < 0 || !trace->decoder()->check_required_probes())
             return;
+        // The whole capture, and a decode that runs even when the settings
+        // were committed already (a restored decoder's are).
+        trace->frame_ended();
         trace->decoder()->set_capture_end_flag(true);
         s->rst_decoder(index);
     });
@@ -961,15 +964,18 @@ void update_decoder(rust::Str instance_id, rust::Vec<KeyValue> options,
     const int index = find_decoder(instance, &trace);
     if (index < 0)
         return;
-    if (core().session->have_view_data() && trace->decoder()->check_required_probes()) {
-        // Commits the new settings, drops the old decode and starts again.
+    // Commit first: the state reports the new settings, and the required
+    // channels are checked against them.
+    bool missing = false;
+    trace->apply_options(&missing);
+    pv::SigSession *s = core().session.get();
+    if (s->have_view_data() && !missing) {
+        // Drop the old decode and start again over the whole capture
+        // (PXTOOL's ProtocolDock::OnProtocolSetting). Without data, the next
+        // capture decodes.
+        trace->frame_ended();
         trace->decoder()->set_capture_end_flag(true);
-        core().session->rst_decoder(index);
-    } else {
-        // No data to decode yet (or a required channel is unassigned): commit
-        // now so the state reports the new settings; the capture decodes.
-        bool missing = false;
-        trace->apply_options(&missing);
+        s->rst_decoder(index);
     }
 }
 void remove_decoder(rust::Str instance_id)
