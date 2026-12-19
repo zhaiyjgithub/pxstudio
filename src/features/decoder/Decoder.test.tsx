@@ -1,0 +1,254 @@
+// The Decoders panel and the Protocol list, on the demo device's "protocol"
+// pattern (I²C, UART and SPI traffic). The core is one per process: tests
+// run in order and put back what they change.
+import { expect, open, test } from "nsh/test";
+import { App } from "pxstudio-core";
+// A removal made here is not an event the app's own copy of the decoder list hears (the app is one realm, and its
+// own calls settle its state), so tests remove decoders through the app's buttons, and a leftover from a failed
+// test is removed before the app opens.
+const shell = async () => {
+  try {
+    const session = await App.session();
+    for (const d of (await session.decoders())()) await session.removeDecoder(d.instanceId);
+  } catch {
+    // No core yet: nothing to clean.
+  }
+  return open("../../../App.tsx", { platform: "macos", width: 1280, height: 800 });
+};
+type Session = Awaited<ReturnType<typeof App.session>>;
+const ready = async (app: Awaited<ReturnType<typeof shell>>) => {
+  await app.waitFor("id:status-bar", { timeout: 150000 });
+  const session = await App.session();
+  await app.waitUntil(() => app.accessibility("label:Sample rate")?.disabled === false, { timeout: 10000 });
+  const decoders = await session.decoders();
+  const view = await session.viewState();
+  return { session, decoders, view };
+};
+// A capture of the protocol pattern, and every decoder gone, as a test starts.
+const capture = async (session: Session) => {
+  const config = await session.sampleConfig();
+  const before = config().pattern ?? "";
+  await session.setDemoPattern("protocol");
+  await session.start();
+  await session.waitForCapture();
+  return before;
+};
+const openDecoders = async (app: Awaited<ReturnType<typeof shell>>) => {
+  await app.press("role:tab[Decoders]");
+  await app.waitUntil(() => app.accessibility("role:tab[Decoders]")?.selected === true);
+  await app.waitFor("id:decoder:add");
+};
+const choose = async (app: Awaited<ReturnType<typeof shell>>, name: string) => {
+  await app.press("id:decoder:add");
+  await app.waitFor("role:listbox[Decoder list]");
+  await app.type("Search decoders", name);
+  await app.press(`role:option[${name}]`);
+  await app.waitFor("id:decoder:new");
+};
+test("the Decoders panel starts empty and the add popover lists decoders without C/Py tags", async () => {
+  const app = await shell();
+  await ready(app);
+  await openDecoders(app);
+  await app.waitFor("No decoders");
+  await app.press("id:decoder:add");
+  await app.waitFor("role:listbox[Decoder list]");
+  expect(app.count("role:option")).toBeGreaterThan(5);
+  expect(app.count("role:option[24xx EEPROM]")).toBe(1);
+  expect(app.texts().some((t) => /\((C|Py)\)/.test(t))).toBe(false);
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => app.count("role:listbox[Decoder list]") === 0);
+}, 180000);
+test("typing in the popover filters the list, and a choice opens an inline card", async () => {
+  const app = await shell();
+  await ready(app);
+  await openDecoders(app);
+  await app.press("id:decoder:add");
+  await app.waitFor("role:listbox[Decoder list]");
+  const all = app.count("role:option");
+  await app.type("Search decoders", "uart");
+  await app.waitUntil(() => app.count("role:option") < all);
+  expect(app.count("role:option[UART]")).toBe(1);
+  // The long name matches too.
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => app.count("role:listbox[Decoder list]") === 0);
+  await app.press("id:decoder:add");
+  await app.waitFor("role:listbox[Decoder list]");
+  await app.type("Search decoders", "Asynchronous");
+  await app.waitUntil(() => app.count("role:option[UART]") === 1 && app.count("role:option") < all);
+  await app.press("role:option[UART]");
+  await app.waitFor("id:decoder:new");
+  // The popover closed and nothing modal is open.
+  await app.waitUntil(() => app.count("role:listbox[Decoder list]") === 0);
+  expect(app.dialogs().length).toBe(0);
+  expect(app.texts()).toContain("Universal Asynchronous Receiver/Transmitter");
+  await app.press("id:decoder:new:cancel");
+  await app.waitUntil(() => app.count("id:decoder:new") === 0);
+}, 180000);
+test("a required channel left empty shows inline and keeps Add off", async () => {
+  const app = await shell();
+  await ready(app);
+  await openDecoders(app);
+  await choose(app, "I²C");
+  // The channels named SDA and SCL are suggested.
+  expect(app.enabled("id:decoder:new:add")).toBe(true);
+  expect(app.count("id:decoder:new:missing")).toBe(0);
+  await app.press("id:decoder:new:channel:scl");
+  await app.press("role:option[Not assigned]");
+  await app.waitFor("id:decoder:new:missing");
+  expect(app.texts().some((t) => t.startsWith("Assign") && t.includes("to decode"))).toBe(true);
+  expect(app.enabled("id:decoder:new:add")).toBe(false);
+  expect(app.dialogs().length).toBe(0);
+  await app.press("id:decoder:new:channel:scl");
+  await app.press("role:option[1 · SCL]");
+  await app.waitUntil(() => app.count("id:decoder:new:missing") === 0);
+  expect(app.enabled("id:decoder:new:add")).toBe(true);
+  await app.press("id:decoder:new:cancel");
+}, 180000);
+test("adding a decoder decodes the capture and shows its state; removing it clears the card", async () => {
+  const app = await shell();
+  const { session, decoders } = await ready(app);
+  const pattern = await capture(session);
+  await openDecoders(app);
+  await choose(app, "I²C");
+  await app.press("id:decoder:new:add");
+  await app.waitUntil(() => decoders().length === 1, { timeout: 10000 });
+  await session.waitForDecoders();
+  const id = decoders()[0].instanceId;
+  await app.waitFor(`id:decoder:${id}`);
+  await app.waitUntil(() => app.texts().some((t) => /^\d+ annotations?$/.test(t)), { timeout: 20000 });
+  expect(decoders()[0].name).toBe("I²C");
+  expect(app.texts()).toContain("I²C");
+  expect(decoders()[0].error ?? null).toBeNull();
+  expect(app.count("id:decoder:new")).toBe(0);
+  expect(app.texts()).toContain("1 added");
+  await app.press("label:Remove I²C");
+  await app.waitUntil(() => app.count(`id:decoder:${id}`) === 0);
+  await app.waitFor("No decoders");
+  await session.setDemoPattern(pattern);
+}, 240000);
+test("a decoder that cannot run shows its error on the card", async () => {
+  const app = await shell();
+  const { session, decoders } = await ready(app);
+  const pattern = await capture(session);
+  await openDecoders(app);
+  // UART with no channel: the core reports it as an error of the decoder.
+  const id = await session.addDecoder({ id: "uart_c", channels: {} });
+  await session.waitForDecoders();
+  await app.waitFor(`id:decoder:${id}:error`, { timeout: 10000 });
+  expect(app.texts()).toContain("Error");
+  expect(decoders()[0].error).toBeTruthy();
+  await app.press("label:Remove UART");
+  await app.waitUntil(() => app.count(`id:decoder:${id}`) === 0);
+  await session.setDemoPattern(pattern);
+}, 240000);
+test("the protocol list pages a decoder's annotations and a selected row shows its region", async () => {
+  const app = await shell();
+  const { session, decoders, view } = await ready(app);
+  const pattern = await capture(session);
+  const id = await session.addDecoder({ id: "uart_c", channels: { rx: 5 }, options: { baudrate: 115200 } });
+  await session.waitForDecoders();
+  await app.press("label:Lists");
+  await app.waitFor("role:tab[Protocol]");
+  await app.waitFor("role:grid[Annotations]", { timeout: 10000 });
+  const state = decoders().find((d) => d.instanceId === id)!;
+  const first = state.rows.find((r) => r.count > 0)!;
+  await app.waitFor(`${first.count} annotations`, { timeout: 10000 });
+  expect(app.count("role:columnheader[Annotation]")).toBe(1);
+  const page = await session.annotations({ instanceId: id, row: first.index, limit: 1 });
+  expect(page.total).toBe(first.count);
+  await session.zoomFit(false);
+  const fit = view().samplesPerPixel;
+  await app.waitFor(page.items[0].texts[0]);
+  await app.press(`${page.items[0].texts[0]} >> nth=0`);
+  await app.waitUntil(() => view().samplesPerPixel < fit, { timeout: 5000 });
+  // The other rows are one choice away.
+  const everything = state.rows.reduce((n, r) => n + r.count, 0);
+  await app.press("id:protocol:row");
+  await app.press("role:option[All rows]");
+  await app.waitFor(`${everything} annotations`);
+  await app.press("role:tab[Decoders]");
+  await app.press("label:Remove UART");
+  await app.waitFor("No decoders");
+  await app.press("label:Lists");
+  await session.setDemoPattern(pattern);
+}, 240000);
+test("the list follows the chosen decoder and falls back to its empty state", async () => {
+  const app = await shell();
+  const { session } = await ready(app);
+  const pattern = await capture(session);
+  await app.press("label:Lists");
+  await app.waitFor("role:tab[Protocol]");
+  await app.waitFor("No decoders");
+  await session.addDecoder({ id: "uart_c", channels: { rx: 5 } });
+  await session.addDecoder({ id: "i2c_c", channels: { sda: 0, scl: 1 } });
+  await session.waitForDecoders();
+  await app.waitFor("id:protocol:decoder");
+  await app.press("id:protocol:decoder");
+  await app.press("role:option[I²C]");
+  await app.waitUntil(() => app.texts().some((t) => t.startsWith("I²C: ")), { timeout: 10000 });
+  await app.press("role:tab[Decoders]");
+  await app.press("label:Remove UART");
+  await app.press("label:Remove I²C");
+  await app.waitFor("0 added");
+  expect(app.texts()).toContain("No decoders");
+  await app.press("label:Lists");
+  await session.setDemoPattern(pattern);
+}, 240000);
+test("settings are edited inline and applying re-adds the decoder", async () => {
+  const app = await shell();
+  const { session, decoders } = await ready(app);
+  const pattern = await capture(session);
+  await openDecoders(app);
+  await choose(app, "UART");
+  await app.press("id:decoder:new:channel:rx");
+  await app.press("role:option[5 · UART]");
+  await app.press("id:decoder:new:add");
+  await app.waitUntil(() => decoders().length === 1, { timeout: 10000 });
+  const before = decoders()[0].instanceId;
+  await session.waitForDecoders();
+  await app.press("label:Settings of UART");
+  await app.waitFor(`id:decoder:${before}:edit:editor`);
+  // The settings it was added with are what the editor shows.
+  expect(app.accessibility("label:RX channel")?.value).toBe("5 · UART");
+  await app.press(`id:decoder:${before}:edit:option:parity`);
+  await app.press("role:option[even]");
+  await app.press(`id:decoder:${before}:apply`);
+  await app.waitUntil(() => decoders().length === 1 && decoders()[0].instanceId !== before, { timeout: 10000 });
+  await session.waitForDecoders();
+  expect(decoders()[0].error ?? null).toBeNull();
+  expect(decoders()[0].name).toBe("UART");
+  await app.press("label:Remove UART");
+  await app.waitFor("0 added");
+  await session.setDemoPattern(pattern);
+}, 240000);
+test("a restored decoder with a required channel missing opens its editor on the card, with no modal", async () => {
+  const app = await shell();
+  const { session, decoders } = await ready(app);
+  const pattern = await capture(session);
+  await openDecoders(app);
+  const results = await session.loadDecoders(JSON.stringify([{ id: "i2c", channel: [{ sda: 0 }], options: {} }]));
+  expect(results[0].missingChannels).toBe(true);
+  await app.waitUntil(() => decoders().length === 1, { timeout: 10000 });
+  const before = decoders()[0].instanceId;
+  await app.waitFor(`id:decoder:${before}:state`);
+  expect(app.texts()).toContain("Needs channel");
+  // The editor is open at once, and nothing blocks the window.
+  await app.waitFor(`id:decoder:${before}:edit:editor`);
+  expect(app.dialogs().length).toBe(0);
+  // The channels named like the decoder's are suggested; unassigned, Apply stays off.
+  expect(app.enabled(`id:decoder:${before}:apply`)).toBe(true);
+  await app.press(`id:decoder:${before}:edit:channel:scl`);
+  await app.press("role:option[Not assigned]");
+  await app.waitUntil(() => !app.enabled(`id:decoder:${before}:apply`));
+  await app.press(`id:decoder:${before}:edit:channel:scl`);
+  await app.press("role:option[1 · SCL]");
+  await app.waitUntil(() => app.enabled(`id:decoder:${before}:apply`));
+  await app.press(`id:decoder:${before}:apply`);
+  await app.waitUntil(() => decoders().length === 1 && decoders()[0].instanceId !== before, { timeout: 10000 });
+  await session.waitForDecoders();
+  expect(decoders()[0].missingChannels).toBe(false);
+  await app.waitUntil(() => app.texts().some((t) => /^\d+ annotations?$/.test(t)), { timeout: 20000 });
+  await app.press("label:Remove I²C");
+  await app.waitFor("0 added");
+  await session.setDemoPattern(pattern);
+}, 240000);

@@ -5,13 +5,13 @@ For the orchestrator to fold into DESIGN.md. Code: `src/features/decoder/`.
 ## What it is
 
 - **Decoders panel** (sidebar, `src/features/decoder/DecodersPanel.tsx`): an "Add decoder" popover (a searchable
-  `Command` over `Decoders.list()`), the session's decoders as cards (state, progress, settings, remove), and a
+  `Command` over `Decoders.list()`, by short name, matching the long name too), the session's decoders as cards (state, progress, settings, remove), and a
   draft card while a new decoder is being set up.
 - **Protocol panel** (bottom dock, `src/features/decoder/ProtocolPanel.tsx`): a decoder chooser, a row filter, and
   a `DataTable` of the chosen decoder's annotations paged from Rust (`Session.annotations`). Selecting a row shows
   its samples in the waveform (`Session.showRegion`).
 - The chosen decoder is shared between the two panels (`selection.ts`, a module signal: UI state, not core state).
-  Adding a decoder or pressing a card chooses it for the list.
+  Adding a decoder chooses it for the list; the list has its own decoder chooser.
 
 ## Motion inventory
 
@@ -36,7 +36,7 @@ For the orchestrator to fold into DESIGN.md. Code: `src/features/decoder/`.
 |---|---|---|
 | Decoder options modal that reopened itself while required channels were missing | No modal. A decoder is set up in an inline card: channels (a Select of the device's channels each), options (a control per option kind). The card shows "Assign RX" while a required channel is empty and the Add button stays off. A decoder that arrives without a required channel (a session file) shows a "Needs channel" state with the same editor open | A modal that returns by itself blocks the capture; the missing channel is a state of the decoder, shown where the decoder is |
 | Protocol dock built per-decoder rows with "C/Py" suffixes on names | One list driven by `Session.decoders()`; names are the decoder's name only (the C/Python split is an implementation detail and there is no Python) | The list follows session data; no label for a thing the user cannot choose |
-| Decoder pick from a long menu / dialog list | A searchable `Command` in a popover: type "i2c" to find it; matches the short name, long name and id | Dozens of decoders; typing is faster than scrolling |
+| Decoder pick from a long menu / dialog list | A searchable `Command` in a popover, sorted by short name: type "i2c" to find it; matches the short name, long name and id | Dozens of decoders; typing is faster than scrolling |
 | Protocol list as a Qt table model with a separate row-visibility dialog | `DataTable` paged by `rowCount`/`dataStart`, a row filter `Select` (All rows or one annotation row) and a decoder `Select` | Same data, fewer dialogs; a million annotations scroll as a small table |
 | Click on an annotation row moved the waveform by a custom jump | A selected row calls `Session.showRegion(start, end)` (animated zoom to the annotation) | The core owns the viewport; the UI sends one intent |
 | Decoder settings edited by reopening a dialog | The card's Settings button opens the same editor inline; "Apply" re-adds the decoder with the new values | Settings stay next to the decoder's state |
@@ -56,3 +56,16 @@ For the orchestrator to fold into DESIGN.md. Code: `src/features/decoder/`.
   file export are separate steps).
 - Decoder channel assignment suggests a trace whose name equals the decoder channel's id or name (case
   insensitive); otherwise the channel is left unassigned.
+- The core's names carry an implementation tag ("UART(C)", "Universal ... (C)") and its option descriptions a Chinese
+  gloss ("Baud rate(波特率)"). The panels strip both for display (`plain`, `plainDesc` in `spec.ts`); the decoder is
+  added with its plain name as label. The proper fix is in the core (names without the tag, and a locale for
+  descriptions); the strip then goes.
+- Several decoders share a long name (`spi_c` / `spi_fast_c`, `onewire_c` / `onewire_link_c`), so the add list shows
+  the short name; the long name shows on the new decoder's card.
+- Channel suggestions apply to a restored decoder with a missing channel too, so its editor opens with what the names
+  imply and Apply is one press; the user checks it.
+- Tests: a decoder removed from the test's own `Session` copy is not heard by the app's copy of the list (the app
+  is one realm and settles its own calls), so the tests remove decoders through the card's Remove button and clean
+  leftovers before the app opens.
+- Not covered by a headless test: the look in a real window (light and dark) and the 240 ms `showRegion` animation;
+  the tests check the viewport after it (`samplesPerPixel` shrinks).
