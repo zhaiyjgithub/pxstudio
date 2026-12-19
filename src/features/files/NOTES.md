@@ -118,6 +118,15 @@ PXTOOL reference (DSView repo, `PXTOOL/pv/`): `toolbars/filebar.cpp` (the File m
   the reopen one "… in an effect") without a target; tests without a toast log none, so they come from the
   nsh-shadcn Toaster, not from this feature's code. Not fixed here.
 
+## Full test run (accepted with a caveat)
+
+`nsh test` in this worktree: 112 tests, 103 passed, 8 failed, 1 skipped. Every failure is in
+`src/features/decoder/Decoder.test.tsx` (empty decoder list, "Decoder not found: uart_c"). The same file fails
+9 of 9 on the unmodified base 5f2cd3b in this worktree (checked with the changes stashed). The cause is believed
+to be the shared pxstudio-core cargo target missing `c_decoders` while the parallel p5-trigger-search workflow
+rebuilds the core. The orchestrator reruns the full suite on `nsh-build` after merging. `Shell.tsx` is left
+untouched here; the orchestrator adds the line from request 2 at merge.
+
 ## Open points
 
 - Open has no Browse button until request 1; typing a path is the only way in the Open dialog.
