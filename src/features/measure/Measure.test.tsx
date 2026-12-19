@@ -1,0 +1,168 @@
+// The Measure panel, the context-menu helper and the readout, on the demo
+// device. The core is one per process: tests run in order and put back what
+// they change. `ready` captures once, so there is data.
+//
+// A measure point set or cleared in one realm reaches the other only through
+// a call that returns the view state: the test reads the app's changes back
+// with `fresh` (a cursor moved onto itself), and makes its own changes
+// through the app's controls.
+import { expect, open, test } from "nsh/test";
+import { App } from "pxstudio-core";
+import { cursorDeltas, formatAt, formatMeasurement, formatTime, pulseRows } from "./format";
+const shell = () => open("../../../App.tsx", { platform: "macos", width: 1280, height: 800 });
+type Session = Awaited<ReturnType<typeof App.session>>;
+type Harness = { waitUntil: Awaited<ReturnType<typeof shell>>["waitUntil"] };
+const captured = async (app: Harness, session: Session, start: () => Promise<unknown>) => {
+  const capture = await session.capture();
+  if (capture().samples === 0 || capture().state !== "stopped") {
+    await start();
+    await app.waitUntil(() => capture().samples > 0 && capture().state === "stopped", { timeout: 30000 });
+  }
+  return capture;
+};
+const ready = async (app: Awaited<ReturnType<typeof shell>>) => {
+  await app.waitFor("id:status-bar", { timeout: 150000 });
+  const session = await App.session();
+  // The channels have loaded once the status bar counts them.
+  await app.waitUntil(() => app.texts().some((t) => /^[1-9]\d* channels$/.test(t)), { timeout: 10000 });
+  const capture = await captured(app, session, () => app.press("label:Start Capture"));
+  await session.clearCursors();
+  await session.clearMeasurePoint();
+  await app.press("role:tab[Measure]");
+  await app.waitFor("id:measure:add");
+  return { session, capture, viewState: await session.viewState() };
+};
+const noCursors = "No cursors. Add one here or right-click the waveform.";
+test("times, deltas and measurements are formatted with units", () => {
+  expect(formatTime(1.25e-6)).toBe("1.25 µs");
+  expect(formatTime(80e-6)).toBe("80 µs");
+  expect(formatTime(0)).toBe("0 s");
+  expect(formatTime(2.5e-9)).toBe("2.5 ns");
+  expect(formatTime(3e-12)).toBe("3 ps");
+  expect(formatTime(1.5)).toBe("1.5 s");
+  expect(formatAt(1000, 25e6)).toBe("40 µs");
+  expect(formatAt(1000, 0)).toBe("1000 samples");
+  expect(formatMeasurement({ kind: "duty", value: 50, unit: "%", valid: true })).toBe("50 %");
+  expect(formatMeasurement({ kind: "frequency", value: 12500, unit: "Hz", valid: true })).toBe("12.5 kHz");
+  expect(formatMeasurement({ kind: "width", value: 0, unit: "s", valid: false })).toBe("—");
+  expect(pulseRows([]).map((r) => r.text)).toEqual(["—", "—", "—", "—"]);
+  const deltas = cursorDeltas(
+    [
+      { key: 7, sample: 3000 },
+      { key: 9, sample: 1000 },
+    ],
+    25e6,
+  );
+  expect(deltas).toHaveLength(1);
+  expect(deltas[0]).toMatchObject({ from: 9, to: 7, fromLabel: 2, toLabel: 1, samples: 2000, seconds: 80e-6 });
+  expect(Math.round(deltas[0].hz!)).toBe(12500);
+});
+test("the Measure panel lists the cursors and the distance between them", async () => {
+  const app = await shell();
+  const { session, capture, viewState } = await ready(app);
+  const rate = capture().sampleRate;
+  expect(rate).toBeGreaterThan(0);
+  await app.waitFor(noCursors, { timeout: 5000 });
+  expect(app.accessibility("id:measure:clear")?.disabled).toBe(true);
+  const a = await session.addCursor(1000);
+  const b = await session.addCursor(3000);
+  await app.waitUntil(() => viewState().cursors.length === 2, { timeout: 5000 });
+  await app.waitFor(`id:cursor:${a}`);
+  await app.waitFor(`id:cursor:${b}`);
+  await app.waitFor(formatAt(1000, rate));
+  await app.waitFor(formatAt(3000, rate));
+  const delta = cursorDeltas(viewState().cursors, rate)[0];
+  await app.waitFor(`Δ ${formatTime(delta.seconds!)}`);
+  expect(app.count("id:measure:deltas")).toBe(1);
+  expect(app.count("C1 → C2")).toBe(1);
+  await session.clearCursors();
+}, 180000);
+test("add, jump, remove and clear change the session's cursors", async () => {
+  const app = await shell();
+  const { session, viewState } = await ready(app);
+  await app.press("id:measure:add");
+  await app.waitUntil(() => viewState().cursors.length === 1, { timeout: 5000 });
+  await app.press("id:measure:add");
+  await app.waitUntil(() => viewState().cursors.length === 2, { timeout: 5000 });
+  // Jumping to a cursor puts it inside the visible samples.
+  const first = viewState().cursors[0];
+  await session.showRegion(0, 1000);
+  await app.press("label:Jump to cursor 1");
+  await app.waitUntil(
+    () => {
+      const v = viewState();
+      return first.sample >= v.offsetSamples && first.sample <= v.offsetSamples + v.samplesPerPixel * v.width;
+    },
+    { timeout: 5000 },
+  );
+  await app.press("label:Remove cursor 1");
+  await app.waitUntil(() => viewState().cursors.length === 1, { timeout: 5000 });
+  expect(app.count("label:Remove cursor 2")).toBe(0);
+  await app.press("id:measure:clear");
+  await app.waitUntil(() => viewState().cursors.length === 0, { timeout: 5000 });
+  await app.waitFor(noCursors);
+  await session.zoomFit(false);
+}, 180000);
+test("the pulse card shows the measurements and Clear removes the measure point", async () => {
+  const app = await shell();
+  const { session } = await ready(app);
+  expect(app.count("id:measure:card")).toBe(0);
+  const cursor = await session.addCursor(2000);
+  const fresh = () => session.moveCursor(cursor, 2000);
+  await app.waitFor(`id:cursor:${cursor}`);
+  expect(app.accessibility("label:Measure channel")).not.toBeNull();
+  await app.press("label:Measure pulse at cursor 1");
+  await app.waitFor("id:measure:card");
+  expect((await fresh()).measurePoint).toEqual({ channel: 0, sample: 2000 });
+  const ms = await session.measurements();
+  expect(ms.length).toBeGreaterThan(0);
+  for (const r of pulseRows(ms)) await app.waitFor(r.text, { timeout: 5000 });
+  for (const kind of ["width", "period", "frequency", "duty"]) expect(app.count(`id:measure:${kind}`)).toBe(1);
+  await app.press("id:measure:clear-point");
+  await app.waitUntil(() => app.count("id:measure:card") === 0, { timeout: 5000 });
+  expect((await fresh()).measurePoint ?? null).toBeNull();
+  await session.clearCursors();
+}, 180000);
+test("the measure channel select chooses the channel a cursor measures", async () => {
+  const app = await shell();
+  const { session } = await ready(app);
+  const traces = await session.traces();
+  const cursor = await session.addCursor(500);
+  await app.waitFor("label:Measure pulse at cursor 1");
+  await app.press("id:measure:channel");
+  await app.press(`role:option[${traces()[1].name}]`);
+  await app.press("label:Measure pulse at cursor 1");
+  await app.waitFor("id:measure:card");
+  expect((await session.moveCursor(cursor, 500)).measurePoint?.channel).toBe(1);
+  await app.press("id:measure:clear-point");
+  await app.waitUntil(() => app.count("id:measure:card") === 0, { timeout: 5000 });
+  await session.clearCursors();
+}, 180000);
+test("the readout shows nothing, then the cursor distance and the pulse numbers", async () => {
+  const app = await open("./Readout.main.tsx", { platform: "macos", width: 600, height: 600 });
+  await app.waitFor("id:measure:add", { timeout: 150000 });
+  const session = await App.session();
+  const capture = await captured(app, session, () => session.start());
+  const viewState = await session.viewState();
+  await session.clearCursors();
+  await session.clearMeasurePoint();
+  await app.waitUntil(() => app.count("id:measure:card") === 0, { timeout: 5000 });
+  expect(app.count("id:measure-readout")).toBe(0);
+  const rate = capture().sampleRate;
+  // One cursor is no distance yet.
+  await session.addCursor(1000);
+  await app.waitFor("C1");
+  expect(app.count("id:measure-readout")).toBe(0);
+  await session.addCursor(3000);
+  const delta = cursorDeltas(viewState().cursors, rate)[0];
+  await app.waitFor("id:measure-readout", { timeout: 5000 });
+  expect(app.accessibility("label:Measurements")).not.toBeNull();
+  await app.waitFor(`Δ ${formatTime(delta.seconds!)} · 12.5 kHz`, { timeout: 5000 });
+  await app.press("label:Measure pulse at cursor 1");
+  await app.waitFor("id:measure:card");
+  const ms = await session.measurements();
+  for (const r of pulseRows(ms)) await app.waitFor(`${r.label} ${r.text}`, { timeout: 5000 });
+  await app.press("id:measure:clear-point");
+  await session.clearCursors();
+  await app.waitUntil(() => app.count("id:measure-readout") === 0, { timeout: 5000 });
+}, 180000);

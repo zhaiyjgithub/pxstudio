@@ -2,6 +2,7 @@
 // its lane layout from the traces and decoders, and its context menu.
 import { Menu } from "nsh/desktop";
 import { View } from "nsh";
+import { act } from "../../store/act";
 import type { Core } from "../../store/core";
 import { layoutLanes } from "../../waveform/lanes";
 import { type WaveContextMenu, Waveform } from "../../waveform/Waveform";
@@ -16,6 +17,7 @@ export function WaveformPanel(props: { core: Core }) {
       [
         { label: "Add Cursor Here", onSelect: () => void s.addCursor(e.sample) },
         e.cursor !== null && { label: "Remove Cursor", onSelect: () => void s.removeCursor(e.cursor!) },
+        !!core.viewState()?.measurePoint && { label: "Clear Measure Point", onSelect: () => act(s.clearMeasurePoint()) },
         { type: "separator" },
         { label: "Zoom to Fit", onSelect: () => void s.zoomFit() },
       ],
