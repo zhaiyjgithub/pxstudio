@@ -111,6 +111,10 @@ pub mod ffi {
         sample_rate: u64,
         sample_limit: u64,
         sample_rates: Vec<u64>,
+        /// The sample counts the device can capture, ascending.
+        sample_depths: Vec<u64>,
+        /// The most samples the hardware holds; 0 when unknown.
+        hardware_depth: u64,
         /// `pv::api::WorkMode`.
         work_mode: i32,
         work_modes: Vec<i32>,

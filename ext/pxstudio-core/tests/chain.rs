@@ -50,6 +50,24 @@ fn demo_capture_decode_save_export_reopen() {
         assert_eq!(api::sample_config().await.unwrap().collect_mode, CollectMode::Repeat);
         api::set_collect_mode(CollectMode::Single).await.expect("collect mode");
 
+        // The device's own sample depths: ascending, aligned, within the hardware.
+        let depths = config.sample_depths.clone();
+        assert!(depths.len() >= 2, "{config:?}");
+        // The demo's protocol pattern reports no hardware depth (0), so the
+        // list tops out at the current limit, as PXTOOL does.
+        let top = if config.hardware_depth > 0.0 { config.hardware_depth } else { config.sample_limit };
+        assert!(depths.windows(2).all(|w| w[0] < w[1]), "{depths:?}");
+        for d in &depths {
+            assert!(*d >= 1024.0 && *d <= top, "{d} in {depths:?}");
+            assert!(d % 1024.0 == 0.0 || *d == top, "{d} is not aligned");
+        }
+        let original_limit = config.sample_limit;
+        for d in &depths[..2] {
+            api::set_sample_limit(*d as u64).await.expect("sample limit");
+            assert_eq!(api::sample_config().await.unwrap().sample_limit, *d);
+        }
+        api::set_sample_limit(original_limit as u64).await.expect("restore the limit");
+
         let traces = api::traces().await.unwrap();
         assert_eq!(traces.len(), 16, "{traces:?}");
         assert_eq!(traces[5].name, "UART");

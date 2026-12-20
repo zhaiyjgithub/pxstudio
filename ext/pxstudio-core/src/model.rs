@@ -256,6 +256,10 @@ pub struct SampleConfig {
     pub sample_limit: f64,
     /// The sample rates the device offers, in Hz.
     pub sample_rates: Vec<f64>,
+    /// The sample counts the device can capture, ascending.
+    pub sample_depths: Vec<f64>,
+    /// The most samples the hardware holds; 0 when unknown.
+    pub hardware_depth: f64,
     /// The work mode.
     pub work_mode: WorkMode,
     /// The work modes the device offers.
@@ -274,6 +278,8 @@ impl From<ffi::SampleConfigRaw> for SampleConfig {
             sample_rate: c.sample_rate as f64,
             sample_limit: c.sample_limit as f64,
             sample_rates: c.sample_rates.iter().map(|r| *r as f64).collect(),
+            sample_depths: c.sample_depths.iter().map(|d| *d as f64).collect(),
+            hardware_depth: c.hardware_depth as f64,
             work_mode: WorkMode::from_raw(c.work_mode),
             work_modes: c.work_modes.iter().map(|m| WorkMode::from_raw(*m)).collect(),
             collect_mode: CollectMode::from_raw(c.collect_mode),

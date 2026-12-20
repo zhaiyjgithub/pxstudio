@@ -660,6 +660,67 @@ void stop_capture()
         fail(ErrorCode::DeviceError, "the capture could not stop");
 }
 
+/* The most samples one capture can hold (PXTOOL's SamplingBar
+ * update_sample_count_selector). 0 when the device does not say. */
+static uint64_t hardware_depth(DeviceAgent *dev)
+{
+    uint64_t depth = 0;
+    if (dev->supports_config(SR_CONF_HW_DEPTH) && dev->get_config_uint64(SR_CONF_HW_DEPTH, depth))
+        return depth;
+    return 0;
+}
+
+static bool rle_supported(DeviceAgent *dev)
+{
+    bool rle = false;
+    return dev->get_work_mode() == LOGIC && dev->supports_config(SR_CONF_RLE_SUPPORT) &&
+           dev->get_config_bool(SR_CONF_RLE_SUPPORT, rle) && rle;
+}
+
+/* PXTOOL's SamplingBar::LogicMaxSWDepth64 and AnalogMaxSWDepth. */
+static const uint64_t kLogicMaxSwDepth = 16ull * 1000 * 1000 * 1000;
+static const uint64_t kAnalogMaxSwDepth = 100ull * 1000 * 1000;
+
+/* The sample counts a capture can be set to: PXTOOL's 1-2-5 ladder, counted
+ * in samples (not durations), each aligned up to 1024 samples, ascending. */
+static std::vector<uint64_t> sample_depth_list(DeviceAgent *dev)
+{
+    std::vector<uint64_t> list;
+    if (!dev->have_instance())
+        return list;
+    const int mode = dev->get_work_mode();
+    uint64_t hw = hardware_depth(dev);
+    if (hw == 0)
+        hw = dev->get_sample_limit();
+    uint64_t max = hw;
+    if (mode == LOGIC) {
+        if (rle_supported(dev))
+            max = std::min(hw * 1024, kLogicMaxSwDepth);
+    } else if (mode == DSO) {
+        uint64_t dso = 0;
+        if (dev->supports_config(SR_CONF_MAX_DSO_SAMPLELIMITS) &&
+            dev->get_config_uint64(SR_CONF_MAX_DSO_SAMPLELIMITS, dso) && dso > 0)
+            max = dso;
+    } else {
+        max = std::min(hw, kAnalogMaxSwDepth);
+    }
+    if (max < 1024)
+        return list;
+
+    const uint64_t align = 1023;
+    for (uint64_t decade = 1; decade <= max; decade *= 10) {
+        for (uint64_t m : {1, 2, 5}) {
+            const uint64_t n = std::min(((m * decade) + align) & ~align, max);
+            if (n >= 1024 && n <= max)
+                list.push_back(n);
+        }
+    }
+    list.push_back(max);
+    std::sort(list.begin(), list.end());
+    list.erase(std::unique(list.begin(), list.end()), list.end());
+    return list;
+}
+
 SampleConfigRaw sample_config()
 {
     const pv::api::SampleConfig cfg = core().service->get_sample_config();
@@ -687,6 +748,9 @@ SampleConfigRaw sample_config()
     }
 
     DeviceAgent *dev = core().session->get_device();
+    for (uint64_t n : sample_depth_list(dev))
+        r.sample_depths.push_back(n);
+    r.hardware_depth = dev->have_instance() ? hardware_depth(dev) : 0;
     if (dev->have_instance() && dev->is_demo()) {
         r.pattern = rust::String(dev->get_demo_operation_mode().toStdString());
         if (GVariant *list = config_list(SR_CONF_PATTERN_MODE)) {
@@ -714,6 +778,11 @@ void set_sample_limit(uint64_t limit)
 {
     require_idle();
     check(core().service->set_sample_limit(limit));
+    // Past the hardware depth the device records run-length encoded
+    // (PXTOOL's commit_settings); devices without RLE skip this.
+    DeviceAgent *dev = core().session->get_device();
+    if (rle_supported(dev) && dev->supports_config(SR_CONF_RLE))
+        dev->set_config_bool(SR_CONF_RLE, limit > hardware_depth(dev));
     core().session->on_load_config_end();
 }
 
