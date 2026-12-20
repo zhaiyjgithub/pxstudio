@@ -94,6 +94,19 @@ public:
     inline uint8_t get_acCoupling() const { return _acCoupling; }
     void set_acCoupling(uint8_t coupling);
 
+    /**
+     * The trigger level in mV at the probe input (0 is the channel's zero
+     * volts, as the measurements count them): volts per division times the
+     * probe factor times ten divisions, over the offset counts between the
+     * zero line (hw offset) and the trigger value.
+     */
+    double get_trig_level_mv();
+    /** The levels (mV) the trigger can be set to; the trigger value stays within 6 % to 94.5 % of the screen. */
+    void get_trig_level_range_mv(double &min, double &max);
+    /** Sets the trigger level; false (nothing changed) outside get_trig_level_range_mv. */
+    bool set_trig_level_mv(double level);
+    /** The trigger value for `level`; false when it is out of range. */
+    bool trig_level_value(double level, int &value);
     void set_trig_ratio(double ratio, bool delta_change = true);
     double get_trig_vrate();
     inline int get_trig_value() const { return _trig_value; }

@@ -5,7 +5,7 @@ use futures_executor::block_on;
 use pxstudio_core::{
     api,
     error::PxErrorCode,
-    model::{CaptureState, ChannelConfig, ChannelConfigPatch, Coupling, TraceKind, TracePatch, WorkMode},
+    model::{CaptureState, ChannelConfig, ChannelConfigPatch, Coupling, DsoTrigger, TraceKind, TracePatch, WorkMode},
 };
 const TIMEOUT: u64 = 60_000;
 /// The time the ten divisions span, in seconds.
@@ -105,6 +105,7 @@ fn demo_dso_timebase_and_zoom() {
         }
         api::wait_for_capture(TIMEOUT).await.expect("instant capture ends");
         channel_config_checks().await;
+        trigger_level_checks().await;
         analog_channel_checks().await;
         // analog_channel_checks ends in logic mode.
         let cfg = api::sample_config().await.unwrap();
@@ -225,4 +226,110 @@ async fn analog_channel_checks() {
     assert!(configs().await.is_empty());
     let error = api::set_channel_config(0, ChannelConfigPatch { vdiv_mv: Some(500.0), ..patch() }).await.unwrap_err();
     assert_eq!(error.code, PxErrorCode::InvalidState);
+    let error = api::dso_auto_set(0).await.unwrap_err();
+    assert_eq!(error.code, PxErrorCode::InvalidState, "auto set is an oscilloscope function");
+}
+
+async fn dso_trigger() -> DsoTrigger {
+    api::trigger_state().await.unwrap().dso
+}
+
+/// Waits for the first frame of a running capture.
+async fn wait_for_data() {
+    for _ in 0..100 {
+        if api::capture_status().await.unwrap().have_data {
+            return;
+        }
+        pxstudio_core::core::delay(100).await;
+    }
+    panic!("no data arrived");
+}
+
+/// The trigger level, auto set and the level in a saved file. Ends with the
+/// demo open again in logic mode.
+async fn trigger_level_checks() {
+    // A 1x probe at 500 mV/div: ten divisions are 5 V over the offset counts.
+    api::set_channel_config(0, ChannelConfigPatch { vdiv_mv: Some(500.0), factor: Some(1.0), ..patch() })
+        .await
+        .expect("500 mV, 1x");
+    let cfg = configs().await.into_iter().find(|c| c.index == 0).unwrap();
+    let step = cfg.vdiv_mv * cfg.factor * 10.0 / (cfg.offset_max - cfg.offset_min);
+    let state = dso_trigger().await;
+    assert!(state.level_min < state.level_max, "{state:?}");
+    assert!(state.level >= state.level_min - step && state.level <= state.level_max + step, "{state:?}");
+    // Sending back what was read changes nothing.
+    api::set_dso_trigger(state.clone()).await.expect("the same trigger");
+    assert_eq!(dso_trigger().await, state);
+    // ---- the level round-trips, within one offset count ----
+    let want = if state.level + 300.0 <= state.level_max { state.level + 300.0 } else { state.level - 300.0 };
+    api::set_dso_trigger(DsoTrigger { level: want, ..state.clone() }).await.expect("set the level");
+    let now = dso_trigger().await;
+    assert!((now.level - want).abs() <= step, "{} vs {want}, step {step}", now.level);
+    assert_ne!(now.level, state.level);
+    assert_eq!((now.position, now.source, now.slope, now.channel), (state.position, state.source, state.slope, state.channel));
+    // ---- rejections change nothing, also the other fields of the same call ----
+    for (what, level) in [
+        ("above the range", state.level_max + 10.0 * step),
+        ("below the range", state.level_min - 10.0 * step),
+        ("NaN", f64::NAN),
+        ("infinite", f64::INFINITY),
+    ] {
+        let position = if now.position == 30 { 31 } else { 30 };
+        let error = api::set_dso_trigger(DsoTrigger { level, position, ..now.clone() }).await.unwrap_err();
+        assert!(matches!(error.code, PxErrorCode::InvalidRequest), "{what}: {error:?}");
+        assert_eq!(dso_trigger().await, now, "{what} changed the trigger");
+    }
+    // ---- it follows the volts per division (counts stay, volts scale) ----
+    api::set_channel_config(0, ChannelConfigPatch { vdiv_mv: Some(1000.0), ..patch() }).await.unwrap();
+    let wider = dso_trigger().await;
+    assert!(wider.level_max - wider.level_min > now.level_max - now.level_min, "{wider:?} vs {now:?}");
+    // ---- auto set: refused when stopped ----
+    let error = api::dso_auto_set(0).await.unwrap_err();
+    assert_eq!(error.code, PxErrorCode::CaptureNotStarted, "{error:?}");
+    api::start_capture(false).await.expect("dso capture");
+    wait_for_data().await;
+    // The level changes while the scope runs.
+    let running = dso_trigger().await;
+    let other = if running.level + 200.0 <= running.level_max { running.level + 200.0 } else { running.level - 200.0 };
+    api::set_dso_trigger(DsoTrigger { level: other, ..running.clone() }).await.expect("level while running");
+    assert_ne!(dso_trigger().await.level, running.level);
+    let error = api::dso_auto_set(7).await.unwrap_err();
+    assert_eq!(error.code, PxErrorCode::ChannelNotFound, "{error:?}");
+    api::dso_auto_set(0).await.expect("auto set");
+    assert!(configs().await.iter().any(|c| c.index == 0 && c.auto_set), "the auto set should be running");
+    // It runs for at most 10 s (DsoSignal::AutoTime).
+    let mut ended = false;
+    for _ in 0..300 {
+        let c = configs().await;
+        if !c.iter().any(|c| c.auto_set) {
+            ended = true;
+            break;
+        }
+        pxstudio_core::core::delay(100).await;
+    }
+    assert!(ended, "the auto set did not end");
+    let after = dso_trigger().await;
+    assert!(after.level.is_finite() && after.level >= after.level_min - step && after.level <= after.level_max + step, "{after:?}");
+    let c0 = configs().await.into_iter().find(|c| c.index == 0).unwrap();
+    assert!(c0.vdivs_mv.contains(&c0.vdiv_mv), "{c0:?}");
+    assert!(api::sample_config().await.unwrap().timebases.contains(&api::sample_config().await.unwrap().timebase_ns));
+    api::stop_capture().await.expect("stop");
+    api::wait_for_capture(TIMEOUT).await.expect("dso capture ends");
+    // ---- the level is saved with the file and shown when it is opened ----
+    api::set_dso_trigger(DsoTrigger { level: want, ..dso_trigger().await }).await.expect("set the level again");
+    let saved_level = dso_trigger().await.level;
+    api::start_capture(true).await.expect("instant capture");
+    api::wait_for_capture(TIMEOUT).await.expect("capture ends");
+    let dir = std::env::temp_dir().join(format!("pxstudio-core-dso-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("scope.dsl").to_string_lossy().into_owned();
+    api::save(path.clone(), |_| {}).await.expect("save");
+    api::open_file(path).await.expect("open the saved file");
+    api::wait_for_capture(TIMEOUT).await.expect("the file is read");
+    let file = dso_trigger().await;
+    assert_eq!(file.level, saved_level, "the saved level comes back: {file:?}");
+    let devices = api::devices().await.unwrap();
+    let demo = devices.iter().find(|d| d.name == "Demo Device").expect("demo device");
+    api::open_device(demo.id.clone()).await.expect("back to the demo");
+    let _ = std::fs::remove_dir_all(&dir);
 }

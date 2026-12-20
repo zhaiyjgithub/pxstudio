@@ -357,7 +357,10 @@ impl Session {
     /// Sets the oscilloscope's trigger, also while the scope runs (not in
     /// an instant capture); a setting the
     /// device cannot change rejects with `configNotSupported`
-    /// (`trigger().capabilities.dsoFields` lists what it can).
+    /// (`trigger().capabilities.dsoFields` lists what it can). `level` (mV
+    /// at the probe input of `channel`) is applied when it differs from the
+    /// level read last and must lie within `levelMin` to `levelMax`, else
+    /// `invalidRequest`; every value is checked before one is applied.
     pub async fn set_dso_trigger(this: Instance<Self>, trigger: DsoTrigger) -> Result<(), JsError> {
         let _ = this;
         api::set_dso_trigger(trigger).await?;
@@ -411,6 +414,20 @@ impl Session {
         let _ = this;
         api::set_channel_config(index, patch).await?;
         settle(PROBES_ONLY).await?;
+        Ok(())
+    }
+
+    /// The oscilloscope's auto set, PXTOOL's "Auto" button: while the scope
+    /// runs it steps the volts per division and the time per division and
+    /// sets the trigger level of channel `channel` until the display is
+    /// steady (at most 10 s). `channelConfigs()[i].autoSet` is true while
+    /// it runs. Rejects with `invalidState` outside oscilloscope mode or for
+    /// a channel that is off, `captureNotStarted` when no capture runs,
+    /// `captureInProgress` in an instant capture and `channelNotFound`.
+    pub async fn dso_auto_set(this: Instance<Self>, channel: i32) -> Result<(), JsError> {
+        let _ = this;
+        api::dso_auto_set(channel).await?;
+        settle(Dirty { probes: true, trigger: true, view: true, config: true, ..only(false, false, false, false, false) }).await?;
         Ok(())
     }
 

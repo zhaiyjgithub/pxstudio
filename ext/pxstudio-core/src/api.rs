@@ -140,6 +140,11 @@ pub async fn set_channel_config(index: i32, patch: ChannelConfigPatch) -> Result
     .await
 }
 
+/// Starts the oscilloscope's auto set on `channel`.
+pub async fn dso_auto_set(channel: i32) -> Result<(), PxError> {
+    core::try_call(move || cxx(ffi::dso_auto_set(channel))).await
+}
+
 // ---- traces ----
 
 pub async fn traces() -> Result<Vec<TraceInfo>, PxError> {

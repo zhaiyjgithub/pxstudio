@@ -411,6 +411,72 @@ void DsoSignal::set_trig_ratio(double ratio, bool delta_change)
     session->get_device()->set_config_byte(SR_CONF_TRIGGER_VALUE, _trig_value, _probe, NULL);
 }
 
+namespace {
+/* The span of trigger values the device accepts: set_trig_ratio keeps a
+ * scope's trigger between 6 % and 94.5 % of the screen. */
+const double TrigRatioMin = 0.06;
+const double TrigRatioMax = 0.945;
+}
+
+double DsoSignal::get_trig_level_mv()
+{
+    const double range = _ref_max - _ref_min;
+    if (range <= 0)
+        return 0;
+    const double per_count = (double)_vDial->get_value() * _vDial->get_factor() * DS_CONF_DSO_VDIVS / range;
+    return (get_hw_offset() - _trig_value) * per_count;
+}
+
+void DsoSignal::get_trig_level_range_mv(double &min, double &max)
+{
+    const double range = _ref_max - _ref_min;
+    min = max = 0;
+    if (range <= 0)
+        return;
+    const double per_count = (double)_vDial->get_value() * _vDial->get_factor() * DS_CONF_DSO_VDIVS / range;
+    const bool wide = session->get_device()->is_hardware_logic();
+    const int lo = wide ? (int)_ref_min : (int)ceil(_ref_min + TrigRatioMin * range - 1e-9);
+    const int hi = wide ? (int)_ref_max : (int)floor(_ref_min + TrigRatioMax * range + 1e-9);
+    const int hw_offset = get_hw_offset();
+    // A larger sample value is a lower voltage.
+    min = (hw_offset - hi) * per_count;
+    max = (hw_offset - lo) * per_count;
+}
+
+bool DsoSignal::set_trig_level_mv(double level)
+{
+    int value;
+    if (!trig_level_value(level, value))
+        return false;
+
+    _trig_value = value;
+    _trig_delta = get_trig_vrate() - get_zero_ratio();
+    session->get_device()->set_config_byte(SR_CONF_TRIGGER_VALUE, _trig_value, _probe, NULL);
+    return true;
+}
+
+bool DsoSignal::trig_level_value(double level, int &value)
+{
+    const double range = _ref_max - _ref_min;
+    if (range <= 0 || !std::isfinite(level))
+        return false;
+    const double per_count = (double)_vDial->get_value() * _vDial->get_factor() * DS_CONF_DSO_VDIVS / range;
+    if (per_count <= 0)
+        return false;
+    double lo_mv, hi_mv;
+    get_trig_level_range_mv(lo_mv, hi_mv);
+    // Half a count of slack at the ends: the range itself is made of counts.
+    if (level < lo_mv - per_count / 2 || level > hi_mv + per_count / 2)
+        return false;
+
+    const bool wide = session->get_device()->is_hardware_logic();
+    const int lo = wide ? (int)_ref_min : (int)ceil(_ref_min + TrigRatioMin * range - 1e-9);
+    const int hi = wide ? (int)_ref_max : (int)floor(_ref_min + TrigRatioMax * range + 1e-9);
+    value = (int)lround(get_hw_offset() - level / per_count);
+    value = std::max(lo, std::min(hi, value));
+    return true;
+}
+
 double DsoSignal::get_zero_ratio()
 {
     return value2ratio(_zero_offset);

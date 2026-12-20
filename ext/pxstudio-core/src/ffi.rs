@@ -173,6 +173,8 @@ pub mod ffi {
         /// The probe attenuation, and the ones offered.
         factor: u64,
         factors: Vec<u64>,
+        /// An auto set is running on this channel.
+        auto_set: bool,
     }
 
     #[derive(Debug, Clone)]
@@ -407,6 +409,11 @@ pub mod ffi {
         margin: i32,
         /// Nanoseconds.
         holdoff: u64,
+        /// The level in mV at the probe input of `channel`; `level_min` and
+        /// `level_max` are the levels it can take (read only).
+        level: f64,
+        level_min: f64,
+        level_max: f64,
     }
 
     #[derive(Debug, Clone)]
@@ -489,6 +496,7 @@ pub mod ffi {
             has_factor: bool,
             factor: u64,
         ) -> Result<()>;
+        fn dso_auto_set(channel: i32) -> Result<()>;
 
         // ---- view state ----
         fn view_state() -> ViewRaw;

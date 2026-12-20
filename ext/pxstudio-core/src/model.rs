@@ -401,6 +401,8 @@ pub struct ChannelConfig {
     pub factor: f64,
     /// The attenuations that can be set.
     pub factors: Vec<f64>,
+    /// An auto set (`dsoAutoSet`) is running on the channel.
+    pub auto_set: bool,
 }
 
 impl From<ffi::ChannelConfigRaw> for ChannelConfig {
@@ -418,6 +420,7 @@ impl From<ffi::ChannelConfigRaw> for ChannelConfig {
             couplings: c.couplings.iter().map(|m| Coupling::from_raw(*m)).collect(),
             factor: c.factor as f64,
             factors: c.factors.iter().map(|f| *f as f64).collect(),
+            auto_set: c.auto_set,
         }
     }
 }
@@ -1279,6 +1282,15 @@ pub struct DsoTrigger {
     pub margin: u32,
     /// Hold off time in nanoseconds (0 to 10 s).
     pub holdoff_ns: f64,
+    /// The trigger level in mV at the probe input of `channel` (0 is the
+    /// channel's zero volts). Setting it changes the level of `channel`
+    /// when it differs from the one read last, so sending back what was read
+    /// leaves it. It stays within `levelMin` to `levelMax`.
+    pub level: f64,
+    /// The lowest level `channel` can be set to now (read only).
+    pub level_min: f64,
+    /// The highest level (read only).
+    pub level_max: f64,
 }
 
 /// The device counts hold off in units of 10 ns (PXTOOL sends `slider * unitNs / 10`
@@ -1304,6 +1316,9 @@ impl From<ffi::DsoTriggerRaw> for DsoTrigger {
             channel: t.channel.max(0) as u32,
             margin: t.margin.max(0) as u32,
             holdoff_ns: holdoff_raw_to_ns(t.holdoff),
+            level: t.level,
+            level_min: t.level_min,
+            level_max: t.level_max,
         }
     }
 }
@@ -1320,6 +1335,9 @@ impl DsoTrigger {
         if !self.holdoff_ns.is_finite() || self.holdoff_ns < 0.0 || self.holdoff_ns > HOLDOFF_MAX_NS {
             return Err(PxError::invalid("`holdoffNs` must be from 0 to 10000000000"));
         }
+        if !self.level.is_finite() {
+            return Err(PxError::invalid("`level` must be a number"));
+        }
         Ok(ffi::DsoTriggerRaw {
             position: in_range(self.position, 99, "position")?,
             source: self.source.raw(),
@@ -1327,6 +1345,9 @@ impl DsoTrigger {
             channel: in_range(self.channel, 1, "channel")?,
             margin: in_range(self.margin, 15, "margin")?,
             holdoff: holdoff_ns_to_raw(self.holdoff_ns),
+            level: self.level,
+            level_min: self.level_min,
+            level_max: self.level_max,
         })
     }
 }

@@ -1084,6 +1084,7 @@ rust::Vec<ChannelConfigRaw> channel_configs()
             c.offset_max = static_cast<int32_t>(dso->get_ref_max());
             c.coupling = dso->get_acCoupling();
             c.factor = dso->get_factor();
+            c.auto_set = dso->auto_running();
         } else {
             c.vdiv = analog->get_vdiv();
             c.offset = analog->get_zero_offset();
@@ -1173,6 +1174,28 @@ void set_channel_config(int32_t index, bool has_vdiv, uint64_t vdiv, bool has_of
             fail(ErrorCode::ConfigInvalid, "the device refused the probe factor");
     }
     push(EventKind::ProbesChanged);
+}
+
+/* PXTOOL's "Auto" button: while the scope runs, steps the volts per division, the time per division and the
+ * trigger level toward a steady display (DsoSignal::auto_step, after each frame, until it settles or 10 s). */
+void dso_auto_set(int32_t channel)
+{
+    pv::SigSession *session = core().session.get();
+    DeviceAgent *dev = session->get_device();
+    if (!dev->have_instance() || dev->get_work_mode() != DSO)
+        fail(ErrorCode::InvalidState, "auto set applies in oscilloscope mode");
+    if (!session->is_running_status())
+        fail(ErrorCode::CaptureNotStarted, "auto set needs a running capture");
+    if (session->is_instant())
+        fail(ErrorCode::CaptureInProgress, "an instant capture is running");
+    auto *dso = as_dso(find_signal(channel));
+    if (!dso)
+        fail(ErrorCode::ChannelNotFound, "no oscilloscope channel has the index " + std::to_string(channel));
+    if (!dso->enabled())
+        fail(ErrorCode::InvalidState, "channel " + std::to_string(channel) + " is off");
+    dso->auto_start();
+    push(EventKind::ProbesChanged);
+    push(EventKind::TriggerChanged);
 }
 
 // ===========================================================================
@@ -1826,6 +1849,10 @@ struct DsoCache {
     ds_device_handle device = 0;
     int32_t position = 50, source = 0, slope = 0, channel = 0, margin = 0;
     uint64_t holdoff = 0;
+    // The trigger level in mV; only a saved file brings one (has_level), a
+    // device reports its own.
+    double level = 0;
+    bool has_level = false;
 } g_dso;
 
 int logic_channel_count()
@@ -2094,6 +2121,8 @@ DsoTriggerRaw dso_trigger()
     t.channel = g_dso.channel;
     t.margin = g_dso.margin;
     t.holdoff = g_dso.holdoff;
+    t.level = g_dso.level;
+    t.level_min = t.level_max = 0;
     if (!dev->have_instance() || dev->get_work_mode() != DSO)
         return t;
     // What the device reports; what it does not, the last value set.
@@ -2114,6 +2143,12 @@ DsoTriggerRaw dso_trigger()
         t.source = DSO_TRIGGER_AUTO;
     if (t.slope != DSO_TRIGGER_FALLING)
         t.slope = DSO_TRIGGER_RISING;
+    // The level belongs to the trigger channel. A file that brought one keeps it.
+    if (auto *sig = as_dso(find_signal(t.channel))) {
+        sig->get_trig_level_range_mv(t.level_min, t.level_max);
+        if (!(dev->is_file() && g_dso.has_level))
+            t.level = sig->get_trig_level_mv();
+    }
     return t;
 }
 
@@ -2152,6 +2187,18 @@ void set_dso_trigger(const DsoTriggerRaw &want)
         (want.source == DSO_TRIGGER_CH0A1 && (!b0 || !b1)))
         fail(ErrorCode::InvalidRequest, "disabled channels cannot be used for triggering");
     const DsoTriggerRaw now = dso_trigger();
+    // The level is set only when it differs from the one read, so a client
+    // that sends back what it read (also after switching the channel) leaves
+    // it alone. It is checked with everything else before anything changes.
+    pv::model::DsoSignal *level_signal = nullptr;
+    if (!(want.level == now.level)) {
+        level_signal = as_dso(find_signal(want.channel));
+        if (!level_signal || !level_signal->enabled())
+            fail(ErrorCode::InvalidRequest, "the trigger level needs its channel to be on");
+        int value = 0;
+        if (!level_signal->trig_level_value(want.level, value))
+            fail(ErrorCode::InvalidRequest, "the trigger level is outside what this volts per division allows");
+    }
     auto put = [&](bool changed, const std::function<bool()> &set, const char *what) {
         if (changed && !set())
             fail(ErrorCode::ConfigNotSupported, std::string("the device cannot change the trigger ") + what);
@@ -2162,6 +2209,12 @@ void set_dso_trigger(const DsoTriggerRaw &want)
     put(want.channel != now.channel, [&] { return dev->set_config_byte(SR_CONF_TRIGGER_CHANNEL, want.channel); }, "channel");
     put(want.margin != now.margin, [&] { return dev->set_config_byte(SR_CONF_TRIGGER_MARGIN, want.margin); }, "noise sensitivity");
     put(want.holdoff != now.holdoff, [&] { return dev->set_config_uint64(SR_CONF_TRIGGER_HOLDOFF, want.holdoff); }, "hold off");
+    if (level_signal) {
+        if (!level_signal->set_trig_level_mv(want.level))
+            fail(ErrorCode::ConfigNotSupported, "the device cannot change the trigger level");
+        g_dso.level = want.level;
+        g_dso.has_level = false;
+    }
     g_dso.device = dev->handle();
     g_dso.position = want.position;
     g_dso.source = want.source;
@@ -2283,6 +2336,11 @@ bool dso_from_json(const QJsonObject &o, DsoCache &c)
     c.channel = channel;
     c.margin = margin;
     c.holdoff = static_cast<uint64_t>(holdoff);
+    // A file saved before the level existed has none: the device's stays.
+    if (o["level"].isDouble()) {
+        c.level = o["level"].toDouble();
+        c.has_level = std::isfinite(c.level);
+    }
     return true;
 }
 } // namespace
@@ -2326,6 +2384,7 @@ QJsonObject trigger_to_json()
         o["channel"] = t.channel;
         o["margin"] = t.margin;
         o["holdoff"] = static_cast<double>(t.holdoff);
+        o["level"] = t.level;
         root["dso"] = o;
     } else {
         return QJsonObject();
