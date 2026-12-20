@@ -30,6 +30,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <functional>
 #include <limits>
 #include <shared_mutex>
@@ -2498,6 +2499,102 @@ void trigger_device_opened()
 // Files
 // ===========================================================================
 
+namespace {
+/* PXTOOL asks for options of these formats only (formatRequiresOptions); the
+ * others' options (csv "type", srzip "filename") the core sets itself. */
+bool format_has_user_options(const std::string &id)
+{
+    return id == "analog" || id == "ascii" || id == "bits" || id == "hex" || id == "wav";
+}
+rust::Vec<ExportOptionRaw> format_options(const std::string &id)
+{
+    rust::Vec<ExportOptionRaw> out;
+    if (!format_has_user_options(id))
+        return out;
+    std::string key = id;
+    const sr_output_module *module = sr_output_find(key.data());
+    const sr_option **options = module ? sr_output_options_get(module) : nullptr;
+    for (int i = 0; options && options[i]; i++) {
+        const sr_option *o = options[i];
+        if (!o->id || !o->def)
+            continue;
+        ExportOptionRaw r;
+        r.id = rust::String(o->id);
+        r.name = rust::String(o->name ? o->name : o->id);
+        r.description = rust::String(o->desc ? o->desc : "");
+        r.kind = 3;
+        r.bool_default = false;
+        r.number_default = 0;
+        if (g_variant_is_of_type(o->def, G_VARIANT_TYPE_BOOLEAN)) {
+            r.kind = 0;
+            r.bool_default = g_variant_get_boolean(o->def) != FALSE;
+        } else if (g_variant_is_of_type(o->def, G_VARIANT_TYPE_STRING)) {
+            r.text_default = rust::String(g_variant_get_string(o->def, nullptr));
+            if (o->values) {
+                r.kind = 1;
+                for (const GSList *v = o->values; v; v = v->next)
+                    r.choice_ids.push_back(rust::String(
+                        g_variant_get_string(static_cast<GVariant *>(v->data), nullptr)));
+            }
+        } else if (g_variant_is_of_type(o->def, G_VARIANT_TYPE_DOUBLE)) {
+            r.kind = 2;
+            r.number_default = g_variant_get_double(o->def);
+        } else {
+            r.kind = 2;
+            const char t = *g_variant_get_type_string(o->def);
+            switch (t) {
+            case 'y': r.number_default = g_variant_get_byte(o->def); break;
+            case 'n': r.number_default = g_variant_get_int16(o->def); break;
+            case 'q': r.number_default = g_variant_get_uint16(o->def); break;
+            case 'i': r.number_default = g_variant_get_int32(o->def); break;
+            case 'u': r.number_default = g_variant_get_uint32(o->def); break;
+            case 'x': r.number_default = static_cast<double>(g_variant_get_int64(o->def)); break;
+            case 't': r.number_default = static_cast<double>(g_variant_get_uint64(o->def)); break;
+            default: continue;
+            }
+        }
+        out.push_back(std::move(r));
+    }
+    if (options)
+        sr_output_options_free(options);
+    return out;
+}
+/* `v` as the QVariant the option's type takes, or a refusal. */
+QVariant export_option_value(const std::string &id, const char *type, const ExportOptionValueRaw &v)
+{
+    const std::string name = "option " + id;
+    auto integral = [&](double lo, double hi) {
+        if (v.kind != 2 || !std::isfinite(v.number_value) || v.number_value != std::floor(v.number_value)
+            || v.number_value < lo || v.number_value > hi)
+            fail(ErrorCode::InvalidRequest, name + " takes a whole number in range");
+        return v.number_value;
+    };
+    switch (*type) {
+    case 'b':
+        if (v.kind != 0)
+            fail(ErrorCode::InvalidRequest, name + " takes on or off");
+        return QVariant(v.bool_value);
+    case 's':
+        if (v.kind != 3)
+            fail(ErrorCode::InvalidRequest, name + " takes text");
+        return QVariant(QString::fromUtf8(std::string(v.text_value).c_str()));
+    case 'd':
+        if (v.kind != 2 || !std::isfinite(v.number_value))
+            fail(ErrorCode::InvalidRequest, name + " takes a number");
+        return QVariant(v.number_value);
+    case 'y': return QVariant::fromValue(static_cast<uchar>(integral(0, 255)));
+    case 'n': return QVariant::fromValue(static_cast<qint16>(integral(-32768, 32767)));
+    case 'q': return QVariant::fromValue(static_cast<quint16>(integral(0, 65535)));
+    case 'i': return QVariant(static_cast<int>(integral(-2147483648.0, 2147483647.0)));
+    case 'u': return QVariant::fromValue(static_cast<quint32>(integral(0, 4294967295.0)));
+    case 'x': return QVariant::fromValue(static_cast<qint64>(integral(-9007199254740992.0, 9007199254740992.0)));
+    case 't': return QVariant::fromValue(static_cast<quint64>(integral(0, 9007199254740992.0)));
+    default:
+        fail(ErrorCode::InvalidRequest, name + " has a type that cannot be set");
+    }
+    return QVariant();
+}
+} // namespace
 rust::Vec<ExportFormatRaw> export_formats()
 {
     rust::Vec<ExportFormatRaw> out;
@@ -2509,24 +2606,98 @@ rust::Vec<ExportFormatRaw> export_formats()
             r.extensions.push_back(rust::String(e.toStdString()));
         r.logic = f.supportsLogic || f.acceptsAnyData;
         r.analog = f.supportsAnalog || f.acceptsAnyData;
+        r.options = format_options(f.id.toStdString());
         out.push_back(std::move(r));
     }
     return out;
 }
 
-void store_start(bool save, rust::Str path, rust::Str format)
+void store_start(bool save, rust::Str path, rust::Str format, const ExportRequestRaw &request)
 {
     require_idle();
     if (!core().session->have_view_data())
         fail(ErrorCode::NoData, "there is no captured data");
     if (path.size() == 0)
         fail(ErrorCode::InvalidRequest, "no file name");
-
     auto store = std::make_unique<pv::StoreSession>(core().session.get());
     store->_sessionDataGetter = &core().data_getter;
     if (!save && format.size() > 0)
         store->setSelectedOutputFormatId(QString::fromStdString(std::string(format)));
     store->setOutputFileName(QString::fromStdString(std::string(path)));
+    // What the export is limited to is checked before anything starts.
+    const bool limited = request.has_range || request.has_channels || request.has_original;
+    if (save && (limited || !request.options.empty()))
+        fail(ErrorCode::InvalidRequest, "a session is saved whole");
+    if (limited) {
+        if (!store->IsLogicDataType())
+            fail(ErrorCode::InvalidRequest, "the range, channels and original data are for logic data");
+        auto *logic = static_cast<pv::data::LogicSnapshot *>(
+            core().session->get_snapshot(SR_CHANNEL_LOGIC));
+        const uint64_t total = logic ? logic->get_ring_sample_count() : 0;
+        if (request.has_range) {
+            // A negative end is unset: the range runs from or to the capture's edge.
+            const double a = request.start, b = request.end;
+            if (!std::isfinite(a) || !std::isfinite(b))
+                fail(ErrorCode::InvalidRequest, "Data range error");
+            const bool has_a = a >= 0, has_b = b >= 0;
+            uint64_t lo = has_a ? static_cast<uint64_t>(a) : 0;
+            uint64_t hi = has_b ? static_cast<uint64_t>(b) : 0;
+            if (has_a && has_b && lo > hi)
+                std::swap(lo, hi);
+            if ((has_a && has_b && lo == hi) || (!has_a && has_b && hi == 0))
+                fail(ErrorCode::InvalidRequest, "Data range error");
+            if (lo >= total)
+                fail(ErrorCode::InvalidRequest, "No data in the data range");
+            store->SetDataRange(lo, hi);
+        }
+        if (request.has_channels) {
+            std::set<int> subset;
+            for (int32_t c : request.channels) {
+                if (!logic || !logic->has_data(c))
+                    fail(ErrorCode::InvalidRequest, "channel " + std::to_string(c) + " has no data to export");
+                subset.insert(c);
+            }
+            if (subset.empty())
+                fail(ErrorCode::InvalidRequest, "no channels selected");
+            store->setExportChannels(subset);
+        }
+        if (request.has_original)
+            store->setExportOriginalData(request.original);
+    }
+    if (!request.options.empty()) {
+        if (format.size() == 0)
+            fail(ErrorCode::InvalidRequest, "the format's options need the format named");
+        std::string key(format);
+        const sr_output_module *module = sr_output_find(key.data());
+        if (!module)
+            fail(ErrorCode::InvalidRequest, "unknown export format " + key);
+        const sr_option **definitions = sr_output_options_get(module);
+        try {
+            pv::data::IoOptions options(definitions);
+            for (const ExportOptionValueRaw &v : request.options) {
+                const std::string id(v.id);
+                const sr_option *def = nullptr;
+                for (int i = 0; definitions && definitions[i]; i++)
+                    if (definitions[i]->id && id == definitions[i]->id)
+                        def = definitions[i];
+                if (!def || !format_has_user_options(key))
+                    fail(ErrorCode::InvalidRequest, "the format has no option " + id);
+                options.set(QString::fromStdString(id),
+                            export_option_value(id, g_variant_get_type_string(def->def), v));
+            }
+            store->setSelectedOutputOptions(options);
+        } catch (const std::invalid_argument &e) {
+            if (definitions)
+                sr_output_options_free(definitions);
+            fail(ErrorCode::InvalidRequest, std::string("export option: ") + e.what());
+        } catch (...) {
+            if (definitions)
+                sr_output_options_free(definitions);
+            throw;
+        }
+        if (definitions)
+            sr_output_options_free(definitions);
+    }
     const bool ok = save ? store->save_start() : store->export_start();
     if (!ok) {
         const std::string error = store->error().toStdString();
@@ -2537,6 +2708,15 @@ void store_start(bool save, rust::Str path, rust::Str format)
     core().store_is_save = save;
 }
 
+void store_cancel()
+{
+    if (g_core && g_core->store)
+        g_core->store->cancel();
+}
+bool store_cancelled()
+{
+    return g_core && g_core->store && g_core->store->was_canceled();
+}
 void store_wait()
 {
     if (g_core && g_core->store)

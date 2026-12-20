@@ -957,6 +957,87 @@ impl From<ffi::DecoderLoadRaw> for DecoderLoadResult {
     }
 }
 
+/// How an export option is edited.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum)]
+pub enum ExportOptionKind {
+    /// On or off.
+    #[default]
+    Bool,
+    /// One of `choices`.
+    Choice,
+    /// A number.
+    Number,
+    /// Text.
+    Text,
+}
+
+/// An option of an export format (`sr_option`): the format's own settings,
+/// such as the width of an ASCII export. Only the default of its `kind` is set.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct ExportOption {
+    /// What `ExportOptionValue.id` names.
+    pub id: String,
+    /// The module's name for it.
+    pub name: String,
+    /// A sentence about it.
+    pub description: String,
+    pub kind: ExportOptionKind,
+    pub bool_default: Option<bool>,
+    pub number_default: Option<f64>,
+    /// The default text, or the default choice.
+    pub text_default: Option<String>,
+    /// The values a choice takes.
+    pub choices: Vec<String>,
+}
+
+impl From<ffi::ExportOptionRaw> for ExportOption {
+    fn from(o: ffi::ExportOptionRaw) -> Self {
+        let kind = match o.kind {
+            0 => ExportOptionKind::Bool,
+            1 => ExportOptionKind::Choice,
+            2 => ExportOptionKind::Number,
+            _ => ExportOptionKind::Text,
+        };
+        Self {
+            id: o.id,
+            name: o.name,
+            description: o.description,
+            kind,
+            bool_default: (kind == ExportOptionKind::Bool).then_some(o.bool_default),
+            number_default: (kind == ExportOptionKind::Number).then_some(o.number_default),
+            text_default: matches!(kind, ExportOptionKind::Choice | ExportOptionKind::Text).then_some(o.text_default),
+            choices: o.choice_ids,
+        }
+    }
+}
+
+/// The value of one export option: exactly one field, the one of its kind
+/// (a choice is `textValue`).
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct ExportOptionValue {
+    /// The option's `id`.
+    pub id: String,
+    pub bool_value: Option<bool>,
+    pub number_value: Option<f64>,
+    pub text_value: Option<String>,
+}
+
+impl ExportOptionValue {
+    fn to_raw(&self) -> Result<ffi::ExportOptionValueRaw, PxError> {
+        let set = [self.bool_value.is_some(), self.number_value.is_some(), self.text_value.is_some()];
+        if set.iter().filter(|s| **s).count() != 1 {
+            return Err(PxError::invalid("an export option value has exactly one of boolValue, numberValue and textValue"));
+        }
+        Ok(ffi::ExportOptionValueRaw {
+            id: self.id.clone(),
+            kind: if self.bool_value.is_some() { 0 } else if self.number_value.is_some() { 2 } else { 3 },
+            bool_value: self.bool_value.unwrap_or(false),
+            number_value: self.number_value.unwrap_or(0.0),
+            text_value: self.text_value.clone().unwrap_or_default(),
+        })
+    }
+}
+
 /// A format the session exports to.
 #[derive(Debug, Clone, Default, PartialEq, JsObject)]
 pub struct ExportFormat {
@@ -970,8 +1051,9 @@ pub struct ExportFormat {
     pub logic: bool,
     /// It takes analog data.
     pub analog: bool,
+    /// The format's own options (`ExportOptions.options`); empty for most.
+    pub options: Vec<ExportOption>,
 }
-
 impl From<ffi::ExportFormatRaw> for ExportFormat {
     fn from(f: ffi::ExportFormatRaw) -> Self {
         Self {
@@ -980,6 +1062,7 @@ impl From<ffi::ExportFormatRaw> for ExportFormat {
             extensions: f.extensions,
             logic: f.logic,
             analog: f.analog,
+            options: f.options.into_iter().map(Into::into).collect(),
         }
     }
 }
@@ -991,6 +1074,47 @@ pub struct ExportOptions {
     pub path: String,
     /// The format's id; left out, from the path's extension.
     pub format: Option<String>,
+    /// Logic data only: export from this sample (a cursor). The two ends are
+    /// put in order; either may be left out (from the start, to the end).
+    /// Equal ends are `invalidRequest` ("Data range error"), as is a range
+    /// wholly past the data.
+    pub start_sample: Option<f64>,
+    /// See `startSample`.
+    pub end_sample: Option<f64>,
+    /// Logic data only: the channels to export (left out: all enabled
+    /// ones); each needs captured data.
+    pub channels: Option<Vec<i32>>,
+    /// Logic data only: `true` writes every sample, `false` only the rows
+    /// where the data changes (PXTOOL's original / compressed). Left out:
+    /// the app's saved setting.
+    pub original: Option<bool>,
+    /// Values for the format's own options (`ExportFormat.options`).
+    pub options: Option<Vec<ExportOptionValue>>,
+}
+
+impl ExportOptions {
+    pub(crate) fn request(&self) -> Result<ffi::ExportRequestRaw, PxError> {
+        let end = |v: Option<f64>| match v {
+            None => Ok(-1.0),
+            Some(v) if v.is_finite() && v >= 0.0 => Ok(v),
+            Some(_) => Err(PxError::invalid("a range end is a sample number, 0 or more")),
+        };
+        let (start, stop) = (end(self.start_sample)?, end(self.end_sample)?);
+        let options = match &self.options {
+            Some(list) => list.iter().map(ExportOptionValue::to_raw).collect::<Result<Vec<_>, _>>()?,
+            None => Vec::new(),
+        };
+        Ok(ffi::ExportRequestRaw {
+            has_range: start >= 0.0 || stop >= 0.0,
+            start,
+            end: stop,
+            has_channels: self.channels.is_some(),
+            channels: self.channels.clone().unwrap_or_default(),
+            has_original: self.original.is_some(),
+            original: self.original.unwrap_or(false),
+            options,
+        })
+    }
 }
 
 /// How serious a message is.

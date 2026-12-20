@@ -300,7 +300,7 @@ fn demo_capture_decode_save_export_reopen() {
         let formats = api::export_formats().await.unwrap();
         assert!(formats.iter().any(|f| f.id == "csv"), "{formats:?}");
         let csv = scratch("capture.csv");
-        api::export(ExportOptions { path: csv.to_string_lossy().into_owned(), format: Some("csv".into()) }, |_| {})
+        api::export(ExportOptions { path: csv.to_string_lossy().into_owned(), format: Some("csv".into()), ..Default::default() }, |_| {})
             .await
             .expect("export");
         let text = std::fs::read_to_string(&csv).unwrap();

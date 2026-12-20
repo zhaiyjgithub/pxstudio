@@ -56,6 +56,7 @@ struct DecoderRaw;
 struct AnnotationPageRaw;
 struct DecoderLoadRaw;
 struct ExportFormatRaw;
+struct ExportRequestRaw;
 struct StoreProgressRaw;
 struct DataInfoRaw;
 struct LogicColumnsRaw;
@@ -156,7 +157,9 @@ int64_t search(uint64_t from, bool forward, rust::Str pattern);
 SearchRaw search_all(rust::Str pattern, uint32_t limit);
 // ---- files ----
 rust::Vec<ExportFormatRaw> export_formats();
-void store_start(bool save, rust::Str path, rust::Str format);
+void store_start(bool save, rust::Str path, rust::Str format, const ExportRequestRaw &request);
+void store_cancel();
+bool store_cancelled();
 void store_wait();
 StoreProgressRaw store_progress();
 void store_finish();

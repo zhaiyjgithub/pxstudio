@@ -736,6 +736,15 @@ impl Session {
         api::export(options, progress(on_progress)).await?;
         Ok(())
     }
+
+    /// Stops the running save or export and removes the partly written
+    /// file. Its `save` or `export` call then rejects with the code
+    /// `cancelled`. Does nothing when none runs.
+    pub async fn cancel_transfer(this: Instance<Self>) -> Result<(), JsError> {
+        let _ = this;
+        api::cancel_store().await?;
+        Ok(())
+    }
 }
 
 fn timeout(ms: Option<f64>) -> u64 {

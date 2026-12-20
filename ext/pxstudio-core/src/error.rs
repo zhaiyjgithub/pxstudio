@@ -46,6 +46,8 @@ pub enum PxErrorCode {
     SessionBusy,
     /// The operation is not valid in the session's current state.
     InvalidState,
+    /// The user cancelled a save or export (not a core error code).
+    Cancelled,
 }
 
 impl PxErrorCode {
@@ -98,6 +100,7 @@ impl PxErrorCode {
             InternalError => "internalError",
             SessionBusy => "sessionBusy",
             InvalidState => "invalidState",
+            Cancelled => "cancelled",
         }
     }
 }

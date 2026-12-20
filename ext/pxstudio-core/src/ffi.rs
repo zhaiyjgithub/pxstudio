@@ -311,6 +311,19 @@ pub mod ffi {
         error: String,
     }
 
+    /// An output module's own option (`sr_option`).
+    #[derive(Debug, Clone)]
+    struct ExportOptionRaw {
+        id: String,
+        name: String,
+        description: String,
+        /// 0 bool, 1 choice, 2 number, 3 text.
+        kind: i32,
+        bool_default: bool,
+        number_default: f64,
+        text_default: String,
+        choice_ids: Vec<String>,
+    }
     #[derive(Debug, Clone)]
     struct ExportFormatRaw {
         id: String,
@@ -318,6 +331,29 @@ pub mod ffi {
         extensions: Vec<String>,
         logic: bool,
         analog: bool,
+        options: Vec<ExportOptionRaw>,
+    }
+    /// A value for one export option; the field of its `kind` is read.
+    #[derive(Debug, Clone)]
+    struct ExportOptionValueRaw {
+        id: String,
+        /// 0 bool, 2 number, 3 text (a choice is text).
+        kind: i32,
+        bool_value: bool,
+        number_value: f64,
+        text_value: String,
+    }
+    /// What an export is limited to; the `has_` fields say which are set.
+    #[derive(Debug, Clone)]
+    struct ExportRequestRaw {
+        has_range: bool,
+        start: f64,
+        end: f64,
+        has_channels: bool,
+        channels: Vec<i32>,
+        has_original: bool,
+        original: bool,
+        options: Vec<ExportOptionValueRaw>,
     }
 
     #[derive(Debug, Clone)]
@@ -594,7 +630,11 @@ pub mod ffi {
         fn export_formats() -> Vec<ExportFormatRaw>;
         /// Starts saving (`save`) or exporting; the work runs on a thread
         /// of StoreSession's.
-        fn store_start(save: bool, path: &str, format: &str) -> Result<()>;
+        fn store_start(save: bool, path: &str, format: &str, request: &ExportRequestRaw) -> Result<()>;
+        /// Asks the running save or export to stop; it removes its file.
+        fn store_cancel();
+        /// The save or export stopped because of `store_cancel`.
+        fn store_cancelled() -> bool;
         /// Waits for the save or export (any thread but the core's).
         fn store_wait();
         fn store_progress() -> StoreProgressRaw;

@@ -407,9 +407,10 @@ async fn store(
     save: bool,
     path: String,
     format: String,
+    request: ffi::ExportRequestRaw,
     mut progress: impl FnMut(f64),
 ) -> Result<(), PxError> {
-    core::try_call(move || cxx(ffi::store_start(save, &path, &format))).await?;
+    core::try_call(move || cxx(ffi::store_start(save, &path, &format, &request))).await?;
     let (tx, rx) = futures_channel::oneshot::channel();
     std::thread::spawn(move || {
         ffi::store_wait();
@@ -428,21 +429,34 @@ async fn store(
             }
         }
     }
+    // Before finish: it takes the session away.
+    let cancelled = core::call(ffi::store_cancelled).await?;
     let result = core::try_call(|| cxx(ffi::store_finish())).await;
+    if result.is_ok() && cancelled {
+        return Err(PxError::new(PxErrorCode::Cancelled, "cancelled"));
+    }
     if result.is_ok() {
         progress(1.0);
     }
     result
 }
+/// Asks the running save or export to stop. It resolves with
+/// `PxErrorCode::Cancelled` and the partly written file is removed. Does
+/// nothing when none runs.
+pub async fn cancel_store() -> Result<(), PxError> {
+    core::call(ffi::store_cancel).await
+}
 
 /// Saves the session (data and decoders) to `path` (`.dsl`).
 pub async fn save(path: String, progress: impl FnMut(f64)) -> Result<(), PxError> {
-    store(true, path, String::new(), progress).await
+    let request = ExportOptions::default().request()?;
+    store(true, path, String::new(), request, progress).await
 }
 
 /// Exports the data to `options.path`.
 pub async fn export(options: ExportOptions, progress: impl FnMut(f64)) -> Result<(), PxError> {
-    store(false, options.path, options.format.unwrap_or_default(), progress).await
+    let request = options.request()?;
+    store(false, options.path, options.format.unwrap_or_default(), request, progress).await
 }
 
 // ---- search ----
