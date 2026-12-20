@@ -784,9 +784,64 @@ pub struct Message {
     pub text: String,
 }
 
+/// A file type the open dialog offers.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct PathFilter {
+    /// Its name ("PXStudio data").
+    pub name: String,
+    /// The extensions it matches, without the dot.
+    pub extensions: Vec<String>,
+}
+/// How `App.pickOpenPath` shows the native open dialog.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct PickOpenPathOptions {
+    /// The dialog's title (none: the system's).
+    pub title: Option<String>,
+    /// The label of the confirming button (none: the system's).
+    pub button_label: Option<String>,
+    /// The absolute folder the dialog starts in (none: the system's choice).
+    pub directory: Option<String>,
+    /// The file types offered (none: any).
+    pub filters: Option<Vec<PathFilter>>,
+}
+/// The native dialog for `options`: one file, no folders.
+pub fn open_dialog_from(options: &PickOpenPathOptions) -> nsh_core::file_dialog::OpenDialog {
+    use nsh_core::file_dialog::{FileFilter, OpenDialog};
+    let mut dialog = OpenDialog::files().multiple(false);
+    if let Some(title) = options.title.as_deref().filter(|t| !t.is_empty()) {
+        dialog = dialog.title(title);
+    }
+    if let Some(label) = options.button_label.as_deref().filter(|t| !t.is_empty()) {
+        dialog = dialog.button_label(label);
+    }
+    if let Some(dir) = options.directory.as_deref().filter(|t| !t.is_empty()) {
+        dialog = dialog.directory(dir);
+    }
+    for f in options.filters.iter().flatten() {
+        dialog = dialog.filter(FileFilter::new(f.name.clone(), f.extensions.clone()));
+    }
+    dialog
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn open_dialog_follows_the_options() {
+        let d = open_dialog_from(&PickOpenPathOptions {
+            title: Some("Open File".into()),
+            button_label: Some("Open".into()),
+            directory: Some("/tmp".into()),
+            filters: Some(vec![PathFilter { name: "PXStudio data".into(), extensions: vec!["dsl".into()] }]),
+        });
+        assert_eq!(d.title.as_deref(), Some("Open File"));
+        assert_eq!(d.button_label.as_deref(), Some("Open"));
+        assert_eq!(d.directory.as_deref(), Some(std::path::Path::new("/tmp")));
+        assert_eq!(d.filters.len(), 1);
+        assert_eq!(d.filters[0].name, "PXStudio data");
+        assert!(d.picks_files() && !d.picks_folders());
+        let bare = open_dialog_from(&PickOpenPathOptions::default());
+        assert!(bare.title.is_none() && bare.directory.is_none() && bare.filters.is_empty());
+    }
     #[test]
     fn holdoff_is_in_device_units_of_10_ns() {
         assert_eq!(holdoff_ns_to_raw(1.0e6), 100_000); // 1 ms

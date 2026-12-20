@@ -141,6 +141,17 @@ impl App {
         Ok(Session {})
     }
 
+    /// Shows the system's open dialog for one file and resolves the path
+    /// the user picked, or `null` when cancelled. Rejects with
+    /// `invalidState` when the dialog cannot show.
+    pub async fn pick_open_path(options: Option<PickOpenPathOptions>) -> Result<Option<String>, JsError> {
+        let dialog = open_dialog_from(&options.unwrap_or_default());
+        match pick_paths(dialog).await {
+            Ok(Some(paths)) => Ok(paths.into_iter().next().map(|p| p.to_string_lossy().into_owned())),
+            Ok(None) => Ok(None),
+            Err(text) => Err(PxError::new(crate::error::PxErrorCode::InvalidState, text).into()),
+        }
+    }
     /// The formats the session exports to.
     pub async fn export_formats() -> Result<Vec<ExportFormat>, JsError> {
         Ok(api::export_formats().await?)
