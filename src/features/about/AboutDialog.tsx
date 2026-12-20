@@ -15,6 +15,7 @@ import {
   Separator,
 } from "../../ui";
 import type { About } from "./about";
+import { copying } from "./copying";
 export const links = {
   website: "https://www.dreamsourcelab.com",
   github: "https://github.com/DreamSourceLab/DSView",
@@ -95,12 +96,14 @@ export function AboutDialog(props: { about: About }) {
             </Text>
             <Text class="text-sm">
               It is distributed in the hope that it will be useful, but without any warranty; without even the
-              implied warranty of merchantability or fitness for a particular purpose. The full text is in the COPYING
-              file that comes with the source.
+              implied warranty of merchantability or fitness for a particular purpose. The full text follows.
             </Text>
             <View class="items-start">
               <Link about={about} url={links.gpl} label="GNU General Public License, version 3" />
             </View>
+            <Scroll class="h-48 rounded-md border border-border p-2" contentClass="pr-2" accessibilityLabel="License text">
+              <Text class="text-xs">{copying}</Text>
+            </Scroll>
             <FieldDescription label="Built on libsigrok and libsigrokdecode (GPL), NSH, nsh-shadcn (MIT) and Lucide icons (ISC)." />
         </Scroll>
         <DialogFooter>

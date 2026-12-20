@@ -25,7 +25,7 @@ The About dialog (`src/features/about/`), opened by Help > About PXStudio. PXTOO
 | Architecture | not done | No accessor in NSH or the bridge; a core accessor would give it. |
 | Website, GitHub, copyright, special thanks | done | The same texts and addresses as PXTOOL; links go through `openUrl`. |
 | Changelogs | not done | PXTOOL reads `NEWS25` / `NEWS31`; this repo has none. |
-| License | done | GPL version 3 or later notice, link to the license, and the libraries built on. The full COPYING text is not bundled: the app cannot read repo files. |
+| License | done | GPL version 3 or later notice, link to the license, and the libraries built on. The full COPYING text is embedded (`copying.ts`, copied from COPYING) and shown in a scroll area. |
 
 ## Open points
 

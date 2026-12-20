@@ -19,6 +19,7 @@ test("the dialog shows the version, build, system and license", async () => {
   await app.waitFor("TestOS 1.2");
   await app.waitFor("Special thanks");
   expect(app.texts().some((t) => t.includes("GNU General"))).toBe(true);
+  expect(app.texts().some((t) => t.includes("TERMS AND CONDITIONS"))).toBe(true);
 }, 180000);
 test("a link opens its address", async () => {
   const app = await fixture();
