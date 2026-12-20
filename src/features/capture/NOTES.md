@@ -20,3 +20,31 @@ None. The sample depth `Select` only changes its list of items; it adds no overl
 - The RLE flag and stream-mode depth could not be exercised: the demo device has neither.
 ### Requests for the orchestrator
 - DESIGN.md: record the redesign row above and that `SampleConfig` has `sampleDepths` and `hardwareDepth`.
+
+## Item 3: device options from the driver's SR_CONF description
+### Motion inventory
+None. The Options group lists rows in place (no overlay, transition or animation). Choice options use the existing `Select` popup; the number and bool rows change in place. Reduced motion changes nothing.
+### Redesigns
+| PXTOOL UI | Redesign | Reason |
+| --- | --- | --- |
+| A modal "Device Options" dialog with a form built from the driver's keys, opened from the toolbar | An "Options" group in the Device panel, always visible beside the channels. | Options are settings the user returns to while capturing and checking channels; a modal hides the traces and the panel. The core returns one plain list with a `kind` per option, so the UI renders a `Switch`, `Select` or `NumberInput` without knowing driver keys. |
+| Each key has its own widget class chosen by `SR_CONF_*` | One list of typed data (`Bool`, `Choice`, `Number`) with ranges, units and choices; the UI knows no keys. | New drivers or keys need no UI change. |
+| Options apply on a dialog Apply, and a failed set is silent | Each change is applied at once and a refusal shows as a toast through `act`. | Same behaviour as the sampling bar controls. |
+### Parity
+| PXTOOL function (`DeviceOptions` binding) | Status | Note |
+| --- | --- | --- |
+| `SR_CONF_VTH` (double, 0 to 5 V, step 0.1) | done | Demo has it (test affordance). |
+| `SR_CONF_CLOCK_EDGE`, `RLE`, `RLE_SUPPORT`, `CLOCK_TYPE`, `TRIGGER_OUT`, `INSTANT`, `PWM0_EN`, `PWM1_EN` (bool) | done | Demo has `CLOCK_EDGE` (test affordance); others need hardware. |
+| `SR_CONF_MAX_HEIGHT`, `MAX_HEIGHT_VALUE`, `BUFFERSIZE`, `ZERO`, `STREAM`, `TEST`, `STATUS` (choice from a GVariant list) | done | Demo has `MAX_HEIGHT`; others need hardware. A choice's id is the string itself, or the number in decimal. |
+| `OPERATION_MODE`, `BUFFER_OPTIONS`, `THRESHOLD`, `FILTER`, `EX_TRIGGER_MATCH` (choice from an `sr_list_item` list) | done, needs hardware | Ids are the item id as a decimal string. The code path has no demo coverage. |
+| `BANDWIDTH_LIMIT` (only while `SR_CONF_BANDWIDTH` is on) | done, needs hardware | |
+| `PWM0/1_FREQ` (0 to 1 MHz), `PWM0/1_DUTY` (0 to 100 %), `STREAM_BUFF` (1 to 128 GB), `CAPTURE_RATIO` (int, 0 to 100 %) | done, needs hardware | `CAPTURE_RATIO` is written in the device's own integer type. |
+| `SAMPLERATE`, `TIMEBASE`, `PROBE_*`, `TRIGGER_SOURCE` | not listed here | The sampling bar, the oscilloscope step and the trigger panel own them. |
+| `PATTERN_MODE` | not listed here | The Device panel keeps its "Demo pattern" Select. |
+| Option labels translated through `LangResource` | not done | Labels are the driver's English names; the i18n step can map them. |
+### Open points
+- Option ids come from a table in `bridge.cpp` (`kOptSpecs`), because `sr_config_info` has no id string. Keys not in the table are skipped, not an error.
+- Choices from GVariant lists use the printed value as id and label; a list of tuples (such as timebase) would need its own label, which is why those keys stay with their owners.
+- An option is `locked` when the device is a file.
+### Requests for the orchestrator
+- DESIGN.md: record the redesign rows above and that `Session` has `deviceOptions` and `setDeviceOption(id, value)`, with the `DeviceOption` shape.
