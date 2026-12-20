@@ -125,6 +125,28 @@ pub mod ffi {
         patterns: Vec<String>,
     }
 
+    /// One device option (`SR_CONF_DEVICE_OPTIONS`).
+    #[derive(Debug, Clone)]
+    struct DeviceOptionRaw {
+        id: String,
+        key: i32,
+        label: String,
+        /// 0 bool, 1 choice, 2 number.
+        kind: i32,
+        bool_value: bool,
+        number_value: f64,
+        choice_value: String,
+        choice_ids: Vec<String>,
+        choice_labels: Vec<String>,
+        has_range: bool,
+        min: f64,
+        max: f64,
+        step: f64,
+        decimals: i32,
+        unit: String,
+        locked: bool,
+    }
+
     #[derive(Debug, Clone)]
     struct TraceRaw {
         index: i32,
@@ -414,6 +436,9 @@ pub mod ffi {
         fn set_work_mode(mode: i32) -> Result<()>;
         fn set_collect_mode(mode: i32) -> Result<()>;
         fn set_demo_pattern(pattern: &str) -> Result<()>;
+        // ---- device options ----
+        fn list_device_options() -> Vec<DeviceOptionRaw>;
+        fn set_device_option(id: &str, given: i32, bool_value: bool, number_value: f64, choice_value: &str) -> Result<()>;
 
         // ---- traces ----
         fn traces() -> Vec<TraceRaw>;

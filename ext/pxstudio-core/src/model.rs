@@ -1273,3 +1273,92 @@ pub struct TriggerState {
     pub logic: LogicTrigger,
     pub dso: DsoTrigger,
 }
+
+/// How a device option is edited.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum)]
+pub enum DeviceOptionKind {
+    /// On or off (`boolValue`).
+    #[default]
+    Bool,
+    /// One of `choices` (`choiceValue`).
+    Choice,
+    /// A number within `min` to `max` (`numberValue`).
+    Number,
+}
+
+/// One entry of a choice option.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct DeviceOptionChoice {
+    /// What `setDeviceOption` takes.
+    pub id: String,
+    /// What to show.
+    pub label: String,
+}
+
+/// A setting the device's driver lists (`SR_CONF_DEVICE_OPTIONS`). Only the
+/// value field of its `kind` is set.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct DeviceOption {
+    /// A stable name, e.g. `vth` or `clock_edge`.
+    pub id: String,
+    /// The driver's `SR_CONF_*` key.
+    pub key: i32,
+    /// The driver's name for the option.
+    pub label: String,
+    pub kind: DeviceOptionKind,
+    pub bool_value: Option<bool>,
+    pub number_value: Option<f64>,
+    /// The id of the current choice.
+    pub choice_value: Option<String>,
+    pub choices: Vec<DeviceOptionChoice>,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub step: Option<f64>,
+    /// Digits after the point to show a number with.
+    pub decimals: i32,
+    /// The number's unit; empty for none.
+    pub unit: String,
+    /// The option cannot change (a file's options).
+    pub locked: bool,
+}
+
+impl From<ffi::DeviceOptionRaw> for DeviceOption {
+    fn from(o: ffi::DeviceOptionRaw) -> Self {
+        let kind = match o.kind {
+            0 => DeviceOptionKind::Bool,
+            1 => DeviceOptionKind::Choice,
+            _ => DeviceOptionKind::Number,
+        };
+        let choices = o
+            .choice_ids
+            .into_iter()
+            .zip(o.choice_labels)
+            .map(|(id, label)| DeviceOptionChoice { id, label })
+            .collect();
+        Self {
+            id: o.id,
+            key: o.key,
+            label: o.label,
+            kind,
+            bool_value: (kind == DeviceOptionKind::Bool).then_some(o.bool_value),
+            number_value: (kind == DeviceOptionKind::Number).then_some(o.number_value),
+            choice_value: (kind == DeviceOptionKind::Choice).then_some(o.choice_value),
+            choices,
+            min: (o.has_range).then_some(o.min),
+            max: (o.has_range).then_some(o.max),
+            step: (o.has_range).then_some(o.step),
+            decimals: o.decimals,
+            unit: o.unit,
+            locked: o.locked,
+        }
+    }
+}
+
+/// The value `setDeviceOption` takes: exactly one field, the one of the
+/// option's `kind`.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct DeviceOptionValue {
+    pub bool_value: Option<bool>,
+    pub number_value: Option<f64>,
+    pub choice_value: Option<String>,
+}
