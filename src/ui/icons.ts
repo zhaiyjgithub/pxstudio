@@ -50,6 +50,7 @@ import {
   Pause,
   Pin,
   Play,
+  Plug,
   Plus,
   Redo2,
   Repeat,
@@ -128,6 +129,8 @@ export const icons = {
   pause: Pause,
   pin: Pin,
   play: Play,
+  /** The MCP server. */
+  plug: Plug,
   plus: Plus,
   "redo-2": Redo2,
   repeat: Repeat,

@@ -10,6 +10,7 @@ import { DecodersPanel } from "../features/decoder/DecodersPanel";
 import { ProtocolPanel } from "../features/decoder/ProtocolPanel";
 import { LogPanel } from "../features/log/LogPanel";
 import { MeasurePanel } from "../features/measure/MeasurePanel";
+import { McpPanel } from "../features/mcp/McpPanel";
 import { SearchPanel } from "../features/search/SearchPanel";
 import { TriggerPanel } from "../features/trigger/TriggerPanel";
 import { WaveformPanel } from "../features/waveform/WaveformPanel";
@@ -32,6 +33,7 @@ export const panelSpecs: PanelSpec[] = [
   { id: "measure", title: "Measure", placement: "sidebar", icon: "ruler", render: (core) => <MeasurePanel core={core} /> },
   { id: "decoders", title: "Decoders", placement: "sidebar", icon: "binary", render: (core) => <DecodersPanel core={core} /> },
   { id: "search", title: "Search", placement: "sidebar", icon: "search", render: (core) => <SearchPanel core={core} /> },
+  { id: "mcp", title: "MCP", placement: "sidebar", icon: "plug", render: () => <McpPanel /> },
   { id: "protocol", title: "Protocol", placement: "bottom", render: (core) => <ProtocolPanel core={core} /> },
   { id: "log", title: "Log", placement: "bottom", render: (core) => <LogPanel core={core} /> },
 ];

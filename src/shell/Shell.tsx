@@ -19,7 +19,9 @@ import {
 } from "../ui";
 import { CaptureControls } from "../features/capture/CaptureControls";
 import { FilesHost } from "../features/files/FilesHost";
+import { AboutHost } from "../features/about/AboutHost";
 import { logOf } from "../features/log/log";
+import { SettingsHost } from "../features/settings/SettingsHost";
 import { createCore, type Core } from "../store/core";
 import {
   type Appearance,
@@ -197,17 +199,20 @@ function ShellBody(props: { core: Core; prefs: Prefs }) {
         <ActivityBar
           label="Sidebar panels"
           testID="activity-bar"
-          items={sidebarSpecs.map((p, i) => ({
+          items={sidebarSpecs.map((p) => ({
             id: p.id,
             label: p.title,
             icon: p.icon!,
-            shortcut: shortcutLabel(`mod+alt+${i + 1}`),
+            shortcut: shortcutLabel(commands[`sidebar.${p.id}`].shortcut),
           }))}
           active={sidePanel()}
           onActiveChange={showSidebar}
         />
       </View>
       <StatusBar core={core} />
+      {/* The dialogs the Settings and About commands show. */}
+      <SettingsHost core={core} commands={commands} shell={actions} />
+      <AboutHost core={core} />
     </View>
   );
 }
