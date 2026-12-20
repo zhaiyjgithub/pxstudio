@@ -650,6 +650,20 @@ No number here changes at the sample rate; hit times are shown as text and never
 - Mixed patterns (an edge and a level together) search backwards with the level checked one sample before the edge's sample, as PXTOOL's core does; forwards it is checked at the edge's sample. The panel does not hide this; it matters only for patterns that mix both kinds.
 - Search runs for as long as one pass over the capture takes and cannot be cancelled (a large capture with a pattern that never matches). A cancel needs an interruptible `pattern_search`.
 
+## Parity decisions (P5)
+
+The full PXTOOL → PXStudio parity matrix (147 rows, behaviour differences B1–B11, gap classes and a suggested order) is `docs/parity-matrix.md`, rebuilt from both code bases at 5a9aa64. Decisions taken with the user on its behaviour differences:
+
+| Item | PXTOOL | Decision | Status |
+|---|---|---|---|
+| B4 file names | `<device>-<la/osc/daq>-<yyMMdd-hhmmss>` from libsigrok's lower-case acronyms and the capture's time (`storesession.cpp:2023-2100`) | Follow PXTOOL: lower-case `la`, `osc`, `daq`, and the capture's time, so existing files sort the same | To do (`src/features/files/names.ts`) |
+| B5 shortcuts | F1 start, F2 stop, F3/F4 previous/next cursor, F5/F6 previous/next tab, F7 jump to zero, F8/F9/F10 zoom in/out/fit, Ctrl+H add cursor, Ctrl+G measure, Ctrl+F search, Delete removes the active cursor (`appconfig.h:149-168`) | Keep PXTOOL's meaning of F1–F10 and its other keys. Find Next / Find Previous move from F3 / Shift+F3 to ⌘G / ⇧⌘G (Ctrl elsewhere), the platform's find keys. PXStudio's own keys (⌘R, ⌘+/−/0, ⌘B, ⌘J, ⌥⌘1…5) stay as extra keys | To do, with the waveform-interaction batch |
+| B6 collect mode names | Single, Repetitive, Loop | Single, Repeat, Loop ("Rolling" described something else) | To do (`src/features/capture/options.ts`) |
+| B3 repeat interval | 0.1 s on the demo device and in stream mode; asked otherwise | Match PXTOOL | To do, next bridge batch |
+| B7 time text | `+1.250us` | Keep PXStudio's `1.25 µs` (four significant digits, unit with a space): a deliberate redesign; copied numbers differ | Recorded |
+| B8 trackpad zoom | Each event zooms a full 1.5× step | Keep PXStudio's proportional zoom (one step per three lines or 100 points): smoother on a trackpad, the same per mouse notch | Recorded |
+| B1 DSO zoom | Zoom steps the timebase | A bug in PXStudio (`ViewState::zoom` has no `hori_knob`); fixed with the oscilloscope bridge batch | To do |
+
 ## Bridge surface (P2)
 
 `pxstudio-core` exports plain data and events, not dialog- or dock-shaped calls, so the backlog's
