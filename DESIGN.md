@@ -82,6 +82,18 @@ when its screen is built.
 | Options apply on a dialog Apply, and a failed set is silent | Each change is applied at once and a refusal shows as a toast through `act`. | Same behaviour as the sampling bar controls. |
 | `session.trigger` written by `TriggerDock::get_session`: an object shaped like the dock's widgets (`advTriggerMode`, `triggerPos`, `stageTriggerValue0<i>`, `serialTrigger*`) | The core writes its own `pxstudioTrigger` object under the same `session` entry: `{version: 1, logic: {enabled, position, mode, simple, stages[], serialStart, serialStop, serialClock, serialData, serialChannel, serialBits}}` or `{version: 1, dso: {position, source, slope, channel, margin, holdoff}}`, for the current work mode only | One shape (`LogicTriggerRaw` / `DsoTriggerRaw`) for the bridge, the model and the file. A different key means PXTOOL never misreads it, and PXStudio ignores PXTOOL's object. |
 | A file's trigger panel said "A file has no trigger." | "The trigger saved with this file, read-only." | A file now carries a trigger; the form shows it locked. |
+| A "Display options" dialog with OK and Cancel | One dialog whose changes apply and are saved as you make them | Preferences with an immediate effect (appearance) need no commit step; one rule for both tabs. |
+| A table whose shortcut cell is edited by double click, with a modal warning on a duplicate | A list of commands, each with a keystroke field (Enter applies) and the refusal shown under the field | No modal for a typo; the refusal says why (not a keystroke, kept by the system, used by another command). |
+| Qt style themes (atom, ayu, cards …) | Appearance: System, Light, Dark | The app is themed by the NSH tokens; View > Appearance stays and writes the same key. |
+| Shortcuts are F-keys by default (F1 start, F8 zoom in …) | The app's `mod+…` shortcuts stay the defaults; every command can be rebound | PXTOOL's defaults are not adopted: they collide with the platform's (F11, macOS function keys). Reset restores the app's own. |
+| A plain-text log with a Level combo (Error, Warning, Info, Debug, Verbose) | A table (time, level, message) with a level Select ("All messages", "Warnings and errors", "Errors only") | Rows can be filtered, selected and copied; the levels are the ones the core reports. |
+| Search with Exact, Previous, Next and a match counter | Filter as you type | A narrowed list shows every match at once; stepping through matches in a long text is not needed. |
+| Time as a log-file prefix | Arrival time of each message (`HH:MM:SS`) | The core's messages carry no time; the panel stamps them as they arrive. |
+| Group boxes "Web Console" and "Connect AI Tool" | A status row, an Enable switch with Restart and Web Console buttons, then one row per tool with its command and a Copy button | One column in the sidebar's width; each control says why it is off (an Alert explains it once). |
+| The server starts on its own | An Enable switch, off | The server is local network access; the user decides. Needs core to do anything. |
+| The server is named `pxtool` in the commands | `pxstudio` | The product name. |
+| A dialog with rich text, HTML links and a changelog | A dialog with labelled rows (version, system, website, GitHub, copyright), thanks and a License section in a scroll area | Links are buttons with names a screen reader reads; the license is part of the dialog. |
+| The platform About | A custom dialog, not the `about` menu role | The role shows the native panel, which cannot show the license text or links. The menu has Help > About PXStudio on every platform (macOS also keeps its own app menu entry, which shows the native panel with the version). |
 
 ## Design system (P3)
 
@@ -797,6 +809,168 @@ fails as its knock-on, because the demo is left in oscilloscope mode.
 binaries pass; `nsh test` 156 tests: 153 passed, 2 failed (the two above),
 1 skipped. No seam between the items was found.
 
+## Settings, log, MCP and about (P5, step 9)
+
+Shortcut defaults: this step kept the app's `mod+…` defaults; parity decision B5 (F1–F10 with PXTOOL's meaning, Find on ⌘G) is applied in the waveform-interaction step. Every command can already be rebound in Settings > Keyboard.
+
+### Settings
+
+The Settings dialog (`src/features/settings/`), opened by File > Settings… (`Mod+,`). PXTOOL reference:
+`pv/dialogs/applicationpardlg.cpp` (Display options), `shortcutdlg.cpp`, `pv/config/appconfig.h`.
+
+### Motion inventory
+
+| Change | Motion | Reduced motion |
+| --- | --- | --- |
+| Dialog opening and closing | nsh-shadcn's Dialog (fade and scale) | NSH skips it |
+| General / Keyboard tab switch | NSH's Tabs indicator slide | NSH jumps |
+| Appearance choice | The theme switches at once (`setColorScheme`); the ToggleGroup's selected fill changes with `motionClass.state` | No transition |
+| Shortcut refused | The row shows its message under the field: no motion | Same |
+| Filtering the shortcut list | No motion: rows are added and removed | Same |
+
+### Redesigns
+
+| PXTOOL UI | Redesign | Reason |
+| --- | --- | --- |
+| A "Display options" dialog with OK and Cancel | One dialog whose changes apply and are saved as you make them | Preferences with an immediate effect (appearance) need no commit step; one rule for both tabs. |
+| A table whose shortcut cell is edited by double click, with a modal warning on a duplicate | A list of commands, each with a keystroke field (Enter applies) and the refusal shown under the field | No modal for a typo; the refusal says why (not a keystroke, kept by the system, used by another command). |
+| Qt style themes (atom, ayu, cards …) | Appearance: System, Light, Dark | The app is themed by the NSH tokens; View > Appearance stays and writes the same key. |
+| Shortcuts are F-keys by default (F1 start, F8 zoom in …) | The app's `mod+…` shortcuts stay the defaults; every command can be rebound | PXTOOL's defaults are not adopted: they collide with the platform's (F11, macOS function keys). Reset restores the app's own. |
+
+### Parity
+
+| PXTOOL function | Status | Note |
+| --- | --- | --- |
+| Appearance / style | redesigned | System, Light, Dark; saved in `pxstudio.appearance.v1` (prefs.ts) as before; View > Appearance stays. |
+| Keyboard shortcuts: edit, duplicate warning, reset defaults | done | Per command; saved in `pxstudio.settings.v1` as `{ shortcuts: { [commandId]: keys } }`; `""` is "no shortcut", as PXTOOL's empty cell. Reset one and Reset all. Menu items, toolbar hints and the activity bar follow. |
+| Shortcut recording by pressing the keys | not done | NSH has no raw key event for a field; the field takes the keymap's spelling (`mod+shift+k`, `f5`) and shows the platform's label (`⇧⌘K`). |
+| Language | not done | The app has no i18n resources (`nsh/i18n`); add the choice when they exist. |
+| Font size | not done | The density is fixed by tokens (`src/ui/density.ts`). |
+| Profile in bar (`displayProfileInBar`) | not done | The app has no equivalent bar. |
+| Quick scroll, abort data (`originalData`), auto scroll to latest data, trigger position in the middle | needs core | Options of the capture and the view in the core; the bridge has no accessor. |
+| `warnofMultiTrig`, `signalHeightMultiple`, `triggersVisible`, `transDecoderDlg` | needs core | Same, or owned by the trigger, decoder and waveform features. |
+| Log options (`ableSaveLog`, `appendLogMode`, `logLevel`) | needs core | See the Log notes. |
+| Window geometry, dock state | done elsewhere | The shell keeps the layout and the sidebar (`prefs.ts`). |
+
+### Open points
+
+- The Settings item is in File on every platform, with `Mod+,`. NSH builds the macOS app menu itself and takes no custom item there; if a later NSH lets the app add one, move it.
+- Decision for the orchestrator: whether to adopt PXTOOL's F-key defaults for users coming from PXTOOL; they can set them now in Keyboard.
+- Reserved keystrokes (`mod+q`, `alt+f4` …) are refused by a short list in `settings.ts`; the keymap refuses the same ones when binding.
+
+### Log
+
+The bottom Log panel (`src/features/log/`). PXTOOL reference: `pv/dock/logdock.cpp`, `logsearch.cpp`.
+
+### Motion inventory
+
+| Change | Motion | Reduced motion |
+| --- | --- | --- |
+| A message arrives | No motion: a row appears in a virtualized table that changes as fast as the core reports | Same |
+| Level select opening | The Select popup (`src/ui/Select.tsx`, nsh-shadcn's 150 ms popup) | NSH skips it |
+| Clear, search typing | No motion: the list changes at once | Same |
+| Clear button disabling | `motionClass.state` color change from the Button | Button's own `motion-reduce` |
+
+### Redesigns
+
+| PXTOOL UI | Redesign | Reason |
+| --- | --- | --- |
+| A plain-text log with a Level combo (Error, Warning, Info, Debug, Verbose) | A table (time, level, message) with a level Select ("All messages", "Warnings and errors", "Errors only") | Rows can be filtered, selected and copied; the levels are the ones the core reports. |
+| Search with Exact, Previous, Next and a match counter | Filter as you type | A narrowed list shows every match at once; stepping through matches in a long text is not needed. |
+| Time as a log-file prefix | Arrival time of each message (`HH:MM:SS`) | The core's messages carry no time; the panel stamps them as they arrive. |
+
+### Parity
+
+| PXTOOL function | Status | Note |
+| --- | --- | --- |
+| Show the core's messages | done | `Core.messages()` (the last 100); the panel keeps its own buffer of 1000, made when the shell mounts, so it holds messages from the start, shown or not. |
+| Level filter | redesigned | Error, Warning, Info (the core's levels), threshold semantics as PXTOOL's combo. Saved in Storage `pxstudio.log.v1`. |
+| Debug and Verbose levels | needs core | The core reports only info, warning and error. |
+| Search | redesigned | Filter as you type, case-insensitive. |
+| Exact match, previous / next match, match counter | not done | Replaced by the filter. |
+| Clear | done | Clears the panel's buffer only: the core has no clear, so `Core.messages()` keeps its list. |
+| Time stamps | redesigned | Arrival time in the panel. |
+| Save log to a file, append mode (`ableSaveLog`, `appendLogMode`) | needs core | The log is the core's (`pv/log.cpp`); the bridge exposes no log file option. |
+| Toasts for messages | done | The shell already shows them (`showMessages`). |
+
+### Open points
+
+- Requests for the orchestrator: levels Debug and Verbose, a timestamp and a clear in `App.messages`, and the log-file options in the bridge.
+- The Fixture replaces `messages` with a signal the test adds to; the real core emits messages only from device events a test cannot cause on demand.
+
+### MCP
+
+The MCP sidebar panel (`src/features/mcp/`). PXTOOL reference: `pv/dock/mcpcontroldock.cpp`, `pv/api/mcp_transport.cpp`,
+`docs/superpowers/specs/2026-06-15-pxtool-mcp-design.md` (DSView repo).
+
+PXTOOL runs an MCP server in the app (HTTP on `127.0.0.1:10110`, JSON-RPC, protocol `2025-03-26`) with tools for
+devices, capture, analyzers and export. The bridge has no server, so this panel shows what needs none and says
+what is missing. Nothing fakes a running server.
+
+### Motion inventory
+
+| Change | Motion | Reduced motion |
+| --- | --- | --- |
+| Copy pressed | The button's icon and label change to a check and "Copied" for 1.5 s: no animation, a state change | Same |
+| Status badge | No motion: it never changes until the core has a server | Same |
+| Panel shown | The sidebar's own show and hide (shell) | Shell's |
+
+### Redesigns
+
+| PXTOOL UI | Redesign | Reason |
+| --- | --- | --- |
+| Group boxes "Web Console" and "Connect AI Tool" | A status row, an Enable switch with Restart and Web Console buttons, then one row per tool with its command and a Copy button | One column in the sidebar's width; each control says why it is off (an Alert explains it once). |
+| The server starts on its own | An Enable switch, off | The server is local network access; the user decides. Needs core to do anything. |
+| The server is named `pxtool` in the commands | `pxstudio` | The product name. |
+
+### Parity
+
+| PXTOOL function | Status | Note |
+| --- | --- | --- |
+| Server start, stop, restart, status | needs core | The panel shows "Not available"; Enable, Restart and Open Web Console are disabled. |
+| Web Console (`http://127.0.0.1:10110/`) | needs core | The address is shown in text; the button is off. |
+| Token and default off | needs core | PXTOOL has no token; the NSH design asks the server to be off by default and to take a token. |
+| Connect commands for Claude Code, Codex, OpenCode | done | With a Copy button (`Clipboard.writeText`); "Copied" shows for 1.5 s; a failed write toasts an error. |
+| MCP tools (devices, capture, analyzers, export) | needs core | They belong to the server. |
+
+### Open points
+
+- Requests for the orchestrator: an MCP server API on the core (start, stop, status, port, token, the tools) that the panel can read as `McpStatus` (`mcp.ts` already has the running and stopped states).
+
+### About
+
+The About dialog (`src/features/about/`), opened by Help > About PXStudio. PXTOOL reference: `pv/dialogs/about.cpp`.
+
+### Motion inventory
+
+| Change | Motion | Reduced motion |
+| --- | --- | --- |
+| Dialog opening and closing | nsh-shadcn's Dialog (fade and scale) | NSH skips it |
+| A link pressed | The link Button's press settle | Button's own `motion-reduce` |
+
+### Redesigns
+
+| PXTOOL UI | Redesign | Reason |
+| --- | --- | --- |
+| A dialog with rich text, HTML links and a changelog | A dialog with labelled rows (version, system, website, GitHub, copyright), thanks and a License section in a scroll area | Links are buttons with names a screen reader reads; the license is part of the dialog. |
+| The platform About | A custom dialog, not the `about` menu role | The role shows the native panel, which cannot show the license text or links. The menu has Help > About PXStudio on every platform (macOS also keeps its own app menu entry, which shows the native panel with the version). |
+
+### Parity
+
+| PXTOOL function | Status | Note |
+| --- | --- | --- |
+| Name, version, build | done | `appInfo()` (nsh.json: 1.0.0, build 1); a "Development" badge in dev builds. |
+| Operating system | done | `platform.os` and `platform.version`. PXTOOL shows the CPU architecture instead. |
+| Architecture | not done | No accessor in NSH or the bridge; a core accessor would give it. |
+| Website, GitHub, copyright, special thanks | done | The same texts and addresses as PXTOOL; links go through `openUrl`. |
+| Changelogs | not done | PXTOOL reads `NEWS25` / `NEWS31`; this repo has none. |
+| License | done | GPL version 3 or later notice, link to the license, and the libraries built on. The full COPYING text is embedded (`copying.ts`, copied from COPYING) and shown in a scroll area. |
+
+### Open points
+
+- `openUrl` needs no capability while `nsh.json` declares none; if capabilities are added later, allow `https`.
+- Request for the orchestrator: a version and architecture accessor on the core (`App.version()`), and a NEWS file to show.
+
 ## Parity decisions (P5)
 
 The full PXTOOL → PXStudio parity matrix (147 rows, behaviour differences B1–B11, gap classes and a suggested order) is `docs/parity-matrix.md`, rebuilt from both code bases at 5a9aa64. Decisions taken with the user on its behaviour differences:
@@ -810,6 +984,12 @@ The full PXTOOL → PXStudio parity matrix (147 rows, behaviour differences B1�
 | B7 time text | `+1.250us` | Keep PXStudio's `1.25 µs` (four significant digits, unit with a space): a deliberate redesign; copied numbers differ | Recorded |
 | B8 trackpad zoom | Each event zooms a full 1.5× step | Keep PXStudio's proportional zoom (one step per three lines or 100 points): smoother on a trackpad, the same per mouse notch | Recorded |
 | B1 DSO zoom | Zoom steps the timebase | A bug in PXStudio (`ViewState::zoom` has no `hori_knob`); fixed with the oscilloscope bridge batch | To do |
+
+## Development notes (parallel worktrees)
+
+- Every checkout of the repo builds into one shared cargo target per crate (`~/.cargo/targets/pxstudio-*-7c96004d`): the `~/.cargo/bin` cargo is a fork that ignores `CARGO_TARGET_DIR`. A core rebuild in one worktree breaks another's tests (C decoder plugins missing).
+- Isolate a worktree with the stock rustup cargo first on PATH and its own target: `export PATH="$HOME/.rustup/toolchains/stable-aarch64-apple-darwin/bin:$HOME/.cargo/bin:$PATH"; export CARGO_TARGET_DIR="$HOME/.cargo-targets/<worktree>"`. With this, `nsh run` also builds where it failed before (E0004).
+- Never reuse another checkout's target directory: `ext/pxstudio-core` bakes the development lib and resource paths in at compile time (`env!("PXSTUDIO_DEV_LIB_DIR")`, `PXSTUDIO_DEV_RESOURCE_DIR` in `src/paths.rs`). A build from a removed worktree points at its deleted `core/resources`, and the demo device starts without its defaults (1 MHz, 1 M, `random`), which fails a dozen tests.
 
 ## Bridge surface (P2)
 

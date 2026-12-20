@@ -1,6 +1,6 @@
 // The About controller: whether the dialog is up, and what it shows about the
 // app. One per core (`aboutOf`). The app's own version comes from `appInfo()`;
-// the architecture and a changelog are not available (see NOTES.md).
+// the architecture and a changelog are not available (see DESIGN.md, About).
 import { appInfo, openUrl, platform, signal, type Accessor } from "nsh";
 import type { Core } from "../../store/core";
 /** What the dialog reads outside the controller; tests replace it. */

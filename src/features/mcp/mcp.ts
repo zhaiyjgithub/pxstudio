@@ -2,7 +2,7 @@
 // AI tools use to control captures and decoders. The bridge to the core has no
 // such server, so there is nothing to start, stop or show the status of: this
 // reports "not available" with its reason, and offers what needs no server, the
-// commands that connect a tool to it. The rest is a request to the core (NOTES.md).
+// commands that connect a tool to it. The rest is a request to the core (DESIGN.md, MCP).
 import { Clipboard, signal, type Accessor } from "nsh";
 /** PXTOOL's port. */
 export const port = 10110;
