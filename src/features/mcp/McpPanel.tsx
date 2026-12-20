@@ -70,9 +70,9 @@ export function McpPanel() {
                   onPress={() => void mcp.copy(c()).then((ok) => ok || toast.error("The command could not be copied."))}
                 />
               </View>
-              <Text selectable class="text-xs text-muted-foreground">
-                {c().command}
-              </Text>
+              <View selectable>
+                <Text class="text-xs text-muted-foreground">{c().command}</Text>
+              </View>
             </View>
           )}
         </Each>
