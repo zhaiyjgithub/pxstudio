@@ -31,6 +31,7 @@
 #include <memory>
 #include <mutex>
 #include <functional>
+#include <limits>
 #include <shared_mutex>
 #include <stdexcept>
 #include <string>
@@ -456,6 +457,84 @@ pv::model::Signal *find_signal(int32_t index)
     return nullptr;
 }
 
+/* The time per division an oscilloscope offers (ns), longest first:
+ * PXTOOL's 1-2-5 ladder from SR_CONF_MAX_TIMEBASE down to MIN_TIMEBASE. */
+std::vector<uint64_t> timebase_list(DeviceAgent *dev)
+{
+    std::vector<uint64_t> list;
+    if (!dev->have_instance() || dev->get_work_mode() != DSO)
+        return list;
+    uint64_t max = 0;
+    uint64_t min = SR_NS(10);
+    dev->get_config_uint64(SR_CONF_MAX_TIMEBASE, max);
+    dev->get_config_uint64(SR_CONF_MIN_TIMEBASE, min);
+    if (max == 0 || min == 0 || min > max)
+        return list;
+    for (uint64_t decade = 1; decade <= max; decade *= 10)
+        for (uint64_t m : {1, 2, 5}) {
+            const uint64_t t = m * decade;
+            if (t >= min && t <= max)
+                list.push_back(t);
+        }
+    list.push_back(max);
+    list.push_back(min);
+    std::sort(list.begin(), list.end(), std::greater<uint64_t>());
+    list.erase(std::unique(list.begin(), list.end()), list.end());
+    return list;
+}
+/* PXTOOL's SamplingBar::commit_hori_res: the sample rate follows the time
+ * per division (the sample limit spread over the ten divisions, capped by
+ * the device's DSO rate shared across the enabled channels), then the
+ * timebase itself. Without data the new rate is applied at once. */
+bool commit_timebase(uint64_t ns)
+{
+    pv::SigSession *s = core().session.get();
+    DeviceAgent *dev = s->get_device();
+    const uint64_t limit = dev->get_sample_limit();
+    uint64_t max_rate = std::numeric_limits<uint64_t>::max();
+    if (dev->supports_config(SR_CONF_MAX_DSO_SAMPLERATE) &&
+        !dev->get_config_uint64(SR_CONF_MAX_DSO_SAMPLERATE, max_rate))
+        return false;
+    uint64_t rate = (uint64_t)(limit * (double)SR_SEC(1) / ((double)ns * DS_CONF_DSO_HDIVS));
+    const int channels = s->get_ch_num(SR_CHANNEL_DSO) ? s->get_ch_num(SR_CHANNEL_DSO) : 1;
+    if (max_rate != std::numeric_limits<uint64_t>::max())
+        rate = std::min(rate, max_rate / channels);
+    if (rate == 0)
+        rate = 1;
+    if (!dev->set_config_uint64(SR_CONF_SAMPLERATE, rate))
+        return false;
+    if (!dev->set_config_uint64(SR_CONF_TIMEBASE, ns))
+        return false;
+    if (!s->have_view_data())
+        s->apply_samplerate();
+    s->broadcast_msg(DSV_MSG_DEVICE_DURATION_UPDATED);
+    return true;
+}
+/* ViewState::hori_knob: dir > 0 is a longer time per division, dir < 0 a
+ * shorter one. The new timebase in ns, or -1 at the end of the list. */
+double step_timebase(int dir)
+{
+    DeviceAgent *dev = core().session->get_device();
+    const std::vector<uint64_t> list = timebase_list(dev);
+    if (list.empty() || dir == 0)
+        return -1;
+    const uint64_t now = dev->get_time_base();
+    size_t at = 0;
+    for (size_t i = 0; i < list.size(); i++)
+        if (list[i] >= now)
+            at = i; // the nearest entry not shorter than the current one
+    if (dir > 0) {
+        if (at == 0)
+            return -1;
+        at--;
+    } else {
+        if (at + 1 >= list.size())
+            return -1;
+        at++;
+    }
+    return commit_timebase(list[at]) ? (double)list[at] : -1;
+}
+
 } // namespace
 
 // ===========================================================================
@@ -493,6 +572,8 @@ void init_core(const CoreOptions &options)
 
     pv::model::ViewState *vs = c->session->view_state();
     vs->set_width(1000);
+    // The oscilloscope zooms by stepping the time per division.
+    vs->hori_knob = [](int dir) { return step_timebase(dir); };
     // Every change, whoever makes it, reaches the renderer's mirror at once
     // (core_view_published), then the pump through the event.
     vs->on_changed = []() {
@@ -778,6 +859,9 @@ SampleConfigRaw sample_config()
     for (uint64_t n : sample_depth_list(dev))
         r.sample_depths.push_back(n);
     r.hardware_depth = dev->have_instance() ? hardware_depth(dev) : 0;
+    for (uint64_t t : timebase_list(dev))
+        r.timebases.push_back(t);
+    r.timebase_ns = r.timebases.empty() ? 0 : dev->get_time_base();
     if (dev->have_instance() && dev->is_demo()) {
         r.pattern = rust::String(dev->get_demo_operation_mode().toStdString());
         if (GVariant *list = config_list(SR_CONF_PATTERN_MODE)) {
@@ -813,6 +897,24 @@ void set_sample_limit(uint64_t limit)
     core().session->on_load_config_end();
 }
 
+void set_timebase(uint64_t ns)
+{
+    pv::SigSession *s = core().session.get();
+    DeviceAgent *dev = s->get_device();
+    if (!dev->have_instance() || dev->get_work_mode() != DSO)
+        fail(ErrorCode::InvalidState, "the time per division is an oscilloscope setting");
+    if (s->is_running_status() && s->is_instant())
+        fail(ErrorCode::CaptureInProgress, "an instant capture is running");
+    const std::vector<uint64_t> list = timebase_list(dev);
+    if (std::find(list.begin(), list.end(), ns) == list.end())
+        fail(ErrorCode::InvalidRequest, "the device has no such time per division");
+    if (!commit_timebase(ns))
+        fail(ErrorCode::ConfigInvalid, "the device refused the time per division");
+    // PXTOOL's View::timebase_changed.
+    s->view_state()->update_scale_offset();
+    push(EventKind::ViewChanged);
+    push(EventKind::CoreMessage, DSV_MSG_DEVICE_DURATION_UPDATED);
+}
 void set_work_mode(int32_t mode)
 {
     require_idle();

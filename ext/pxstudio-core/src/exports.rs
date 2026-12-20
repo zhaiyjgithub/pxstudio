@@ -279,6 +279,16 @@ impl Session {
         Ok(())
     }
 
+    /// Sets the oscilloscope's time per division in ns (one of
+    /// `sampleConfig().timebases`); the sample rate and the view follow.
+    /// Rejected outside DSO mode, during an instant capture and for a value
+    /// the device does not offer.
+    pub async fn set_timebase(this: Instance<Self>, ns: f64) -> Result<(), JsError> {
+        let _ = this;
+        api::set_timebase(sample_arg(ns, "ns")?).await?;
+        settle(only(false, true, false, true, false)).await?;
+        Ok(())
+    }
     /// Switches the device's work mode.
     pub async fn set_work_mode(this: Instance<Self>, mode: WorkMode) -> Result<(), JsError> {
         let _ = this;

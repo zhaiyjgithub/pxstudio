@@ -260,6 +260,11 @@ pub struct SampleConfig {
     pub sample_depths: Vec<f64>,
     /// The most samples the hardware holds; 0 when unknown.
     pub hardware_depth: f64,
+    /// The oscilloscope's time per division in ns; 0 outside DSO mode.
+    pub timebase_ns: f64,
+    /// The times per division the oscilloscope offers in ns, longest first;
+    /// empty outside DSO mode.
+    pub timebases: Vec<f64>,
     /// The work mode.
     pub work_mode: WorkMode,
     /// The work modes the device offers.
@@ -280,6 +285,8 @@ impl From<ffi::SampleConfigRaw> for SampleConfig {
             sample_rates: c.sample_rates.iter().map(|r| *r as f64).collect(),
             sample_depths: c.sample_depths.iter().map(|d| *d as f64).collect(),
             hardware_depth: c.hardware_depth as f64,
+            timebase_ns: c.timebase_ns as f64,
+            timebases: c.timebases.iter().map(|t| *t as f64).collect(),
             work_mode: WorkMode::from_raw(c.work_mode),
             work_modes: c.work_modes.iter().map(|m| WorkMode::from_raw(*m)).collect(),
             collect_mode: CollectMode::from_raw(c.collect_mode),

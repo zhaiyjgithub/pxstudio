@@ -115,6 +115,10 @@ pub mod ffi {
         sample_depths: Vec<u64>,
         /// The most samples the hardware holds; 0 when unknown.
         hardware_depth: u64,
+        /// The time per division in ns (oscilloscope; 0 otherwise).
+        timebase_ns: u64,
+        /// The times per division the oscilloscope offers, longest first, in ns.
+        timebases: Vec<u64>,
         /// `pv::api::WorkMode`.
         work_mode: i32,
         work_modes: Vec<i32>,
@@ -433,6 +437,7 @@ pub mod ffi {
         fn sample_config() -> SampleConfigRaw;
         fn set_sample_rate(rate: u64) -> Result<()>;
         fn set_sample_limit(limit: u64) -> Result<()>;
+        fn set_timebase(ns: u64) -> Result<()>;
         fn set_work_mode(mode: i32) -> Result<()>;
         fn set_collect_mode(mode: i32) -> Result<()>;
         fn set_demo_pattern(pattern: &str) -> Result<()>;

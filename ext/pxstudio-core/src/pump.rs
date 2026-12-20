@@ -27,6 +27,7 @@ const FRAME: Duration = Duration::from_millis(16);
 const MESSAGE_LOG: usize = 100;
 
 // Interface messages (pv/interface/icallbacks.h).
+const MSG_DURATION_UPDATED: i64 = 6004; // DSV_MSG_DEVICE_DURATION_UPDATED
 const MSG_CAPTURE_FIRST: i64 = 5001; // DSV_MSG_START_COLLECT_WORK_PREV
 const MSG_CAPTURE_LAST: i64 = 5007; // DSV_MSG_REV_END_PACKET
 const MSG_CLEAR_DECODE_DATA: i64 = 8001;
@@ -80,6 +81,11 @@ impl Dirty {
                         self.decoders = true;
                     }
                     MSG_CLEAR_DECODE_DATA => self.decoders = true,
+                    // A new time per division: the sample rate and the view change.
+                    MSG_DURATION_UPDATED => {
+                        self.config = true;
+                        self.view = true;
+                    }
                     // Device list, options, mode, current device, data pool.
                     _ => {
                         self.config = true;

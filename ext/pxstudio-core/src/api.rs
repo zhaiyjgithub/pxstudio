@@ -103,6 +103,9 @@ pub async fn set_work_mode(mode: WorkMode) -> Result<(), PxError> {
     core::try_call(move || cxx(ffi::set_work_mode(mode.raw()))).await
 }
 
+pub async fn set_timebase(ns: u64) -> Result<(), PxError> {
+    core::try_call(move || cxx(ffi::set_timebase(ns))).await
+}
 pub async fn set_collect_mode(mode: CollectMode) -> Result<(), PxError> {
     core::try_call(move || cxx(ffi::set_collect_mode(mode.raw()))).await
 }
