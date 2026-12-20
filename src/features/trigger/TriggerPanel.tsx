@@ -30,12 +30,12 @@ export function TriggerPanel(props: { core: Core }) {
   const phase = () => phaseLabel(core.capture()?.triggerPhase);
   // Why the controls are locked, when they are.
   const logicLock = () => {
-    if (!caps()?.editable) return "A file has no trigger.";
+    if (!caps()?.editable) return "The trigger saved with this file, read-only.";
     if (core.running()) return "The trigger is locked while capturing.";
     return null;
   };
   const dsoLock = () => {
-    if (!caps()?.editable) return "A file has no trigger.";
+    if (!caps()?.editable) return "The trigger saved with this file, read-only.";
     if (core.running() && core.capture()?.instant) return "The trigger is locked during a single capture.";
     return null;
   };
