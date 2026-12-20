@@ -215,11 +215,40 @@ test("in oscilloscope mode the panel sets the DSO trigger, also while the scope 
   // A stop right after a DSO start can hang the demo (DESIGN.md, Trigger open points); its first frame has come by now.
   await app.waitUntil(() => capture().haveData, { timeout: 10000 });
   await app.press("label:Stop Capture");
-  await app.waitUntil(() => app.accessibility("label:Sample rate")?.disabled === false, { timeout: 20000 });
+  await app.waitUntil(() => app.accessibility("label:Start Capture")?.disabled === false, { timeout: 20000 });
   await session.setDsoTrigger({ ...trigger().dso, slope: "rising" });
   await session.setWorkMode("logic");
   await app.waitUntil(() => config().workMode === "logic" && trigger().capabilities.logic, { timeout: 10000 });
   await app.waitFor("role:tablist[Trigger type]");
+}, 180000);
+
+test("the DSO trigger level is set in the form and Auto set needs a running scope", async () => {
+  const app = await shell();
+  const { session, trigger, capture } = await ready(app);
+  await openTrigger(app);
+  const config = await session.sampleConfig();
+  await session.setWorkMode("dso");
+  try {
+    await app.waitUntil(() => config().workMode === "dso" && trigger().capabilities.dso, { timeout: 10000 });
+    await app.waitFor("label:Trigger level");
+    expect(app.accessibility("label:Auto set")?.disabled).toBe(true);
+    const { levelMin, levelMax, level } = trigger().dso;
+    expect(levelMin).toBeLessThan(levelMax);
+    const target = Math.round(level + (levelMax - level) / 2);
+    await app.clear("label:Trigger level");
+    await app.type("label:Trigger level", String(target));
+    await app.waitUntil(() => Math.abs(trigger().dso.level - target) < (levelMax - levelMin) / 100, { timeout: 5000 });
+    await app.press("label:Start Capture");
+    await app.waitFor("label:Stop Capture", { timeout: 10000 });
+    await app.waitUntil(() => capture().haveData, { timeout: 15000 });
+    await app.waitUntil(() => app.accessibility("label:Auto set")?.disabled === false, { timeout: 5000 });
+    await app.press("label:Stop Capture");
+    await app.waitUntil(() => app.accessibility("label:Start Capture")?.disabled === false, { timeout: 20000 });
+  } finally {
+    if (capture().state === "recording") await session.stop();
+    await session.setWorkMode("logic");
+    await app.waitUntil(() => config().workMode === "logic" && trigger().capabilities.logic, { timeout: 20000 });
+  }
 }, 180000);
 
 test("a DSO setting the device refuses shows the core's message in a toast", async () => {

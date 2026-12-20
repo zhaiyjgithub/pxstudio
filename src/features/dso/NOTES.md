@@ -102,3 +102,54 @@ ends, refused when stopped / no channel / logic mode), measurements (20 per chan
 - The analog channel's `_volts_per_div` (display range for float data) is not tied to vdiv.
 - A `.dsl` without a `level` key is handled in code (the key is read only when present) but is not
   tested on its own: the existing "old file" test removes the whole session entry.
+## UI (FEAT-003)
+Files: `ScopePanel.tsx` (sidebar panel "Scope", after Trigger), `ChannelCard.tsx`,
+`MeasureTable.tsx`, `format.ts`. The time per division lives in
+`src/features/capture/CaptureControls.tsx`, Level and Auto set in
+`src/features/trigger/DsoTriggerForm.tsx`. State stays in Rust: `core.channelConfigs()` and
+`core.dsoMeasurements()` read `Session.channelConfigs()` / `dsoMeasurements()`; the controls call
+`setChannelConfig`, `setTimebase`, `setDsoTrigger`, `dsoAutoSet`.
+### Motion inventory
+| Control | Motion |
+| --- | --- |
+| Time per division, V/div, Coupling, Probe Selects | The `Select` popup's own open/close; no extra motion. |
+| Offset, Trigger level NumberInputs | Step buttons and focus ring of `NumberInput`; the value changes at once. |
+| Auto set Button | Press feedback of `Button`; enabled/disabled only. |
+| Measurements table | None. The numbers change every frame, so they are not animated; tabular numerals keep the columns steady. |
+| Scope panel empty state | None (`Empty`). |
+| Zoom in DSO mode | The existing 240 ms view transition; the toolbar's timebase text changes at once. |
+### Where each control lives and why
+- Time per division: capture toolbar, where PXTOOL's sampling bar had it. In DSO mode it replaces the
+  sample-rate Select; the rate follows the timebase, so it is read-only text.
+- Vertical settings per channel: the Scope panel, one card per channel, labelled "V/div of channel N".
+- Measurements: a table in the Scope panel (DSO only), rows = the 20 kinds, columns = enabled channels.
+- Trigger level and Auto set: the Trigger panel, next to slope and source.
+### Redesign
+| PXTOOL UI | Redesign | Reason |
+| --- | --- | --- |
+| dsldial knob for V/div and timebase | Select (V/div, time per division) and NumberInput (offset) | A list is readable and keyboard-operable; a knob needs a drag and has no value text. |
+| Timebase combo in the sampling bar | Select bound to `sampleConfig` in the capture toolbar | Same place, same list, from the core. |
+| DSO measure dock / dialog | Table in the Scope panel | One panel with the channel settings; no modal. |
+| Trigger level dragged on the waveform | NumberInput in mV in the Trigger panel | Exact values and keyboard input; the drag stays a parity gap. |
+| Auto button in the DSO trigger dock | "Auto set" Button in the Trigger panel | Disabled until the scope runs, as the core requires. |
+### Parity
+| PXTOOL function | Status | Note |
+| --- | --- | --- |
+| Time per division | done | Select; zoom and wheel step it (`hori_knob`). |
+| V/div, offset, coupling, probe factor | done | Per-channel card; offset is in device counts. |
+| Auto measurements | done | 20 kinds, `--` where the scope has none. |
+| Trigger level, Auto set | done | Level in mV at the probe input. |
+| Vertical axis and zero line in the lane | open | Parity row 124. |
+| Calibration | open | Needs hardware. |
+### Open points
+- The demo's probe factor is 1000, so its voltages read 1000x until a card sets 1x.
+- Auto set runs up to 10 s on the demo; its button does not show progress (`ChannelConfig.autoSet` is
+  available if a state is wanted).
+- Coupling is a Select, not a segmented control, as the device can offer a third value (ground).
+- Look in a real window (`nsh run`, light and dark) was not done in this step: no display in the
+  automated session. The headless tests cover the controls.
+### Requests for the orchestrator (src/shell)
+- Menu and shortcut entries for the Scope panel (View menu) and, in DSO mode, "Zoom In/Out" labelled as
+  time per division.
+- The capture tests that waited on `label:Sample rate` in DSO mode now wait on `Start Capture` or
+  `Time per division` (the rate is text there).

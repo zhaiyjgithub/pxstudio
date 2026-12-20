@@ -534,7 +534,11 @@ double step_timebase(int dir)
             return -1;
         at++;
     }
-    return commit_timebase(list[at]) ? (double)list[at] : -1;
+    if (!commit_timebase(list[at]))
+        return -1;
+    // The sample rate and time per division changed: the app's sampleConfig follows.
+    push(EventKind::CoreMessage, DSV_MSG_DEVICE_DURATION_UPDATED);
+    return (double)list[at];
 }
 
 } // namespace

@@ -68,10 +68,11 @@ test("the work mode switches and the controls lock while capturing", async () =>
   // The oscilloscope demo captures until it is stopped.
   await app.press("label:Start Capture");
   await app.waitFor("label:Stop Capture", { timeout: 10000 });
-  expect(app.accessibility("label:Sample rate")?.disabled).toBe(true);
+  // The time per division changes while the scope runs; the rest locks.
+  expect(app.accessibility("label:Time per division")?.disabled).toBe(false);
   expect(app.accessibility("label:Capture mode")?.disabled).toBe(true);
   await app.press("label:Stop Capture");
-  await app.waitUntil(() => app.accessibility("label:Sample rate")?.disabled === false, { timeout: 20000 });
+  await app.waitUntil(() => app.accessibility("label:Start Capture")?.disabled === false, { timeout: 20000 });
   await session.setWorkMode("logic");
   await app.waitUntil(() => config().workMode === "logic", { timeout: 10000 });
 }, 180000);
@@ -181,7 +182,7 @@ test("the option controls lock while capturing", async () => {
   expect(app.accessibility("label:Using Clock Negedge")?.disabled).toBe(true);
   expect(app.accessibility("label:Threshold Level")?.disabled).toBe(true);
   await app.press("label:Stop Capture");
-  await app.waitUntil(() => app.accessibility("label:Sample rate")?.disabled === false, { timeout: 20000 });
+  await app.waitUntil(() => app.accessibility("label:Start Capture")?.disabled === false, { timeout: 20000 });
   await session.setWorkMode("logic");
   await app.waitUntil(() => config().workMode === "logic", { timeout: 10000 });
 }, 180000);

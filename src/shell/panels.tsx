@@ -8,6 +8,7 @@ import type { Core } from "../store/core";
 import { DevicePanel } from "../features/capture/DevicePanel";
 import { DecodersPanel } from "../features/decoder/DecodersPanel";
 import { ProtocolPanel } from "../features/decoder/ProtocolPanel";
+import { ScopePanel } from "../features/dso/ScopePanel";
 import { MeasurePanel } from "../features/measure/MeasurePanel";
 import { SearchPanel } from "../features/search/SearchPanel";
 import { TriggerPanel } from "../features/trigger/TriggerPanel";
@@ -28,6 +29,7 @@ export const panelSpecs: PanelSpec[] = [
   { id: "waveform", title: "Waveform", placement: "center", render: (core) => <WaveformPanel core={core} /> },
   { id: "device", title: "Device", placement: "sidebar", icon: "cpu", render: (core) => <DevicePanel core={core} /> },
   { id: "trigger", title: "Trigger", placement: "sidebar", icon: "flag-triangle-right", render: (core) => <TriggerPanel core={core} /> },
+  { id: "scope", title: "Scope", placement: "sidebar", icon: "activity", render: (core) => <ScopePanel core={core} /> },
   { id: "measure", title: "Measure", placement: "sidebar", icon: "ruler", render: (core) => <MeasurePanel core={core} /> },
   { id: "decoders", title: "Decoders", placement: "sidebar", icon: "binary", render: (core) => <DecodersPanel core={core} /> },
   { id: "search", title: "Search", placement: "sidebar", icon: "search", render: (core) => <SearchPanel core={core} /> },

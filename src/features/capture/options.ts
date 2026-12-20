@@ -2,6 +2,7 @@
 import type { CollectMode, SampleConfig, WorkMode } from "pxstudio-core";
 import { formatCount, formatRate } from "../../shell/format";
 import type { SelectItem } from "../../ui";
+import { formatTimebase } from "../dso/format";
 /** A sample count: `10 K`, `1 M`, else grouped digits. */
 export function formatDepth(n: number): string {
   if (n >= 1e6 && n % 1e6 === 0) return `${n / 1e6} M`;
@@ -20,6 +21,13 @@ export function rateItems(config: SampleConfig | undefined): SelectItem[] {
   const rates = config.sampleRates.includes(config.sampleRate) ? config.sampleRates : [...config.sampleRates, config.sampleRate];
   return [...rates].sort((a, b) => a - b).map((hz) => ({ value: String(hz), title: formatRate(hz) }));
 }
+/** The oscilloscope's times per division, longest first as the device lists them. */
+export function timebaseItems(config: SampleConfig | undefined): SelectItem[] {
+  if (!config) return [];
+  const all = config.timebases.includes(config.timebaseNs) ? config.timebases : [...config.timebases, config.timebaseNs];
+  return all.map((ns) => ({ value: String(ns), title: formatTimebase(ns) }));
+}
+
 export const workModeTitles: Record<WorkMode, string> = {
   logic: "Logic analyzer",
   dso: "Oscilloscope",
