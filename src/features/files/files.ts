@@ -9,7 +9,7 @@ import { cleanup, computed, effect, Storage, signal, type Accessor } from "nsh";
 import { Application, pickSavePath, type PickSavePathOptions } from "nsh/desktop";
 import { exists } from "fs/promises";
 import { homedir } from "os";
-import { App, type CurrentDevice, type ExportFormat } from "pxstudio-core";
+import { App, type CurrentDevice, type ExportFormat, type PickOpenPathOptions } from "pxstudio-core";
 import { act, messageOf } from "../../store/act";
 import type { Core } from "../../store/core";
 import { toast } from "../../ui";
@@ -41,6 +41,8 @@ export const storageKeys = {
 export interface FilesDeps {
   /** The native save dialog; `null` when the user cancels. */
   pickSavePath: (options: PickSavePathOptions) => Promise<string | null>;
+  /** The native open dialog; `null` when the user cancels. */
+  pickOpenPath: (options: PickOpenPathOptions) => Promise<string | null>;
   exists: (path: string) => Promise<boolean>;
   now: () => Date;
   /** Where a dialog starts when no folder was used yet. */
@@ -51,6 +53,7 @@ export interface FilesDeps {
 
 export const realDeps: FilesDeps = {
   pickSavePath,
+  pickOpenPath: (options) => App.pickOpenPath(options),
   // A path the app may not read is "unknown": the write goes on and the core replaces the file.
   exists: async (path) => {
     try {
@@ -124,6 +127,8 @@ export interface Files {
   setOpenText: (text: string) => void;
   /** Opens what the Open dialog's field holds. */
   submitOpen: () => Promise<boolean>;
+  /** The native open dialog for the Open dialog's field. */
+  browseOpen: () => Promise<void>;
   showSave: () => void;
   showExport: () => void;
   closeDialog: () => void;
@@ -288,6 +293,22 @@ export function createFiles(core: Core, deps: FilesDeps): Files {
       const follows = !ext || formatForPath(formats(), d.path) !== undefined;
       const path = follows ? replaceExtension(d.path, extensionOfFormat(next)) : d.path;
       draft.set({ ...d, formatId: id, path, error: null, replace: false });
+    },
+    browseOpen: async () => {
+      try {
+        const picked = await deps.pickOpenPath({
+          title: "Open File",
+          buttonLabel: "Open",
+          directory: dirName(openText()) || startDir("open") || undefined,
+          filters: [{ name: "PXStudio data", extensions: [dslExtension] }],
+        });
+        if (picked) {
+          openText.set(picked);
+          openError.set(null);
+        }
+      } catch (e) {
+        openError.set(messageOf(e));
+      }
     },
     browse: async () => {
       const d = draft();
