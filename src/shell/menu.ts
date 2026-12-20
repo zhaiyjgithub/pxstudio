@@ -39,6 +39,8 @@ export function buildMenu(commands: Record<string, Command>, shell: ShellActions
         { type: "separator" },
         item(c["file.save"]),
         item(c["file.export"]),
+        { type: "separator" },
+        item(c["app.settings"]),
         ...(platform.os === "macos" ? [] : [{ type: "separator" } as MenuItem, { role: "quit" } as MenuItem]),
       ],
     },
@@ -79,5 +81,6 @@ export function buildMenu(commands: Record<string, Command>, shell: ShellActions
         },
       ],
     },
+    { label: "Help", submenu: [item(c["app.about"])] },
   ];
 }

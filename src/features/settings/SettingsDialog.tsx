@@ -1,0 +1,184 @@
+// Settings: one dialog with a General tab (appearance) and a Keyboard tab (the
+// keys of every command). A change applies and is saved at once, so the dialog
+// has no OK and no Cancel; Escape and Done close it.
+import { keymap, Scroll, signal, Text, View } from "nsh";
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldLabel,
+  IconButton,
+  Input,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  ToggleGroup,
+  ToggleGroupItem,
+} from "../../ui";
+import { type Command, isBindable, type ShellActions } from "../../shell/commands";
+import { checkShortcut, type Settings } from "./settings";
+const hintOf = (keys: string | undefined) => {
+  if (!keys) return "";
+  try {
+    return keymap.label(keys);
+  } catch {
+    return "";
+  }
+};
+function KeyboardTab(props: { settings: Settings; commands: Record<string, Command> }) {
+  const { settings, commands } = props;
+  const filter = signal("");
+  // What is typed and not yet applied, and what was refused, by command id.
+  const drafts = signal<Record<string, string>>({});
+  const errors = signal<Record<string, string>>({});
+  const rows = () => {
+    const q = filter().trim().toLowerCase();
+    return Object.values(commands).filter((c) => isBindable(c.id) && c.label !== "" && (q === "" || c.label.toLowerCase().includes(q)));
+  };
+  const without = (rec: Record<string, string>, id: string) => {
+    const next = { ...rec };
+    delete next[id];
+    return next;
+  };
+  const clear = (id: string) => {
+    drafts.set(without(drafts(), id));
+    errors.set(without(errors(), id));
+  };
+  const apply = (c: Command) => {
+    const text = drafts()[c.id];
+    if (text === undefined) return;
+    const taken = Object.values(commands)
+      .filter((o) => o.id !== c.id && o.shortcut)
+      .map((o) => o.shortcut!);
+    const result = checkShortcut(text, taken);
+    if ("error" in result) {
+      errors.set({ ...errors(), [c.id]: result.error });
+      return;
+    }
+    settings.setShortcut(c.id, result.keys, c.defaultShortcut);
+    clear(c.id);
+  };
+  return (
+    <View class="gap-3">
+      <Input
+        accessibilityLabel="Filter commands"
+        placeholder="Filter commands"
+        value={filter()}
+        onChange={({ value }) => filter.set(value)}
+      />
+      <FieldDescription label="Type a keystroke such as mod+shift+k or f5 and press Enter. Leave it empty for no shortcut." />
+      <Scroll class="h-72" contentClass="gap-2 pr-3">
+        <Each of={rows()} key={(c) => c.id}>
+          {(c) => (
+            <Field invalid={errors()[c().id] !== undefined}>
+              <View class="flex-row items-center gap-2">
+                <View class="flex-1">
+                  <FieldLabel label={c().label} />
+                </View>
+                <Text class="w-16 text-right text-sm text-muted-foreground">{hintOf(c().shortcut)}</Text>
+                <Input
+                  class="w-44"
+                  accessibilityLabel={`Shortcut for ${c().label}`}
+                  invalid={errors()[c().id] !== undefined}
+                  value={drafts()[c().id] ?? c().shortcut ?? ""}
+                  onChange={({ value }) => {
+                    drafts.set({ ...drafts(), [c().id]: value });
+                    errors.set(without(errors(), c().id));
+                  }}
+                  onSubmit={() => apply(c())}
+                />
+                <IconButton
+                  icon="rotate-cw"
+                  label={`Reset ${c().label} shortcut`}
+                  disabled={settings.overrides()[c().id] === undefined && drafts()[c().id] === undefined}
+                  onPress={() => {
+                    settings.resetShortcut(c().id);
+                    clear(c().id);
+                  }}
+                />
+              </View>
+              <If when={errors()[c().id]}>{(message) => <FieldError errors={[message()]} />}</If>
+            </Field>
+          )}
+        </Each>
+      </Scroll>
+      <View class="flex-row">
+        <Button
+          variant="outline"
+          label="Reset all shortcuts"
+          disabled={Object.keys(settings.overrides()).length === 0}
+          onPress={() => {
+            settings.resetAll();
+            drafts.set({});
+            errors.set({});
+          }}
+        />
+      </View>
+    </View>
+  );
+}
+export function SettingsDialog(props: {
+  settings: Settings;
+  commands: Record<string, Command>;
+  shell: ShellActions;
+}) {
+  const { settings, commands, shell } = props;
+  const tab = signal("general");
+  return (
+    <Dialog
+      open={settings.open()}
+      onOpenChange={({ open }) => {
+        if (!open) settings.close();
+      }}
+    >
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle text="Settings" />
+          <DialogDescription text="Changes apply and are saved as you make them." />
+        </DialogHeader>
+        <Tabs value={tab()} onValueChange={({ value }) => tab.set(value)}>
+          <TabsList accessibilityLabel="Settings sections">
+            <TabsTrigger value="general" label="General" />
+            <TabsTrigger value="keyboard" label="Keyboard" />
+          </TabsList>
+          <TabsContent value="general" class="pt-3">
+            <Field>
+              <FieldLabel label="Appearance" />
+              <ToggleGroup
+                type="single"
+                size="sm"
+                variant="outline"
+                spacing={0}
+                value={[shell.appearance()]}
+                accessibilityLabel="Appearance"
+                onValueChange={({ value }) => {
+                  const next = value[0];
+                  if (next === "system" || next === "light" || next === "dark") shell.setAppearance(next);
+                }}
+              >
+                <ToggleGroupItem value="system" label="System" />
+                <ToggleGroupItem value="light" label="Light" />
+                <ToggleGroupItem value="dark" label="Dark" />
+              </ToggleGroup>
+              <FieldDescription label="System follows the operating system's light or dark setting." />
+            </Field>
+          </TabsContent>
+          <TabsContent value="keyboard" class="pt-3">
+            <KeyboardTab settings={settings} commands={commands} />
+          </TabsContent>
+        </Tabs>
+        <DialogFooter>
+          <Button label="Done" onPress={settings.close} />
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
