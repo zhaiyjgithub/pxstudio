@@ -113,6 +113,33 @@ pub async fn set_demo_pattern(pattern: String) -> Result<(), PxError> {
     core::try_call(move || cxx(ffi::set_demo_pattern(&pattern))).await
 }
 
+// ---- channel configuration ----
+
+/// The vertical settings of every oscilloscope or analog channel; empty in
+/// logic mode.
+pub async fn channel_configs() -> Result<Vec<ChannelConfig>, PxError> {
+    core::call(|| ffi::channel_configs().into_iter().map(Into::into).collect()).await
+}
+
+/// Changes channel `index`'s vertical settings.
+pub async fn set_channel_config(index: i32, patch: ChannelConfigPatch) -> Result<(), PxError> {
+    let a = patch.to_args()?;
+    core::try_call(move || {
+        cxx(ffi::set_channel_config(
+            index,
+            a.vdiv.is_some(),
+            a.vdiv.unwrap_or(0),
+            a.offset.is_some(),
+            a.offset.unwrap_or(0),
+            a.coupling.is_some(),
+            a.coupling.unwrap_or(0),
+            a.factor.is_some(),
+            a.factor.unwrap_or(0),
+        ))
+    })
+    .await
+}
+
 // ---- traces ----
 
 pub async fn traces() -> Result<Vec<TraceInfo>, PxError> {

@@ -43,6 +43,7 @@ struct DeviceDetail;
 struct CaptureRaw;
 struct SampleConfigRaw;
 struct TraceRaw;
+struct ChannelConfigRaw;
 struct ViewRaw;
 struct MeasurementRaw;
 struct DecoderDescRaw;
@@ -96,6 +97,11 @@ rust::Vec<TraceRaw> traces();
 void set_trace_name(int32_t index, rust::Str name);
 void set_trace_enabled(int32_t index, bool enabled);
 void set_trace_color(int32_t index, uint32_t color);
+
+// ---- channel configuration (oscilloscope / analog) ----
+rust::Vec<ChannelConfigRaw> channel_configs();
+void set_channel_config(int32_t index, bool has_vdiv, uint64_t vdiv, bool has_offset, int32_t offset,
+                        bool has_coupling, int32_t coupling, bool has_factor, uint64_t factor);
 
 // ---- view state ----
 ViewRaw view_state();

@@ -346,6 +346,123 @@ impl From<ffi::TraceRaw> for TraceInfo {
     }
 }
 
+/// How an oscilloscope or analog input is coupled.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum)]
+pub enum Coupling {
+    /// Direct: the signal as it is.
+    #[default]
+    Dc,
+    /// Alternating: the DC part is blocked.
+    Ac,
+    /// The input is grounded.
+    Gnd,
+}
+
+impl Coupling {
+    fn from_raw(value: i32) -> Self {
+        match value {
+            1 => Coupling::Ac,
+            2 => Coupling::Gnd,
+            _ => Coupling::Dc,
+        }
+    }
+
+    fn raw(self) -> i32 {
+        match self {
+            Coupling::Dc => 0,
+            Coupling::Ac => 1,
+            Coupling::Gnd => 2,
+        }
+    }
+}
+
+/// The vertical settings of an oscilloscope or analog channel.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct ChannelConfig {
+    /// The channel's index (as in `traces`).
+    pub index: i32,
+    /// `dso` or `analog`.
+    pub kind: TraceKind,
+    /// Whether it is captured; the other settings change only while it is.
+    pub enabled: bool,
+    /// Volts per division in mV.
+    pub vdiv_mv: f64,
+    /// The volts per division the device offers in mV, ascending.
+    pub vdivs_mv: Vec<f64>,
+    /// The zero line in the device's offset counts (the middle of the
+    /// range is the middle of the screen).
+    pub offset: f64,
+    pub offset_min: f64,
+    pub offset_max: f64,
+    pub coupling: Coupling,
+    /// The couplings the device offers.
+    pub couplings: Vec<Coupling>,
+    /// The probe attenuation (1 for a 1x probe).
+    pub factor: f64,
+    /// The attenuations that can be set.
+    pub factors: Vec<f64>,
+}
+
+impl From<ffi::ChannelConfigRaw> for ChannelConfig {
+    fn from(c: ffi::ChannelConfigRaw) -> Self {
+        Self {
+            index: c.index,
+            kind: TraceKind::from_raw(c.kind),
+            enabled: c.enabled,
+            vdiv_mv: c.vdiv as f64,
+            vdivs_mv: c.vdivs.iter().map(|v| *v as f64).collect(),
+            offset: c.offset as f64,
+            offset_min: c.offset_min as f64,
+            offset_max: c.offset_max as f64,
+            coupling: Coupling::from_raw(c.coupling),
+            couplings: c.couplings.iter().map(|m| Coupling::from_raw(*m)).collect(),
+            factor: c.factor as f64,
+            factors: c.factors.iter().map(|f| *f as f64).collect(),
+        }
+    }
+}
+
+/// Changes to a channel's vertical settings; what is left out stays.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct ChannelConfigPatch {
+    /// Volts per division in mV (one of `vdivsMv`).
+    pub vdiv_mv: Option<f64>,
+    /// The zero line, within `offsetMin` to `offsetMax`.
+    pub offset: Option<f64>,
+    pub coupling: Option<Coupling>,
+    /// The probe attenuation (one of `factors`).
+    pub factor: Option<f64>,
+}
+
+/// A patch as the core takes it: a flag and a value per setting.
+pub(crate) struct ChannelConfigArgs {
+    pub vdiv: Option<u64>,
+    pub offset: Option<i32>,
+    pub coupling: Option<i32>,
+    pub factor: Option<u64>,
+}
+
+impl ChannelConfigPatch {
+    pub(crate) fn to_args(&self) -> Result<ChannelConfigArgs, PxError> {
+        let whole = |value: f64, what: &str| {
+            if value.is_finite() && value >= 0.0 && value.fract() == 0.0 && value <= MAX_SAMPLE {
+                Ok(value as u64)
+            } else {
+                Err(PxError::invalid(format!("`{what}` must be a whole number, got {value}")))
+            }
+        };
+        Ok(ChannelConfigArgs {
+            vdiv: self.vdiv_mv.map(|v| whole(v, "vdivMv")).transpose()?,
+            offset: self
+                .offset
+                .map(|v| whole(v, "offset").and_then(|n| i32::try_from(n).map_err(|_| PxError::invalid("`offset` is out of range"))))
+                .transpose()?,
+            coupling: self.coupling.map(Coupling::raw),
+            factor: self.factor.map(|v| whole(v, "factor")).transpose()?,
+        })
+    }
+}
+
 /// Changes to a trace; what is left out stays.
 #[derive(Debug, Clone, Default, PartialEq, JsObject)]
 pub struct TracePatch {

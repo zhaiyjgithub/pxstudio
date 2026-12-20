@@ -57,6 +57,8 @@ pub mod ffi {
         RepeatHold,
         /// The trigger settings changed.
         TriggerChanged,
+        /// An oscilloscope or analog channel's vertical settings changed.
+        ProbesChanged,
     }
 
     #[derive(Debug, Clone)]
@@ -149,6 +151,28 @@ pub mod ffi {
         decimals: i32,
         unit: String,
         locked: bool,
+    }
+
+    /// An oscilloscope or analog channel's vertical settings.
+    #[derive(Debug, Clone)]
+    struct ChannelConfigRaw {
+        index: i32,
+        /// libsigrok's channel type: 10001 dso, 10002 analog.
+        kind: i32,
+        enabled: bool,
+        /// Volts per division in mV, and the steps the device offers.
+        vdiv: u64,
+        vdivs: Vec<u64>,
+        /// The zero line in the device's offset counts, and their range.
+        offset: i32,
+        offset_min: i32,
+        offset_max: i32,
+        /// 0 DC, 1 AC, 2 GND, and the ones the device offers.
+        coupling: i32,
+        couplings: Vec<i32>,
+        /// The probe attenuation, and the ones offered.
+        factor: u64,
+        factors: Vec<u64>,
     }
 
     #[derive(Debug, Clone)]
@@ -450,6 +474,21 @@ pub mod ffi {
         fn set_trace_name(index: i32, name: &str) -> Result<()>;
         fn set_trace_enabled(index: i32, enabled: bool) -> Result<()>;
         fn set_trace_color(index: i32, color: u32) -> Result<()>;
+
+        // ---- channel configuration ----
+        fn channel_configs() -> Vec<ChannelConfigRaw>;
+        #[allow(clippy::too_many_arguments)]
+        fn set_channel_config(
+            index: i32,
+            has_vdiv: bool,
+            vdiv: u64,
+            has_offset: bool,
+            offset: i32,
+            has_coupling: bool,
+            coupling: i32,
+            has_factor: bool,
+            factor: u64,
+        ) -> Result<()>;
 
         // ---- view state ----
         fn view_state() -> ViewRaw;

@@ -215,6 +215,12 @@ void AnalogSignal::set_zero_ratio(double ratio)
     session->get_device()->set_config_uint16(SR_CONF_PROBE_OFFSET, _zero_offset, _probe, NULL);
 }
 
+void AnalogSignal::set_zero_offset(int value)
+{
+    _zero_offset = value;
+    session->get_device()->set_config_uint16(SR_CONF_PROBE_OFFSET, _zero_offset, _probe, NULL);
+}
+
 double AnalogSignal::get_zero_ratio()
 {
     return value2ratio(_zero_offset);

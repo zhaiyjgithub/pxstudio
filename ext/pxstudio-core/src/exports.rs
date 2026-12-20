@@ -71,6 +71,7 @@ const DEVICE_CHANGE: Dirty = Dirty {
     devices: true,
     trigger: true,
     options: true,
+    probes: true,
     high_rate: false,
 };
 
@@ -84,11 +85,15 @@ const TRIGGER_ONLY: Dirty = Dirty {
     devices: false,
     trigger: true,
     options: false,
+    probes: false,
     high_rate: false,
 };
 
+/// A channel's vertical settings changed; its trace data scale follows.
+const PROBES_ONLY: Dirty = Dirty { probes: true, view: true, ..only(false, false, false, false, false) };
+
 const fn only(capture: bool, config: bool, traces: bool, view: bool, decoders: bool) -> Dirty {
-    Dirty { capture, config, traces, view, decoders, device: false, devices: false, trigger: false, options: false, high_rate: false }
+    Dirty { capture, config, traces, view, decoders, device: false, devices: false, trigger: false, options: false, probes: false, high_rate: false }
 }
 
 /// The results of the last decoder restore (`openFile`, `loadDecoders`).
@@ -236,6 +241,17 @@ impl Session {
         global::<Vec<DeviceOption>>()
     }
 
+    /// The vertical settings of each oscilloscope or analog channel
+    /// (volts per division, zero line, coupling, probe attenuation, and
+    /// what the device offers); empty in logic mode. Updates after
+    /// `setChannelConfig`, while an auto set runs and when the device or
+    /// its mode changes.
+    pub async fn channel_configs(this: Instance<Self>) -> Signal<Vec<ChannelConfig>> {
+        let _ = this;
+        pump::ensure();
+        global::<Vec<ChannelConfig>>()
+    }
+
     // ---- capture ----
 
     /// Starts a capture (`instant`: without waiting for the trigger).
@@ -381,6 +397,20 @@ impl Session {
         let _ = this;
         api::set_trace(index, patch).await?;
         settle(only(false, true, true, false, false)).await?;
+        Ok(())
+    }
+
+    /// Changes the vertical settings of oscilloscope or analog channel
+    /// `index` (see `channelConfigs`), also while it captures (not in an
+    /// instant capture). Every given value is checked before one is
+    /// applied. Rejects with `channelNotFound` for an index that is no such
+    /// channel (and in logic mode), `invalidState` for a channel that is
+    /// off, `invalidRequest` for a value the device does not offer and
+    /// `configInvalid` when the driver refuses.
+    pub async fn set_channel_config(this: Instance<Self>, index: i32, patch: ChannelConfigPatch) -> Result<(), JsError> {
+        let _ = this;
+        api::set_channel_config(index, patch).await?;
+        settle(PROBES_ONLY).await?;
         Ok(())
     }
 

@@ -65,6 +65,8 @@
 #include "pv/data/dsosnapshot.h"
 #include "pv/data/formatcapability.h"
 #include "pv/model/decodetrace.h"
+#include "pv/model/analogsignal.h"
+#include "pv/model/dsosignal.h"
 #include "pv/model/signal.h"
 #include "pv/model/viewstate.h"
 
@@ -1007,6 +1009,170 @@ void set_trace_color(int32_t index, uint32_t color)
         fail(ErrorCode::ChannelNotFound, "no enabled channel has the index " + std::to_string(index));
     s->set_colour(color);
     core().session->notify_signals_changed();
+}
+
+// ===========================================================================
+// Channel configuration (oscilloscope and data-acquisition channels)
+// ===========================================================================
+
+namespace {
+/* Probe attenuation steps. The drivers give no list (PXTOOL lets the user
+ * pick the factor freely), so the 1-2-5 ladder from 1x to 1000x is offered
+ * and any entry of it is accepted. */
+const uint64_t kProbeFactors[] = {1, 2, 5, 10, 20, 50, 100, 200, 500, 1000};
+
+pv::model::DsoSignal *as_dso(pv::model::Signal *s) { return dynamic_cast<pv::model::DsoSignal *>(s); }
+pv::model::AnalogSignal *as_analog(pv::model::Signal *s) { return dynamic_cast<pv::model::AnalogSignal *>(s); }
+
+/* The volts/div steps (mV) the driver offers, ascending. */
+std::vector<uint64_t> probe_vdivs()
+{
+    std::vector<uint64_t> out;
+    if (GVariant *list = config_list(SR_CONF_PROBE_VDIV)) {
+        if (GVariant *v = g_variant_lookup_value(list, "vdivs", G_VARIANT_TYPE("at"))) {
+            gsize n = 0;
+            auto *values = static_cast<const uint64_t *>(g_variant_get_fixed_array(v, &n, sizeof(uint64_t)));
+            for (gsize i = 0; i < n; i++)
+                out.push_back(values[i]);
+            g_variant_unref(v);
+        }
+        g_variant_unref(list);
+    }
+    return out;
+}
+
+/* The couplings the driver offers (SR_DC_COUPLING 0, SR_AC_COUPLING 1, SR_GND_COUPLING 2). */
+std::vector<int32_t> probe_couplings()
+{
+    std::vector<int32_t> out;
+    if (GVariant *list = config_list(SR_CONF_PROBE_COUPLING)) {
+        if (GVariant *v = g_variant_lookup_value(list, "coupling", G_VARIANT_TYPE("ay"))) {
+            gsize n = 0;
+            auto *values = static_cast<const uint8_t *>(g_variant_get_fixed_array(v, &n, sizeof(uint8_t)));
+            for (gsize i = 0; i < n; i++)
+                out.push_back(values[i]);
+            g_variant_unref(v);
+        }
+        g_variant_unref(list);
+    }
+    return out;
+}
+} // namespace
+
+rust::Vec<ChannelConfigRaw> channel_configs()
+{
+    rust::Vec<ChannelConfigRaw> out;
+    pv::SigSession *session = core().session.get();
+    DeviceAgent *dev = session->get_device();
+    if (!dev->have_instance() || dev->get_work_mode() == LOGIC)
+        return out;
+    const std::vector<uint64_t> vdivs = probe_vdivs();
+    const std::vector<int32_t> couplings = probe_couplings();
+    for (auto *s : session->get_signals()) {
+        auto *dso = as_dso(s);
+        auto *analog = as_analog(s);
+        if (!dso && !analog)
+            continue;
+        ChannelConfigRaw c;
+        c.index = s->get_index();
+        c.kind = dso ? SR_CHANNEL_DSO : SR_CHANNEL_ANALOG;
+        c.enabled = s->enabled();
+        if (dso) {
+            c.vdiv = dso->get_vDialValue();
+            c.offset = dso->get_zero_offset();
+            c.offset_min = static_cast<int32_t>(dso->get_ref_min());
+            c.offset_max = static_cast<int32_t>(dso->get_ref_max());
+            c.coupling = dso->get_acCoupling();
+            c.factor = dso->get_factor();
+        } else {
+            c.vdiv = analog->get_vdiv();
+            c.offset = analog->get_zero_offset();
+            c.offset_min = static_cast<int32_t>(analog->get_ref_min());
+            c.offset_max = static_cast<int32_t>(analog->get_ref_max());
+            c.coupling = analog->get_acCoupling();
+            c.factor = analog->get_factor();
+        }
+        for (uint64_t v : vdivs)
+            c.vdivs.push_back(v);
+        for (int32_t m : couplings)
+            c.couplings.push_back(m);
+        for (uint64_t f : kProbeFactors)
+            c.factors.push_back(f);
+        out.push_back(std::move(c));
+    }
+    return out;
+}
+
+void set_channel_config(int32_t index, bool has_vdiv, uint64_t vdiv, bool has_offset, int32_t offset,
+                        bool has_coupling, int32_t coupling, bool has_factor, uint64_t factor)
+{
+    pv::SigSession *session = core().session.get();
+    DeviceAgent *dev = session->get_device();
+    if (!dev->have_instance())
+        fail(ErrorCode::MissingDevice, "no device");
+    if (dev->get_work_mode() == LOGIC)
+        fail(ErrorCode::InvalidState, "channel settings apply in oscilloscope or data acquisition mode");
+    if (session->is_running_status() && session->is_instant())
+        fail(ErrorCode::CaptureInProgress, "an instant capture is running");
+    if (core().store && core().store->is_busy())
+        fail(ErrorCode::SessionBusy, "a save or export is running");
+
+    pv::model::Signal *s = find_signal(index);
+    auto *dso = s ? as_dso(s) : nullptr;
+    auto *analog = s ? as_analog(s) : nullptr;
+    if (!dso && !analog)
+        fail(ErrorCode::ChannelNotFound, "no oscilloscope or analog channel has the index " + std::to_string(index));
+    if (!(has_vdiv || has_offset || has_coupling || has_factor))
+        return;
+    if (!s->enabled())
+        fail(ErrorCode::InvalidState, "channel " + std::to_string(index) + " is off");
+
+    // Everything is checked before anything is applied.
+    if (has_vdiv) {
+        const std::vector<uint64_t> list = probe_vdivs();
+        if (std::find(list.begin(), list.end(), vdiv) == list.end())
+            fail(ErrorCode::InvalidRequest, "the device has no such volts per division");
+    }
+    if (has_offset) {
+        const double lo = dso ? dso->get_ref_min() : analog->get_ref_min();
+        const double hi = dso ? dso->get_ref_max() : analog->get_ref_max();
+        if (offset < lo || offset > hi)
+            fail(ErrorCode::InvalidRequest, "the offset must be " + std::to_string(static_cast<int>(lo)) + " to " +
+                                                std::to_string(static_cast<int>(hi)));
+    }
+    if (has_coupling) {
+        const std::vector<int32_t> list = probe_couplings();
+        if (std::find(list.begin(), list.end(), coupling) == list.end())
+            fail(ErrorCode::InvalidRequest, "the device has no such coupling");
+    }
+    if (has_factor && std::find(std::begin(kProbeFactors), std::end(kProbeFactors), factor) == std::end(kProbeFactors))
+        fail(ErrorCode::InvalidRequest, "unknown probe factor");
+
+    const sr_channel *ch = s->probe();
+    if (has_vdiv) {
+        const bool ok = dso ? dso->set_vdiv(vdiv) : dev->set_config_uint64(SR_CONF_PROBE_VDIV, vdiv, ch, NULL);
+        if (!ok)
+            fail(ErrorCode::ConfigInvalid, "the device refused the volts per division");
+    }
+    if (has_offset) {
+        if (dso)
+            dso->set_zero_offset(offset);
+        else
+            analog->set_zero_offset(offset);
+    }
+    if (has_coupling) {
+        if (dso)
+            dso->set_acCoupling(static_cast<uint8_t>(coupling));
+        else if (!dev->set_config_byte(SR_CONF_PROBE_COUPLING, coupling, ch, NULL))
+            fail(ErrorCode::ConfigInvalid, "the device refused the coupling");
+    }
+    if (has_factor) {
+        if (dso)
+            dso->set_factor(factor);
+        else if (!dev->set_config_uint64(SR_CONF_PROBE_FACTOR, factor, ch, NULL))
+            fail(ErrorCode::ConfigInvalid, "the device refused the probe factor");
+    }
+    push(EventKind::ProbesChanged);
 }
 
 // ===========================================================================

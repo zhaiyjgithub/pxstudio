@@ -245,6 +245,34 @@ bool DsoSignal::go_vDialNext(bool manul)
     return false;
 }
 
+bool DsoSignal::set_vdiv(uint64_t value)
+{
+    if (!enabled())
+        return false;
+    if (_vDial->get_value() == value)
+        return true;
+
+    // Look the step up first: Dial::set_value keeps the selection when it
+    // is not a step, and set_stop_scale needs the old value.
+    const double pre_vdiv = _vDial->get_value();
+    if (!_vDial->set_value(value))
+        return false;
+
+    if (_autoV)
+        autoV_end();
+    if (session->is_running_status())
+        session->refresh(RefreshShort);
+
+    session->get_device()->set_config_uint64(SR_CONF_PROBE_VDIV, _vDial->get_value(), _probe, NULL);
+    if (session->is_stopped_status())
+        set_stop_scale(_stop_scale * (pre_vdiv / _vDial->get_value()));
+    session->get_device()->set_config_uint16(SR_CONF_PROBE_OFFSET, _zero_offset, _probe, NULL);
+
+    vdial_changed();
+    notify_changed();
+    return true;
+}
+
 bool DsoSignal::load_settings()
 {
     int v;
@@ -399,6 +427,13 @@ void DsoSignal::set_zero_ratio(double ratio)
 {
     _zero_offset = ratio2value(ratio);
     session->get_device()->set_config_uint16(SR_CONF_PROBE_OFFSET, _zero_offset, _probe, NULL);
+}
+
+void DsoSignal::set_zero_offset(int value)
+{
+    _zero_offset = value;
+    session->get_device()->set_config_uint16(SR_CONF_PROBE_OFFSET, _zero_offset, _probe, NULL);
+    notify_changed();
 }
 
 void DsoSignal::set_factor(uint64_t factor)

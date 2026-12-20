@@ -80,6 +80,13 @@ public:
     void set_vDialActive(bool active);
     bool go_vDialPre(bool manul);
     bool go_vDialNext(bool manul);
+    /**
+     * Selects volts/div `value` (mV, one of the dial's steps) and re-sends
+     * the offset, as go_vDialPre/Next do for one step. Returns false for a
+     * disabled channel or a value that is not a step. A manual change ends
+     * a running auto set of the vertical scale.
+     */
+    bool set_vdiv(uint64_t value);
     inline Dial* get_vDial() { return _vDial; }
     uint64_t get_vDialValue();
     uint16_t get_vDialSel();
@@ -112,6 +119,9 @@ public:
 
     double get_zero_ratio();
     void set_zero_ratio(double ratio);
+    /** The zero line as the device's offset value (ref_min .. ref_max). */
+    inline int get_zero_offset() const { return _zero_offset; }
+    void set_zero_offset(int value);
     int get_hw_offset();
 
     int ratio2value(double ratio);
