@@ -287,6 +287,12 @@ public:
     }
 };
 
+// Defined in the trigger section below.
+QJsonObject trigger_to_json();
+bool trigger_from_json(const QJsonObject &session);
+void trigger_file_opened();
+void trigger_device_opened();
+
 bool SessionDataGetter::genSessionData(std::string &str)
 {
     // The minimal session entry of a saved file. The full device/view
@@ -308,6 +314,10 @@ bool SessionDataGetter::genSessionData(std::string &str)
             channels.append(ch);
         }
         root["Channels"] = channels;
+        // Our own object, not PXTOOL's UI-shaped "trigger" (see trigger_to_json).
+        const QJsonObject trigger = trigger_to_json();
+        if (!trigger.isEmpty())
+            root["pxstudioTrigger"] = trigger;
     }
     str = QJsonDocument(root).toJson().toStdString();
     return true;
@@ -568,6 +578,7 @@ void open_device(rust::Str id)
         fail(ErrorCode::MissingDevice, "no device has the id " + text);
     if (!core().session->set_device(handle))
         fail(ErrorCode::DeviceError, "the device could not be opened");
+    trigger_device_opened();
 }
 
 rust::Vec<DecoderLoadRaw> open_file(rust::Str path)
@@ -579,6 +590,22 @@ rust::Vec<DecoderLoadRaw> open_file(rust::Str path)
     const std::string name = file.toUtf8().toStdString();
     if (!core().session->set_file(file))
         fail(ErrorCode::LoadFailed, "the file could not be opened: " + std::string(path));
+
+    // The trigger saved with the file is shown, not armed. A file without one
+    // (an older .dsl) leaves the defaults.
+    trigger_file_opened();
+    {
+        ZipReader reader(name.c_str());
+        ZipInnerFileData *data = reader.HaveArchive() ? reader.GetInnterFileData("session") : nullptr;
+        if (data) {
+            QJsonParseError err;
+            QJsonDocument doc = QJsonDocument::fromJson(QByteArray(data->data(), data->size()), &err);
+            reader.ReleaseInnerFileData(data);
+            if (err.error == QJsonParseError::NoError && doc.isObject())
+                trigger_from_json(doc.object());
+        }
+    }
+    push(EventKind::TriggerChanged);
 
     rust::Vec<DecoderLoadRaw> results;
     DeviceAgent *dev = core().session->get_device();
@@ -1876,6 +1903,220 @@ void set_dso_trigger(const DsoTriggerRaw &want)
     g_dso.holdoff = want.holdoff;
     push(EventKind::TriggerChanged);
 }
+
+// ---------------------------------------------------------------------------
+// The trigger in the session entry of a .dsl file, key "pxstudioTrigger".
+// PXTOOL's own "trigger" object is shaped like its dock widgets; this one is
+// the bridge's LogicTriggerRaw / DsoTriggerRaw, so PXTOOL never misreads it.
+// ---------------------------------------------------------------------------
+namespace {
+/* The trigger shown for the open file came from it, not from a device. */
+bool g_trigger_from_file = false;
+
+bool valid_symbols(const QString &s)
+{
+    if (s.size() > static_cast<int>(MaxTriggerProbes))
+        return false;
+    for (const QChar c : s)
+        if (!QString("01XRFC").contains(c))
+            return false;
+    return true;
+}
+
+QJsonObject stage_to_json(const TriggerStageRaw &s)
+{
+    QJsonObject o;
+    o["value0"] = QString::fromStdString(std::string(s.value0));
+    o["value1"] = QString::fromStdString(std::string(s.value1));
+    o["inv0"] = s.inv0;
+    o["inv1"] = s.inv1;
+    o["logic"] = static_cast<int>(s.logic);
+    o["contiguous"] = s.contiguous;
+    o["count"] = static_cast<qint64>(s.count);
+    return o;
+}
+
+bool stage_from_json(const QJsonValue &v, TriggerStageRaw &s)
+{
+    if (!v.isObject())
+        return false;
+    const QJsonObject o = v.toObject();
+    const QString v0 = o["value0"].toString(), v1 = o["value1"].toString();
+    const int logic = o["logic"].toInt(-1);
+    const double count = o["count"].toDouble(0);
+    if (!valid_symbols(v0) || !valid_symbols(v1) || logic < 0 || logic > 1 || count < 1 || count > 0x7fffffff)
+        return false;
+    s.value0 = rust::String(v0.toStdString());
+    s.value1 = rust::String(v1.toStdString());
+    s.inv0 = o["inv0"].toBool();
+    s.inv1 = o["inv1"].toBool();
+    s.logic = static_cast<uint8_t>(logic);
+    s.contiguous = o["contiguous"].toBool();
+    s.count = static_cast<uint32_t>(count);
+    return true;
+}
+
+/* The same checks apply_logic_trigger makes, without touching libsigrok. */
+bool logic_from_json(const QJsonObject &o, LogicTriggerRaw &t)
+{
+    t = default_logic_trigger();
+    const int position = o["position"].toInt(0), mode = o["mode"].toInt(-1);
+    const int channel = o["serialChannel"].toInt(-1), bits = o["serialBits"].toInt(0);
+    if (position < 1 || position > kMaxPosition || mode < 0 || mode > 2)
+        return false;
+    if (channel < 0 || channel >= static_cast<int>(MaxTriggerProbes) || bits < 1 || bits > 16)
+        return false;
+    const QString simple = o["simple"].toString(), start = o["serialStart"].toString(),
+                  stop = o["serialStop"].toString(), clock = o["serialClock"].toString(),
+                  data = o["serialData"].toString();
+    for (const QString &p : {simple, start, stop, clock, data})
+        if (!valid_symbols(p))
+            return false;
+    const QJsonArray stages = o["stages"].toArray();
+    if (stages.isEmpty() || stages.size() > kMaxStages)
+        return false;
+    std::vector<TriggerStageRaw> parsed;
+    for (const QJsonValue &v : stages) {
+        TriggerStageRaw s;
+        if (!stage_from_json(v, s))
+            return false;
+        parsed.push_back(std::move(s));
+    }
+    t.enabled = o["enabled"].toBool();
+    t.position = static_cast<uint32_t>(position);
+    t.mode = mode;
+    t.simple = rust::String(simple.toStdString());
+    t.stages.clear();
+    for (auto &s : parsed)
+        t.stages.push_back(std::move(s));
+    t.serial_start = rust::String(start.toStdString());
+    t.serial_stop = rust::String(stop.toStdString());
+    t.serial_clock = rust::String(clock.toStdString());
+    t.serial_data = rust::String(data.toStdString());
+    t.serial_channel = channel;
+    t.serial_bits = static_cast<uint32_t>(bits);
+    return true;
+}
+
+bool dso_from_json(const QJsonObject &o, DsoCache &c)
+{
+    const int position = o["position"].toInt(0), source = o["source"].toInt(-1), slope = o["slope"].toInt(-1);
+    const int channel = o["channel"].toInt(-1), margin = o["margin"].toInt(-1);
+    const double holdoff = o["holdoff"].toDouble(-1);
+    if (position < 1 || position > 99 || source < DSO_TRIGGER_AUTO || source > DSO_TRIGGER_CH0O1)
+        return false;
+    if ((slope != DSO_TRIGGER_RISING && slope != DSO_TRIGGER_FALLING) || margin < 0 || margin > 15)
+        return false;
+    if (channel < 0 || channel >= DS_MAX_DSO_PROBES_NUM || holdoff < 0 || holdoff > 1000000000.0)
+        return false;
+    c.position = position;
+    c.source = source;
+    c.slope = slope;
+    c.channel = channel;
+    c.margin = margin;
+    c.holdoff = static_cast<uint64_t>(holdoff);
+    return true;
+}
+} // namespace
+
+namespace {
+QJsonObject trigger_to_json()
+{
+    DeviceAgent *dev = core().session->get_device();
+    if (!dev->have_instance())
+        return QJsonObject();
+    // A file that carries no trigger has nothing to write back.
+    if (dev->is_file() && !g_trigger_from_file)
+        return QJsonObject();
+    const int mode = dev->get_work_mode();
+    QJsonObject root;
+    root["version"] = 1;
+    if (mode == LOGIC) {
+        const LogicTriggerRaw t = g_logic_ready ? g_logic : default_logic_trigger();
+        QJsonObject o;
+        o["enabled"] = t.enabled;
+        o["position"] = static_cast<qint64>(t.position);
+        o["mode"] = t.mode;
+        o["simple"] = QString::fromStdString(std::string(t.simple));
+        QJsonArray stages;
+        for (const auto &s : t.stages)
+            stages.append(stage_to_json(s));
+        o["stages"] = stages;
+        o["serialStart"] = QString::fromStdString(std::string(t.serial_start));
+        o["serialStop"] = QString::fromStdString(std::string(t.serial_stop));
+        o["serialClock"] = QString::fromStdString(std::string(t.serial_clock));
+        o["serialData"] = QString::fromStdString(std::string(t.serial_data));
+        o["serialChannel"] = t.serial_channel;
+        o["serialBits"] = static_cast<qint64>(t.serial_bits);
+        root["logic"] = o;
+    } else if (mode == DSO) {
+        const DsoTriggerRaw t = dso_trigger();
+        QJsonObject o;
+        o["position"] = t.position;
+        o["source"] = t.source;
+        o["slope"] = t.slope;
+        o["channel"] = t.channel;
+        o["margin"] = t.margin;
+        o["holdoff"] = static_cast<double>(t.holdoff);
+        root["dso"] = o;
+    } else {
+        return QJsonObject();
+    }
+    return root;
+}
+
+/* A file was just opened: forget the device's trigger (an older file has none
+ * and shows the defaults), then let trigger_from_json fill in the saved one. */
+void trigger_file_opened()
+{
+    g_logic = default_logic_trigger();
+    g_logic_ready = true;
+    ds_trigger_reset();
+    ds_trigger_set_pos(static_cast<uint16_t>(g_logic.position));
+    g_dso = DsoCache();
+    g_dso.device = core().session->get_device()->handle();
+    g_trigger_from_file = true;
+}
+
+/* Restores what trigger_to_json wrote. Nothing is armed: a file has no
+ * trigger hardware, so only the bridge's copy changes. An object that fails
+ * the checks leaves the defaults. */
+bool trigger_from_json(const QJsonObject &session)
+{
+    const QJsonObject root = session["pxstudioTrigger"].toObject();
+    if (root["version"].toInt(0) != 1)
+        return false;
+    bool ok = false;
+    if (root["logic"].isObject()) {
+        LogicTriggerRaw t;
+        if (logic_from_json(root["logic"].toObject(), t)) {
+            g_logic = t;
+            ok = true;
+        }
+    }
+    if (root["dso"].isObject()) {
+        DsoCache c;
+        c.device = g_dso.device;
+        if (dso_from_json(root["dso"].toObject(), c)) {
+            g_dso = c;
+            ok = true;
+        }
+    }
+    return ok;
+}
+
+/* Another device was opened: a trigger that came from a file goes. */
+void trigger_device_opened()
+{
+    if (!g_trigger_from_file)
+        return;
+    g_trigger_from_file = false;
+    g_logic_ready = false;
+    g_dso = DsoCache();
+    push(EventKind::TriggerChanged);
+}
+} // namespace
+
 // ===========================================================================
 // Files
 // ===========================================================================

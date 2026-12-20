@@ -192,5 +192,70 @@ fn demo_trigger_configuration_and_status() {
         // The logic trigger comes back with the mode.
         api::set_work_mode(WorkMode::Logic).await.expect("logic mode");
         assert_eq!(api::trigger_state().await.unwrap().logic, simple);
+
+        // ---- the trigger is saved with the file and shown when it is opened ----
+        let dir = std::env::temp_dir().join(format!("pxstudio-core-trigger-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let save_open = |name: &str| {
+            let path = dir.join(name).to_string_lossy().into_owned();
+            let saved = path.clone();
+            async move {
+                api::save(saved, |_| {}).await.expect("save");
+                path
+            }
+        };
+        api::start_capture(true).await.expect("instant capture");
+        api::wait_for_capture(TIMEOUT).await.expect("capture ends");
+        let path = save_open("simple.dsl").await;
+        api::open_file(path.clone()).await.expect("open the saved file");
+        let state = api::trigger_state().await.unwrap();
+        assert!(!state.capabilities.editable);
+        assert_eq!(state.logic, simple, "the simple trigger comes back");
+        // Nothing is armed for a file, and it cannot be changed.
+        api::wait_for_capture(TIMEOUT).await.expect("the file is read");
+        let error = api::set_logic_trigger(advanced.clone()).await.unwrap_err();
+        assert_eq!(error.code, PxErrorCode::InvalidState);
+
+        // The same file without the key (an older .dsl) shows the defaults.
+        let old = dir.join("old.dsl");
+        std::fs::copy(&path, &old).unwrap();
+        let session = std::process::Command::new("zip")
+            .args(["-q", "-d"])
+            .arg(&old)
+            .arg("session")
+            .status()
+            .expect("zip");
+        assert!(session.success());
+        api::open_file(old.to_string_lossy().into_owned()).await.expect("a file without a trigger opens");
+        api::wait_for_capture(TIMEOUT).await.expect("the file is read");
+        let state = api::trigger_state().await.unwrap();
+        assert_eq!(state.logic.position, 1, "{:?}", state.logic);
+        assert!(!state.logic.enabled && state.logic.mode == TriggerMode::Simple);
+        assert!(state.logic.simple.chars().all(|c| c == 'X'));
+
+        // Opening the demo device afterwards drops what the file showed.
+        api::open_file(path.clone()).await.expect("reopen");
+        api::wait_for_capture(TIMEOUT).await.expect("the file is read");
+        assert_eq!(api::trigger_state().await.unwrap().logic, simple);
+        let devices = api::devices().await.unwrap();
+        let demo = devices.iter().find(|d| d.name == "Demo Device").expect("demo device");
+        api::open_device(demo.id.clone()).await.expect("open the demo again");
+        let state = api::trigger_state().await.unwrap();
+        assert!(state.capabilities.editable);
+        assert_eq!(state.logic.position, 1, "{:?}", state.logic);
+        assert!(!state.logic.enabled && state.logic.simple.chars().all(|c| c == 'X'));
+
+        // An advanced trigger of two stages round-trips too.
+        api::start_capture(true).await.expect("instant capture");
+        api::wait_for_capture(TIMEOUT).await.expect("capture ends");
+        api::set_logic_trigger(advanced.clone()).await.expect("advanced trigger");
+        let path = save_open("advanced.dsl").await;
+        api::open_file(path).await.expect("open the advanced file");
+        api::wait_for_capture(TIMEOUT).await.expect("the file is read");
+        let state = api::trigger_state().await.unwrap();
+        assert!(!state.capabilities.editable);
+        assert_eq!(state.logic, advanced);
+        api::open_device(demo.id.clone()).await.expect("back to the demo");
+        assert_eq!(api::trigger_state().await.unwrap().logic.stages.len(), 1);
     });
 }
