@@ -29,10 +29,10 @@ export const panelSpecs: PanelSpec[] = [
   { id: "waveform", title: "Waveform", placement: "center", render: (core) => <WaveformPanel core={core} /> },
   { id: "device", title: "Device", placement: "sidebar", icon: "cpu", render: (core) => <DevicePanel core={core} /> },
   { id: "trigger", title: "Trigger", placement: "sidebar", icon: "flag-triangle-right", render: (core) => <TriggerPanel core={core} /> },
-  { id: "scope", title: "Scope", placement: "sidebar", icon: "activity", render: (core) => <ScopePanel core={core} /> },
   { id: "measure", title: "Measure", placement: "sidebar", icon: "ruler", render: (core) => <MeasurePanel core={core} /> },
   { id: "decoders", title: "Decoders", placement: "sidebar", icon: "binary", render: (core) => <DecodersPanel core={core} /> },
   { id: "search", title: "Search", placement: "sidebar", icon: "search", render: (core) => <SearchPanel core={core} /> },
+  { id: "scope", title: "Scope", placement: "sidebar", icon: "activity", render: (core) => <ScopePanel core={core} /> },
   { id: "protocol", title: "Protocol", placement: "bottom", render: (core) => <ProtocolPanel core={core} /> },
   { id: "log", title: "Log", placement: "bottom" },
 ];
