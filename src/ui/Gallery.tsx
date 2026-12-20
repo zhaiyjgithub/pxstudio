@@ -23,6 +23,7 @@ import {
   ButtonGroup,
   ButtonGroupText,
   Checkbox,
+  ColorPicker,
   DataTable,
   type DataTableColumn,
   Dialog,
@@ -275,8 +276,18 @@ function Inputs() {
   const rate = signal<string | null>("100m");
   const on = signal(true);
   const checked = signal(false);
+  const color = signal("#0090ff");
   return (
     <View class="gap-6">
+      <Section title="ColorPicker">
+        <Row label="swatch">
+          <ColorPicker label="Trace color" value={color()} onChange={color.set} />
+          <Text class="text-xs text-muted-foreground">{color()}</Text>
+        </Row>
+        <Row label="disabled">
+          <ColorPicker label="Trace color disabled" value="#e5484d" onChange={() => {}} disabled />
+        </Row>
+      </Section>
       <Section title="Input: sizes × states">
         <Each of={sizes}>
           {(s) => (

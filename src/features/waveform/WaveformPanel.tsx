@@ -1,16 +1,24 @@
 // The waveform in the dock's center: the `Waveform` view over the session,
 // its lane layout from the traces and decoders, and its context menu.
 import { Menu } from "nsh/desktop";
-import { View } from "nsh";
+import { signal, View } from "nsh";
 import { act } from "../../store/act";
 import type { Core } from "../../store/core";
 import { activeCursor } from "../measure/cursors";
-import { layoutLanes } from "../../waveform/lanes";
+import { defaultLaneSizes, layoutLanes } from "../../waveform/lanes";
+import { channelHeights, rowHeights } from "../../waveform/rows";
+import { TraceHeaders } from "../../waveform/TraceHeaders";
 import { type WaveContextMenu, Waveform } from "../../waveform/Waveform";
 import { wavePalette } from "../../ui";
 export function WaveformPanel(props: { core: Core }) {
   const core = props.core;
-  const lanes = () => layoutLanes(core.traces(), core.decoders());
+  const viewHeight = signal(0);
+  const lanes = () => {
+    const traces = core.traces();
+    const decoders = core.decoders();
+    const heights = channelHeights(traces, decoders, rowHeights.choices(), viewHeight());
+    return layoutLanes(traces, decoders, defaultLaneSizes, heights);
+  };
   const contextMenu = (e: WaveContextMenu) => {
     const s = core.session();
     if (!s) return;
@@ -26,18 +34,21 @@ export function WaveformPanel(props: { core: Core }) {
     );
   };
   return (
-    <View class="flex-1 bg-wave-bg">
+    <View class="flex-1 bg-wave-bg" onLayout={(e) => viewHeight.set(e.bounds.size.height)}>
       <If when={core.session()}>
         {(s) => (
-          <Waveform
-            class="flex-1"
-            testID="waveform"
-            session={s()}
-            lanes={lanes()}
-            palette={wavePalette()}
-            onContextMenu={contextMenu}
-            onCursorPick={(key) => activeCursor.set(key)}
-          />
+          <View class="flex-1 flex-row">
+            <TraceHeaders core={core} lanes={lanes()} heights={rowHeights} ruler={defaultLaneSizes.top} />
+            <Waveform
+              class="flex-1"
+              testID="waveform"
+              session={s()}
+              lanes={lanes()}
+              palette={wavePalette()}
+              onContextMenu={contextMenu}
+              onCursorPick={(key) => activeCursor.set(key)}
+            />
+          </View>
         )}
       </If>
     </View>

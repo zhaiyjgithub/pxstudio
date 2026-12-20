@@ -23,3 +23,17 @@ test("the appearance switch pins light and dark", async () => {
   await app.press("Light");
   await app.waitFor("Showing light");
 });
+
+test("the color picker chooses a swatch or a hex value", async () => {
+  const app = await open("./Gallery.main.tsx", { platform: "macos", width: 1280, height: 900, colorScheme: "light" });
+  await app.press("role:tab[Inputs]");
+  await app.waitFor("#0090ff");
+  await app.press("label:Trace color");
+  await app.press("label:Color #e5484d");
+  await app.waitFor("#e5484d");
+  await app.press("label:Trace color");
+  await app.type("label:Hex color", "x");
+  await app.submit("label:Hex color");
+  // "#e5484dx" is no color: the value stays.
+  expect(app.texts()).toContain("#e5484d");
+});
