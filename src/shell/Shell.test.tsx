@@ -15,7 +15,8 @@ test("the shell shows the title bar, toolbar, waveform and status bar", async ()
   const app = await shell();
   // The first start of a freshly built runner can take a minute on macOS.
   await app.waitFor("id:status-bar", { timeout: 150000 });
-  await app.waitFor("Demo Device", { timeout: 20000 });
+  // The core may still be starting after the status bar shows (a freshly built runner).
+  await app.waitFor("Demo Device", { timeout: 150000 });
   await app.waitFor("id:waveform");
   expect(app.count("id:title-bar")).toBe(1);
   expect(app.accessibility("role:toolbar[Capture]")).not.toBeNull();
@@ -35,7 +36,7 @@ test("the shell shows the title bar, toolbar, waveform and status bar", async ()
 test("Start Capture runs a capture and the status bar follows it", async () => {
   const app = await shell();
   await app.waitFor("id:status-bar", { timeout: 150000 });
-  await app.waitUntil(() => app.texts().some((t) => /^[1-9]\d* channels$/.test(t)), { timeout: 10000 });
+  await app.waitUntil(() => app.texts().some((t) => /^[1-9]\d* channels$/.test(t)), { timeout: 150000 });
   await app.press("label:Start Capture");
   await app.waitUntil(() => app.texts().some((t) => /^[1-9][\d,]* samples$/.test(t)), { timeout: 20000 });
   await app.waitFor("Stopped", { timeout: 20000 });

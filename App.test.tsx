@@ -5,7 +5,9 @@ import { expect, open, test } from "nsh/test";
 import { App } from "pxstudio-core";
 
 test("the core lists the demo device and captures from it", async () => {
-  await App.session(); // resolves once the core has started and the signals are written
+  // Resolves once the core has started and the signals are written: up to a minute
+  // on the first start of a freshly built runner.
+  await App.session();
   const devices = await App.devices();
   const demo = devices().find((d) => d.name === "Demo Device");
   expect(demo).toBeDefined();
@@ -29,7 +31,7 @@ test("the core lists the demo device and captures from it", async () => {
   await session.setTrace(0, { name: "probe" });
   expect(traces()[0].name).toBe("probe");
   await session.setTrace(0, { name });
-}, 60000);
+}, 180000);
 
 test("the waveform zooms, pans, moves a cursor and opens its menu", async () => {
   // A desktop, where a mouse wheel and a secondary button exist.

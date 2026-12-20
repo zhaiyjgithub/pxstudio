@@ -1,5 +1,7 @@
 # PXTOOL → PXStudio feature parity matrix
 
+> Built at 5a9aa64. Rows completed later carry an **Update:** note at the end of the row; the status column keeps the original assessment.
+
 Read-only investigation. Repo state: PXStudio `nsh-build` at 5a9aa64. Nothing was built or run. Two worktrees (`p5-core-gaps`, `p5-app`) sit at the same commit with no committed work, so their items count as **not done**.
 
 ## 1. Summary
@@ -51,7 +53,7 @@ Total 147 rows. Many "done" rows in the logic workflow are listed once here and 
 | 3 | Switch work mode: Logic / Data Acquisition / Oscilloscope (`devmode.cpp`) | done | `CaptureControls.tsx` mode `Select` (only when the device has >1 mode) | – | `Session.setWorkMode`. |
 | 4 | Sample rate selector (`samplingbar.cpp` `update_sample_rate_selector`) | done | `CaptureControls.tsx` rate `Select` from `sampleConfig().sampleRates` | – | Values from the device. |
 | 5 | Buffer / capture depth selector (1-2-5 duration list from HW depth and rate) | partial | `CaptureControls.tsx` depth `Select`, presets in `options.ts:13` | bridge (in progress: `p5-core-gaps`) | Different semantics, see §4 B2. |
-| 6 | DSO horizontal timebase ("Buffer" shows time/div; `hori_knob`) | needs core | none | bridge | `SessionService::set_time_base` exists, not on the bridge; `ViewState::hori_knob` is never assigned (B1). |
+| 6 | DSO horizontal timebase ("Buffer" shows time/div; `hori_knob`) | needs core | none | bridge | `SessionService::set_time_base` exists, not on the bridge; `ViewState::hori_knob` is never assigned (B1). | **Update:** done (P5 DSO): `Session.setTimebase`; the capture toolbar's time per division; zoom steps it.
 | 7 | RLE flag derived from the buffer entry (`samplingbar.cpp:1266`) | needs core | none | bridge | Part of the SR_CONF work. |
 | 8 | Collect mode Single / Repetitive / Loop | done | `CaptureControls.tsx`, `Session.setCollectMode` | – | Loop is labelled "Rolling" (`options.ts:35`). |
 | 9 | Repetitive interval dialog, 0.1 s for demo/stream (`samplingbar.cpp:1526-1536`, `interval.cpp`) | needs core | none | bridge | `SigSession::set_repeat_intvl` exists. B3. |
@@ -89,9 +91,9 @@ All rows confirmed against `src/features/trigger/*`, `bridge.cpp` and PXTOOL `tr
 | 29 | Logic simple, advanced (1-16 stages), serial trigger, position 1–90 %, stream limits | redesigned | `src/features/trigger/*`, `setLogicTrigger` | – | Limits match (`triggerdock.cpp:77, 296-302` vs `bridge.cpp:1123,1311,1324`). |
 | 30 | Serial trigger data as hex (`triggerdock.cpp:830`) | not done | `PatternField` only | UI | |
 | 31 | DSO trigger: position 1–99, source, slope, channel, hold-off, margin | redesigned | `DsoTriggerForm.tsx`, `setDsoTrigger` | – | Hold-off limit 10 s in both (`dsotriggerdock.cpp:243-262`). |
-| 32 | DSO trigger **level** (voltage; `SR_CONF_TRIGGER_VALUE`, dragged on the waveform) (`dsosignal.cpp`) | needs core | none | bridge | `DsoTrigger` has no level field. |
+| 32 | DSO trigger **level** (voltage; `SR_CONF_TRIGGER_VALUE`, dragged on the waveform) (`dsosignal.cpp`) | needs core | none | bridge | `DsoTrigger` has no level field. | **Update:** done (P5 DSO): `DsoTrigger` level, a NumberInput in mV in the Trigger panel (dragging on the waveform not done).
 | 33 | Trigger in session files | needs core | none | bridge (in progress: `p5-core-gaps`) | |
-| 34 | Auto-trigger on DSO channel (`auto_trig`, `auto_start`) | needs core | none | bridge | `DsoSignal::auto_start` exists in core. |
+| 34 | Auto-trigger on DSO channel (`auto_trig`, `auto_start`) | needs core | none | bridge | `DsoSignal::auto_start` exists in core. | **Update:** done (P5 DSO): `Session.dsoAutoSet`, "Auto set" in the Trigger panel.
 | 35 | Trigger time / trigger-relative time in ruler and cursors | not done | times are `sample/rate` from sample 0 (`measure/format.ts:25`) | bridge | PXTOOL labels a `T` marker (`ruler.cpp:558`) and shifts DSO cursor times by the trigger (`cursor.cpp has_hoff`). |
 | 36 | Trigger mark on waveform | done | renderer, `ViewState.triggerSample` | – | |
 
@@ -200,15 +202,15 @@ DESIGN.md has the full table (24 rows). I confirmed the status of each against `
 | --- | --- | --- | --- | --- | --- |
 | 104 | DSO channel rendering | partial | `analog_columns` in renderer; `layoutLanes` gives `dso` lanes 96 pt | – | Demo only; no scale, no zero line labels, no V/div. |
 | 105 | Per-channel enable | done | Device panel | – | |
-| 106 | V/div (knob, keys 0/1 + Up/Down, `Set V/div...` menu), Auto range | needs core | none | bridge | `SessionService::set_probe_config` (`ProbeConfig.vdiv`) exists. |
-| 107 | Vertical offset / position | needs core | none | bridge | `DsoSignal::set_zero_ratio`. |
+| 106 | V/div (knob, keys 0/1 + Up/Down, `Set V/div...` menu), Auto range | needs core | none | bridge | `SessionService::set_probe_config` (`ProbeConfig.vdiv`) exists. | **Update:** done (P5 DSO): V/div Select per channel in the Scope panel (Auto range: Auto set).
+| 107 | Vertical offset / position | needs core | none | bridge | `DsoSignal::set_zero_ratio`. | **Update:** done (P5 DSO): offset NumberInput per channel (device counts).
 | 108 | Coupling AC / DC / GND (`SR_CONF_PROBE_COUPLING`) | needs core | none | bridge | `ProbeConfig.coupling`. |
 | 109 | Probe factor 1x/10x… | needs core | none | bridge | `ProbeConfig.vfactor`. |
 | 110 | Bandwidth limit | needs core | none | bridge | SR_CONF. |
-| 111 | Horizontal timebase and zoom as timebase knob | needs core | none | bridge | B1. |
+| 111 | Horizontal timebase and zoom as timebase knob | needs core | none | bridge | B1. | **Update:** done (P5 DSO): B1 fixed.
 | 112 | Run / Stop, Single | partial | Start / Stop; no DSO Single button | UI | |
-| 113 | Auto measurements: Freq, Period, ±Duty, +Count, Rise/Fall, ±Width, BrstW, Ampl, High/Low, RMS, Mean, PK-PK, Max/Min, ±Over (`dsomeasure.cpp`, `dsosignal.cpp:get_measure`, `DSO_MEASURE_TYPE`) | needs core | none | bridge | `get_measurements()` is logic-pulse only (`session_service.cpp:2807`). |
-| 114 | Measure item picker per channel, shown in the status area (`viewstatus.cpp`) | needs core | none | UI after 113 | |
+| 113 | Auto measurements: Freq, Period, ±Duty, +Count, Rise/Fall, ±Width, BrstW, Ampl, High/Low, RMS, Mean, PK-PK, Max/Min, ±Over (`dsomeasure.cpp`, `dsosignal.cpp:get_measure`, `DSO_MEASURE_TYPE`) | needs core | none | bridge | `get_measurements()` is logic-pulse only (`session_service.cpp:2807`). | **Update:** done (P5 DSO): `Session.dsoMeasurements`, 20 kinds in the Scope panel table.
+| 114 | Measure item picker per channel, shown in the status area (`viewstatus.cpp`) | needs core | none | UI after 113 | | **Update:** partial (P5 DSO): all kinds shown per channel in the Scope panel; no per-channel picker in the status area yet.
 | 115 | Calibration: auto, manual (gain, offset, compensation), save (`calibration.cpp`, `SR_CONF_CALI`, `ZERO_*`, `PROBE_VGAIN`, `PROBE_PREOFF`, `PROBE_COMB_COMP`) | needs core | none | bridge | No calibration calls in `ISessionService`; they are `SR_CONF_*` through the device agent. |
 | 116 | Trigger | see §3.3 | | | |
 | 117 | X/Y cursors with voltage and frequency | needs core | none | core | §3.5. |
