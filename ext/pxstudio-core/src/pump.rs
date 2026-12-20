@@ -43,6 +43,7 @@ pub struct Dirty {
     pub device: bool,
     pub devices: bool,
     pub trigger: bool,
+    pub options: bool,
     /// The batch has high-frequency events: hold it open for a frame.
     pub high_rate: bool,
 }
@@ -59,12 +60,13 @@ impl Dirty {
             device: true,
             devices: true,
             trigger: true,
+            options: true,
             high_rate: false,
         }
     }
 
     pub fn any(&self) -> bool {
-        self.capture || self.config || self.traces || self.view || self.decoders || self.device || self.devices || self.trigger
+        self.capture || self.config || self.traces || self.view || self.decoders || self.device || self.devices || self.trigger || self.options
     }
 
     /// Folds `event` in.
@@ -87,6 +89,7 @@ impl Dirty {
                         self.device = true;
                         self.devices = true;
                         self.trigger = true;
+                        self.options = true;
                     }
                 }
             }
@@ -106,6 +109,7 @@ impl Dirty {
                 self.traces = true;
                 self.config = true;
                 self.trigger = true;
+                self.options = true;
             }
             EventKind::SessionError => self.capture = true,
             EventKind::DecodeDone => {
@@ -200,6 +204,7 @@ struct Snapshot {
     device: Option<Option<CurrentDevice>>,
     devices: Option<Vec<DeviceInfo>>,
     trigger: Option<TriggerState>,
+    options: Option<Vec<DeviceOption>>,
 }
 
 /// Reads what `dirty` names from the core and writes the changed signals.
@@ -218,6 +223,7 @@ pub async fn refresh(dirty: Dirty) -> Result<(), PxError> {
             }),
             devices: d.devices.then(|| ffi::device_list().into_iter().map(Into::into).collect()),
             trigger: d.trigger.then(crate::api::read_trigger_state),
+            options: d.options.then(|| ffi::list_device_options().into_iter().map(Into::into).collect()),
         }
     })
     .await?;
@@ -229,6 +235,7 @@ pub async fn refresh(dirty: Dirty) -> Result<(), PxError> {
     put(snapshot.device);
     put(snapshot.devices);
     put(snapshot.trigger);
+    put(snapshot.options);
     Ok(())
 }
 
@@ -281,6 +288,19 @@ mod tests {
         let mut d = Dirty::default();
         d.add(&event(EventKind::TriggerChanged, 0));
         assert_eq!(d, Dirty { trigger: true, ..Dirty::default() });
+    }
+
+    #[test]
+    fn option_changes_mark_the_options() {
+        let mut d = Dirty::default();
+        d.add(&event(EventKind::CoreMessage, 6003)); // DSV_MSG_DEVICE_OPTIONS_UPDATED
+        assert!(d.options && d.config && d.traces);
+        let mut d = Dirty::default();
+        d.add(&event(EventKind::TriggerChanged, 0));
+        assert!(!d.options);
+        let mut d = Dirty::default();
+        d.add(&event(EventKind::DataUpdated, 0));
+        assert!(!d.options);
     }
 
     #[test]

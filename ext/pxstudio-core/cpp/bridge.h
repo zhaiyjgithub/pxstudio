@@ -62,6 +62,7 @@ struct LogicTriggerRaw;
 struct DsoTriggerRaw;
 struct TriggerCapsRaw;
 struct SearchRaw;
+struct DeviceOptionRaw;
 
 // ---- lifecycle ----
 void init_core(const CoreOptions &options);
@@ -84,6 +85,10 @@ void set_sample_limit(uint64_t limit);
 void set_work_mode(int32_t mode);
 void set_collect_mode(int32_t mode);
 void set_demo_pattern(rust::Str pattern);
+// ---- device options ----
+rust::Vec<DeviceOptionRaw> list_device_options();
+void set_device_option(rust::Str id, int32_t given, bool bool_value,
+                       double number_value, rust::Str choice_value);
 
 // ---- traces ----
 rust::Vec<TraceRaw> traces();

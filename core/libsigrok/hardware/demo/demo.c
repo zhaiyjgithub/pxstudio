@@ -182,6 +182,8 @@ static int vdev_init(struct sr_dev_inst *sdi)
     vdev->ref_min = 1;
     vdev->ref_max = 255;
     vdev->max_height = 0;
+    vdev->vth = 1.0;
+    vdev->clock_edge = FALSE;
     vdev->mstatus.measure_valid = TRUE;
     vdev->packet_buffer = NULL;
 
@@ -891,6 +893,12 @@ static int config_get(int id, GVariant **data, const struct sr_dev_inst *sdi,
     case SR_CONF_MAX_HEIGHT_VALUE:
         *data = g_variant_new_byte(vdev->max_height);
         break;
+    case SR_CONF_VTH:
+        *data = g_variant_new_double(vdev->vth);
+        break;
+    case SR_CONF_CLOCK_EDGE:
+        *data = g_variant_new_boolean(vdev->clock_edge);
+        break;
     case SR_CONF_PROBE_OFFSET:
         if (ch){
             *data = g_variant_new_uint16(ch->offset);
@@ -1181,6 +1189,12 @@ static int config_set(int id, GVariant *data, struct sr_dev_inst *sdi,
         }
         sr_dbg("%s: setting Signal Max Height to %d",
                __func__, vdev->max_height);
+        break;
+    case SR_CONF_VTH:
+        vdev->vth = g_variant_get_double(data);
+        break;
+    case SR_CONF_CLOCK_EDGE:
+        vdev->clock_edge = g_variant_get_boolean(data);
         break;
     case SR_CONF_PROBE_EN:
         ch->enabled = g_variant_get_boolean(data);

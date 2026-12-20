@@ -394,3 +394,29 @@ pub async fn search(from: u64, forward: bool, pattern: String) -> Result<Option<
 pub async fn search_all(pattern: String, limit: u32) -> Result<SearchResult, PxError> {
     core::try_call(move || cxx(ffi::search_all(&pattern, limit)).map(Into::into)).await
 }
+
+// ---- device options ----
+
+pub async fn device_options() -> Result<Vec<DeviceOption>, PxError> {
+    core::call(|| ffi::list_device_options().into_iter().map(Into::into).collect()).await
+}
+
+/// Sets device option `id`; `value` must have exactly one field.
+pub async fn set_device_option(id: String, value: DeviceOptionValue) -> Result<(), PxError> {
+    // In the order of the bridge's `given`: 0 bool, 1 choice, 2 number.
+    let set = [value.bool_value.is_some(), value.choice_value.is_some(), value.number_value.is_some()];
+    if set.iter().filter(|s| **s).count() != 1 {
+        return Err(PxError::invalid("a device option value has exactly one of boolValue, numberValue and choiceValue"));
+    }
+    let given = set.iter().position(|s| *s).unwrap_or(0) as i32;
+    core::try_call(move || {
+        cxx(ffi::set_device_option(
+            &id,
+            given,
+            value.bool_value.unwrap_or(false),
+            value.number_value.unwrap_or(0.0),
+            value.choice_value.as_deref().unwrap_or(""),
+        ))
+    })
+    .await
+}

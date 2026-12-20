@@ -221,6 +221,8 @@ struct session_vdev
     uint32_t ref_min;
     uint32_t ref_max;
     uint8_t max_height;
+    double vth;        // test affordance: a number option (SR_CONF_VTH)
+    gboolean clock_edge; // test affordance: a bool option (SR_CONF_CLOCK_EDGE)
     struct sr_status mstatus;
     struct session_packet_buffer   *packet_buffer;
     uint8_t   trigger_hrate; //dso trig position.
@@ -391,6 +393,10 @@ static const int hwoptions[] = {
     SR_CONF_PATTERN_MODE,
     SR_CONF_MAX_HEIGHT,
     SR_CONF_HAVE_ADVANCED_TRIGGER,
+    /* Test affordances: give the app a number and a bool device option
+     * to show; they change nothing in the generated data. */
+    SR_CONF_VTH,
+    SR_CONF_CLOCK_EDGE,
 };
 
 static const int32_t sessions[] = {

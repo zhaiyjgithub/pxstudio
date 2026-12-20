@@ -256,6 +256,10 @@ pub struct SampleConfig {
     pub sample_limit: f64,
     /// The sample rates the device offers, in Hz.
     pub sample_rates: Vec<f64>,
+    /// The sample counts the device can capture, ascending.
+    pub sample_depths: Vec<f64>,
+    /// The most samples the hardware holds; 0 when unknown.
+    pub hardware_depth: f64,
     /// The work mode.
     pub work_mode: WorkMode,
     /// The work modes the device offers.
@@ -274,6 +278,8 @@ impl From<ffi::SampleConfigRaw> for SampleConfig {
             sample_rate: c.sample_rate as f64,
             sample_limit: c.sample_limit as f64,
             sample_rates: c.sample_rates.iter().map(|r| *r as f64).collect(),
+            sample_depths: c.sample_depths.iter().map(|d| *d as f64).collect(),
+            hardware_depth: c.hardware_depth as f64,
             work_mode: WorkMode::from_raw(c.work_mode),
             work_modes: c.work_modes.iter().map(|m| WorkMode::from_raw(*m)).collect(),
             collect_mode: CollectMode::from_raw(c.collect_mode),
@@ -784,9 +790,64 @@ pub struct Message {
     pub text: String,
 }
 
+/// A file type the open dialog offers.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct PathFilter {
+    /// Its name ("PXStudio data").
+    pub name: String,
+    /// The extensions it matches, without the dot.
+    pub extensions: Vec<String>,
+}
+/// How `App.pickOpenPath` shows the native open dialog.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct PickOpenPathOptions {
+    /// The dialog's title (none: the system's).
+    pub title: Option<String>,
+    /// The label of the confirming button (none: the system's).
+    pub button_label: Option<String>,
+    /// The absolute folder the dialog starts in (none: the system's choice).
+    pub directory: Option<String>,
+    /// The file types offered (none: any).
+    pub filters: Option<Vec<PathFilter>>,
+}
+/// The native dialog for `options`: one file, no folders.
+pub fn open_dialog_from(options: &PickOpenPathOptions) -> nsh_core::file_dialog::OpenDialog {
+    use nsh_core::file_dialog::{FileFilter, OpenDialog};
+    let mut dialog = OpenDialog::files().multiple(false);
+    if let Some(title) = options.title.as_deref().filter(|t| !t.is_empty()) {
+        dialog = dialog.title(title);
+    }
+    if let Some(label) = options.button_label.as_deref().filter(|t| !t.is_empty()) {
+        dialog = dialog.button_label(label);
+    }
+    if let Some(dir) = options.directory.as_deref().filter(|t| !t.is_empty()) {
+        dialog = dialog.directory(dir);
+    }
+    for f in options.filters.iter().flatten() {
+        dialog = dialog.filter(FileFilter::new(f.name.clone(), f.extensions.clone()));
+    }
+    dialog
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn open_dialog_follows_the_options() {
+        let d = open_dialog_from(&PickOpenPathOptions {
+            title: Some("Open File".into()),
+            button_label: Some("Open".into()),
+            directory: Some("/tmp".into()),
+            filters: Some(vec![PathFilter { name: "PXStudio data".into(), extensions: vec!["dsl".into()] }]),
+        });
+        assert_eq!(d.title.as_deref(), Some("Open File"));
+        assert_eq!(d.button_label.as_deref(), Some("Open"));
+        assert_eq!(d.directory.as_deref(), Some(std::path::Path::new("/tmp")));
+        assert_eq!(d.filters.len(), 1);
+        assert_eq!(d.filters[0].name, "PXStudio data");
+        assert!(d.picks_files() && !d.picks_folders());
+        let bare = open_dialog_from(&PickOpenPathOptions::default());
+        assert!(bare.title.is_none() && bare.directory.is_none() && bare.filters.is_empty());
+    }
     #[test]
     fn holdoff_is_in_device_units_of_10_ns() {
         assert_eq!(holdoff_ns_to_raw(1.0e6), 100_000); // 1 ms
@@ -1211,4 +1272,93 @@ pub struct TriggerState {
     pub capabilities: TriggerCapabilities,
     pub logic: LogicTrigger,
     pub dso: DsoTrigger,
+}
+
+/// How a device option is edited.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum)]
+pub enum DeviceOptionKind {
+    /// On or off (`boolValue`).
+    #[default]
+    Bool,
+    /// One of `choices` (`choiceValue`).
+    Choice,
+    /// A number within `min` to `max` (`numberValue`).
+    Number,
+}
+
+/// One entry of a choice option.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct DeviceOptionChoice {
+    /// What `setDeviceOption` takes.
+    pub id: String,
+    /// What to show.
+    pub label: String,
+}
+
+/// A setting the device's driver lists (`SR_CONF_DEVICE_OPTIONS`). Only the
+/// value field of its `kind` is set.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct DeviceOption {
+    /// A stable name, e.g. `vth` or `clock_edge`.
+    pub id: String,
+    /// The driver's `SR_CONF_*` key.
+    pub key: i32,
+    /// The driver's name for the option.
+    pub label: String,
+    pub kind: DeviceOptionKind,
+    pub bool_value: Option<bool>,
+    pub number_value: Option<f64>,
+    /// The id of the current choice.
+    pub choice_value: Option<String>,
+    pub choices: Vec<DeviceOptionChoice>,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub step: Option<f64>,
+    /// Digits after the point to show a number with.
+    pub decimals: i32,
+    /// The number's unit; empty for none.
+    pub unit: String,
+    /// The option cannot change (a file's options).
+    pub locked: bool,
+}
+
+impl From<ffi::DeviceOptionRaw> for DeviceOption {
+    fn from(o: ffi::DeviceOptionRaw) -> Self {
+        let kind = match o.kind {
+            0 => DeviceOptionKind::Bool,
+            1 => DeviceOptionKind::Choice,
+            _ => DeviceOptionKind::Number,
+        };
+        let choices = o
+            .choice_ids
+            .into_iter()
+            .zip(o.choice_labels)
+            .map(|(id, label)| DeviceOptionChoice { id, label })
+            .collect();
+        Self {
+            id: o.id,
+            key: o.key,
+            label: o.label,
+            kind,
+            bool_value: (kind == DeviceOptionKind::Bool).then_some(o.bool_value),
+            number_value: (kind == DeviceOptionKind::Number).then_some(o.number_value),
+            choice_value: (kind == DeviceOptionKind::Choice).then_some(o.choice_value),
+            choices,
+            min: (o.has_range).then_some(o.min),
+            max: (o.has_range).then_some(o.max),
+            step: (o.has_range).then_some(o.step),
+            decimals: o.decimals,
+            unit: o.unit,
+            locked: o.locked,
+        }
+    }
+}
+
+/// The value `setDeviceOption` takes: exactly one field, the one of the
+/// option's `kind`.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct DeviceOptionValue {
+    pub bool_value: Option<bool>,
+    pub number_value: Option<f64>,
+    pub choice_value: Option<String>,
 }

@@ -70,6 +70,7 @@ const DEVICE_CHANGE: Dirty = Dirty {
     device: true,
     devices: true,
     trigger: true,
+    options: true,
     high_rate: false,
 };
 
@@ -82,11 +83,12 @@ const TRIGGER_ONLY: Dirty = Dirty {
     device: false,
     devices: false,
     trigger: true,
+    options: false,
     high_rate: false,
 };
 
 const fn only(capture: bool, config: bool, traces: bool, view: bool, decoders: bool) -> Dirty {
-    Dirty { capture, config, traces, view, decoders, device: false, devices: false, trigger: false, high_rate: false }
+    Dirty { capture, config, traces, view, decoders, device: false, devices: false, trigger: false, options: false, high_rate: false }
 }
 
 /// The results of the last decoder restore (`openFile`, `loadDecoders`).
@@ -141,6 +143,17 @@ impl App {
         Ok(Session {})
     }
 
+    /// Shows the system's open dialog for one file and resolves the path
+    /// the user picked, or `null` when cancelled. Rejects with
+    /// `invalidState` when the dialog cannot show.
+    pub async fn pick_open_path(options: Option<PickOpenPathOptions>) -> Result<Option<String>, JsError> {
+        let dialog = open_dialog_from(&options.unwrap_or_default());
+        match pick_paths(dialog).await {
+            Ok(Some(paths)) => Ok(paths.into_iter().next().map(|p| p.to_string_lossy().into_owned())),
+            Ok(None) => Ok(None),
+            Err(text) => Err(PxError::new(crate::error::PxErrorCode::InvalidState, text).into()),
+        }
+    }
     /// The formats the session exports to.
     pub async fn export_formats() -> Result<Vec<ExportFormat>, JsError> {
         Ok(api::export_formats().await?)
@@ -214,6 +227,15 @@ impl Session {
         global::<TriggerState>()
     }
 
+    /// The settings the device's driver lists (thresholds, clock edge,
+    /// buffers, PWM, ...), each with its kind, value and limits; updates
+    /// after `setDeviceOption` and when the device or its mode changes.
+    pub async fn device_options(this: Instance<Self>) -> Signal<Vec<DeviceOption>> {
+        let _ = this;
+        pump::ensure();
+        global::<Vec<DeviceOption>>()
+    }
+
     // ---- capture ----
 
     /// Starts a capture (`instant`: without waiting for the trigger).
@@ -277,6 +299,18 @@ impl Session {
     pub async fn set_demo_pattern(this: Instance<Self>, pattern: String) -> Result<(), JsError> {
         let _ = this;
         api::set_demo_pattern(pattern).await?;
+        settle(DEVICE_CHANGE).await?;
+        Ok(())
+    }
+
+    /// Sets device option `id` (from `deviceOptions`) to `value`, which has
+    /// only the field of the option's kind. Not while capturing. Rejects with
+    /// `invalidRequest` for an unknown id, a value of the wrong kind or
+    /// outside the option's range or choices, and `configNotSupported` when
+    /// the driver refuses.
+    pub async fn set_device_option(this: Instance<Self>, id: String, value: DeviceOptionValue) -> Result<(), JsError> {
+        let _ = this;
+        api::set_device_option(id, value).await?;
         settle(DEVICE_CHANGE).await?;
         Ok(())
     }

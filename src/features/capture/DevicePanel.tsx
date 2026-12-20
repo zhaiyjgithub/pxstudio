@@ -1,10 +1,70 @@
-// The Device panel: the demo device's pattern and the channels, each
-// switched on or off and named. (The device's own options, read from its
-// SR_CONF description, join it when the core exposes them.)
+// The Device panel: the demo device's pattern, the options the driver
+// lists (a Switch, Select or NumberInput per option kind), and the
+// channels, each switched on or off and named.
 import { Text, View } from "nsh";
-import { Button, Checkbox, Field, FieldLabel, Input, ScrollArea, Select } from "../../ui";
+import type { DeviceOption, DeviceOptionValue } from "pxstudio-core";
+import { Button, Checkbox, Field, FieldLabel, Input, NumberInput, ScrollArea, Select, Switch } from "../../ui";
 import { act } from "../../store/act";
 import type { Core } from "../../store/core";
+function OptionRow(props: { core: Core; option: DeviceOption }) {
+  const core = props.core;
+  const o = () => props.option;
+  const off = () => core.running() || o().locked;
+  const set = (value: DeviceOptionValue) => act(core.session()?.setDeviceOption(o().id, value));
+  return (
+    <>
+      <If when={o().kind === "bool"}>
+        <View class="h-7 flex-row items-center gap-2">
+          <Text class="min-w-0 flex-1 text-sm">{o().label}</Text>
+          <Switch
+            size="sm"
+            accessibilityLabel={o().label}
+            testID={`device-option:${o().id}`}
+            checked={o().boolValue ?? false}
+            disabled={off()}
+            onCheckedChange={({ checked }) => set({ boolValue: checked })}
+          />
+        </View>
+      </If>
+      <If when={o().kind === "choice"}>
+        <Field>
+          <FieldLabel label={o().label} />
+          <Select
+            accessibilityLabel={o().label}
+            testID={`device-option:${o().id}`}
+            class="w-full"
+            items={o().choices.map((c) => ({ value: c.id, title: c.label }))}
+            value={o().choiceValue ?? undefined}
+            disabled={off()}
+            onValueChange={({ value }) => value && value !== o().choiceValue && set({ choiceValue: value })}
+          />
+        </Field>
+      </If>
+      <If when={o().kind === "number"}>
+        <Field>
+          <FieldLabel label={o().label} />
+          <NumberInput
+            accessibilityLabel={o().label}
+            testID={`device-option:${o().id}`}
+            class="w-full"
+            min={o().min ?? undefined}
+            max={o().max ?? undefined}
+            step={o().step ?? 1}
+            unit={o().unit || undefined}
+            value={o().numberValue ?? null}
+            disabled={off()}
+            onChange={({ value }) => {
+              if (value === null) return;
+              const places = 10 ** o().decimals;
+              const next = Math.round(value * places) / places;
+              if (next !== o().numberValue) set({ numberValue: next });
+            }}
+          />
+        </Field>
+      </If>
+    </>
+  );
+}
 export function DevicePanel(props: { core: Core }) {
   const core = props.core;
   const locked = () => core.running();
@@ -30,6 +90,14 @@ export function DevicePanel(props: { core: Core }) {
               />
             </Field>
           )}
+        </If>
+        <If when={core.deviceOptions().length > 0}>
+          <View class="gap-2" testID="device:options">
+            <Text class="h-7 text-sm font-medium">Options</Text>
+            <Each of={core.deviceOptions()} key={(o) => o.id}>
+              {(o) => <OptionRow core={core} option={o()} />}
+            </Each>
+          </View>
         </If>
         <View class="gap-1">
           <View class="h-7 flex-row items-center gap-2">

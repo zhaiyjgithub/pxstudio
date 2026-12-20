@@ -334,19 +334,25 @@ test("the panel says why the trigger does not apply: analog mode, and an instant
   await session.setWorkMode("logic");
   await app.waitUntil(() => config().workMode === "logic" && trigger().capabilities.logic, { timeout: 10000 });
 }, 180000);
-test("a file has no trigger: its panel is locked, and the demo's comes back", async () => {
+test("a file shows the trigger saved with it, locked, and the demo's defaults come back", async () => {
   const app = await shell();
   const { session, trigger } = await ready(app);
   await openTrigger(app);
   const path = "/tmp/pxstudio-trigger-test.dsl";
-  await session.start(false);
+  const saved: LogicTrigger = { ...trigger().logic, enabled: true, position: 30, simple: `R${"X".repeat(2)}1${"X".repeat(trigger().logic.simple.length - 4)}` };
+  await session.setLogicTrigger(saved);
+  await app.waitUntil(() => trigger().logic.position === 30, { timeout: 5000 });
+  await session.start(true);
   await session.waitForCapture(60000);
   await session.save(path);
   const devices = await App.devices();
   const demo = devices().find((d) => d.name === "Demo Device");
   await App.openFile(path);
   await app.waitUntil(() => trigger().capabilities.editable === false, { timeout: 20000 });
-  await app.waitFor("A file has no trigger.", { timeout: 10000 });
+  await app.waitFor("The trigger saved with this file, read-only.", { timeout: 10000 });
+  // What was saved is what the locked form shows.
+  expect(trigger().logic).toEqual(saved);
+  await app.waitFor("2 set");
   expect(app.accessibility("label:Trigger position")?.disabled).toBe(true);
   expect(app.accessibility("role:tab[Simple]")?.disabled).toBe(true);
   await app.waitFor("This device has the simple trigger only.");
@@ -354,6 +360,9 @@ test("a file has no trigger: its panel is locked, and the demo's comes back", as
   await app.waitUntil(() => trigger().capabilities.editable === true, { timeout: 20000 });
   await app.waitUntil(() => app.count("id:trigger:locked") === 0, { timeout: 20000 });
   await app.waitFor("role:tablist[Trigger type]");
+  expect(trigger().logic.position).toBe(1);
+  expect(/[^X]/.test(trigger().logic.simple)).toBe(false);
+  await reset(session);
 }, 180000);
 
 test("a stored position above the device's maximum is capped when a change is applied", () => {

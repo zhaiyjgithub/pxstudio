@@ -67,6 +67,7 @@ const typeInto = async (app: App, selector: string, text: string) => {
 };
 const closed = (app: App, selector: string) => app.waitUntil(() => app.count(selector) === 0, { timeout: 10000 });
 
+const askedOpen = (app: App) => app.texts().find((t) => t.startsWith("Asked open: ")) ?? "";
 const backToDemo = async () => {
   const demo = (await (await App.devices())()).find((d) => d.name === "Demo Device");
   if (demo) await App.openDevice(demo.id);
@@ -299,4 +300,40 @@ test("Save… in the question leads to the Save dialog", async () => {
   await app.press("role:button[Save…]");
   await app.waitFor("label:Destination path");
   expect(app.count("label:File path")).toBe(0);
+}, 240000);
+test("Browse in the Open dialog takes the native open dialog's path and asks for .dsl files", async () => {
+  const picked = "/no/such/picked.dsl";
+  const { app } = await fixture({ storage: { "fake.open": JSON.stringify({ path: picked }) } });
+  await ready(app);
+  await app.press("label:Open…");
+  await app.waitFor("label:File path");
+  await app.press("role:button[Browse…]");
+  await app.waitFor(`Open field: ${picked}`);
+  const asked = JSON.parse(askedOpen(app).replace("Asked open: ", ""));
+  expect(asked.title).toBe("Open File");
+  expect(asked.buttonLabel).toBe("Open");
+  expect(asked.directory).toBe(fixtureHome);
+  expect(asked.filters).toEqual([{ name: "PXStudio data", extensions: ["dsl"] }]);
+  // The picked path is what Open uses.
+  await app.press("role:button[Open]");
+  await app.waitFor("Could not open picked.dsl: no such file: /no/such/picked.dsl", { timeout: 10000 });
+}, 180000);
+test("cancelling the native open dialog keeps the typed path; an error shows in the field", async () => {
+  const typed = "/tmp/typed.dsl";
+  const cancelled = await fixture();
+  await ready(cancelled.app);
+  await cancelled.app.press("label:Open…");
+  await cancelled.app.waitFor("label:File path");
+  await typeInto(cancelled.app, "label:File path", typed);
+  await cancelled.app.waitFor(`Open field: ${typed}`);
+  await cancelled.app.press("role:button[Browse…]");
+  await cancelled.app.waitUntil(() => !askedOpen(cancelled.app).includes("none"), { timeout: 5000 });
+  await cancelled.app.waitFor(`Open field: ${typed}`);
+  const failing = await fixture({ storage: { "fake.open": JSON.stringify({ error: "no file chooser" }) } });
+  await ready(failing.app);
+  await failing.app.press("label:Open…");
+  await failing.app.waitFor("label:File path");
+  await failing.app.press("role:button[Browse…]");
+  await failing.app.waitFor("no file chooser");
+  expect(failing.app.count("label:File path")).toBe(1);
 }, 240000);

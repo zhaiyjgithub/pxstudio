@@ -287,6 +287,12 @@ public:
     }
 };
 
+// Defined in the trigger section below.
+QJsonObject trigger_to_json();
+bool trigger_from_json(const QJsonObject &session);
+void trigger_file_opened();
+void trigger_device_opened();
+
 bool SessionDataGetter::genSessionData(std::string &str)
 {
     // The minimal session entry of a saved file. The full device/view
@@ -308,6 +314,10 @@ bool SessionDataGetter::genSessionData(std::string &str)
             channels.append(ch);
         }
         root["Channels"] = channels;
+        // Our own object, not PXTOOL's UI-shaped "trigger" (see trigger_to_json).
+        const QJsonObject trigger = trigger_to_json();
+        if (!trigger.isEmpty())
+            root["pxstudioTrigger"] = trigger;
     }
     str = QJsonDocument(root).toJson().toStdString();
     return true;
@@ -568,6 +578,7 @@ void open_device(rust::Str id)
         fail(ErrorCode::MissingDevice, "no device has the id " + text);
     if (!core().session->set_device(handle))
         fail(ErrorCode::DeviceError, "the device could not be opened");
+    trigger_device_opened();
 }
 
 rust::Vec<DecoderLoadRaw> open_file(rust::Str path)
@@ -579,6 +590,22 @@ rust::Vec<DecoderLoadRaw> open_file(rust::Str path)
     const std::string name = file.toUtf8().toStdString();
     if (!core().session->set_file(file))
         fail(ErrorCode::LoadFailed, "the file could not be opened: " + std::string(path));
+
+    // The trigger saved with the file is shown, not armed. A file without one
+    // (an older .dsl) leaves the defaults.
+    trigger_file_opened();
+    {
+        ZipReader reader(name.c_str());
+        ZipInnerFileData *data = reader.HaveArchive() ? reader.GetInnterFileData("session") : nullptr;
+        if (data) {
+            QJsonParseError err;
+            QJsonDocument doc = QJsonDocument::fromJson(QByteArray(data->data(), data->size()), &err);
+            reader.ReleaseInnerFileData(data);
+            if (err.error == QJsonParseError::NoError && doc.isObject())
+                trigger_from_json(doc.object());
+        }
+    }
+    push(EventKind::TriggerChanged);
 
     rust::Vec<DecoderLoadRaw> results;
     DeviceAgent *dev = core().session->get_device();
@@ -660,6 +687,67 @@ void stop_capture()
         fail(ErrorCode::DeviceError, "the capture could not stop");
 }
 
+/* The most samples one capture can hold (PXTOOL's SamplingBar
+ * update_sample_count_selector). 0 when the device does not say. */
+static uint64_t hardware_depth(DeviceAgent *dev)
+{
+    uint64_t depth = 0;
+    if (dev->supports_config(SR_CONF_HW_DEPTH) && dev->get_config_uint64(SR_CONF_HW_DEPTH, depth))
+        return depth;
+    return 0;
+}
+
+static bool rle_supported(DeviceAgent *dev)
+{
+    bool rle = false;
+    return dev->get_work_mode() == LOGIC && dev->supports_config(SR_CONF_RLE_SUPPORT) &&
+           dev->get_config_bool(SR_CONF_RLE_SUPPORT, rle) && rle;
+}
+
+/* PXTOOL's SamplingBar::LogicMaxSWDepth64 and AnalogMaxSWDepth. */
+static const uint64_t kLogicMaxSwDepth = 16ull * 1000 * 1000 * 1000;
+static const uint64_t kAnalogMaxSwDepth = 100ull * 1000 * 1000;
+
+/* The sample counts a capture can be set to: PXTOOL's 1-2-5 ladder, counted
+ * in samples (not durations), each aligned up to 1024 samples, ascending. */
+static std::vector<uint64_t> sample_depth_list(DeviceAgent *dev)
+{
+    std::vector<uint64_t> list;
+    if (!dev->have_instance())
+        return list;
+    const int mode = dev->get_work_mode();
+    uint64_t hw = hardware_depth(dev);
+    if (hw == 0)
+        hw = dev->get_sample_limit();
+    uint64_t max = hw;
+    if (mode == LOGIC) {
+        if (rle_supported(dev))
+            max = std::min(hw * 1024, kLogicMaxSwDepth);
+    } else if (mode == DSO) {
+        uint64_t dso = 0;
+        if (dev->supports_config(SR_CONF_MAX_DSO_SAMPLELIMITS) &&
+            dev->get_config_uint64(SR_CONF_MAX_DSO_SAMPLELIMITS, dso) && dso > 0)
+            max = dso;
+    } else {
+        max = std::min(hw, kAnalogMaxSwDepth);
+    }
+    if (max < 1024)
+        return list;
+
+    const uint64_t align = 1023;
+    for (uint64_t decade = 1; decade <= max; decade *= 10) {
+        for (uint64_t m : {1, 2, 5}) {
+            const uint64_t n = std::min(((m * decade) + align) & ~align, max);
+            if (n >= 1024 && n <= max)
+                list.push_back(n);
+        }
+    }
+    list.push_back(max);
+    std::sort(list.begin(), list.end());
+    list.erase(std::unique(list.begin(), list.end()), list.end());
+    return list;
+}
+
 SampleConfigRaw sample_config()
 {
     const pv::api::SampleConfig cfg = core().service->get_sample_config();
@@ -687,6 +775,9 @@ SampleConfigRaw sample_config()
     }
 
     DeviceAgent *dev = core().session->get_device();
+    for (uint64_t n : sample_depth_list(dev))
+        r.sample_depths.push_back(n);
+    r.hardware_depth = dev->have_instance() ? hardware_depth(dev) : 0;
     if (dev->have_instance() && dev->is_demo()) {
         r.pattern = rust::String(dev->get_demo_operation_mode().toStdString());
         if (GVariant *list = config_list(SR_CONF_PATTERN_MODE)) {
@@ -714,6 +805,11 @@ void set_sample_limit(uint64_t limit)
 {
     require_idle();
     check(core().service->set_sample_limit(limit));
+    // Past the hardware depth the device records run-length encoded
+    // (PXTOOL's commit_settings); devices without RLE skip this.
+    DeviceAgent *dev = core().session->get_device();
+    if (rle_supported(dev) && dev->supports_config(SR_CONF_RLE))
+        dev->set_config_bool(SR_CONF_RLE, limit > hardware_depth(dev));
     core().session->on_load_config_end();
 }
 
@@ -1117,6 +1213,336 @@ rust::Vec<DecoderLoadRaw> load_decoders(rust::Str json)
 }
 
 // ===========================================================================
+// Device options (SR_CONF_DEVICE_OPTIONS as plain typed data)
+// ===========================================================================
+namespace {
+
+enum class OptKind { Bool, EnumVariant, EnumList, Double, Int };
+
+/// The keys PXTOOL's DeviceOptions binds (prop/binding/deviceoptions.cpp),
+/// each with a stable id for the app. The sampling bar, the oscilloscope
+/// and the trigger panel own SAMPLERATE, TIMEBASE, PROBE_* and
+/// TRIGGER_SOURCE; PATTERN_MODE has the Device panel's pattern Select.
+struct OptSpec {
+    int key;
+    const char *id;
+    OptKind kind;
+    double min, max, step;
+    int decimals;
+    const char *unit;
+};
+
+const OptSpec kOptSpecs[] = {
+    {SR_CONF_CAPTURE_RATIO, "capture_ratio", OptKind::Int, 0, 100, 1, 0, "%"},
+    {SR_CONF_BUFFERSIZE, "buffer_size", OptKind::EnumVariant, 0, 0, 0, 0, ""},
+    {SR_CONF_MAX_HEIGHT, "max_height", OptKind::EnumVariant, 0, 0, 0, 0, ""},
+    {SR_CONF_MAX_HEIGHT_VALUE, "max_height_value", OptKind::EnumVariant, 0, 0, 0, 0, ""},
+    {SR_CONF_ZERO, "zero", OptKind::EnumVariant, 0, 0, 0, 0, ""},
+    {SR_CONF_STREAM, "stream", OptKind::EnumVariant, 0, 0, 0, 0, ""},
+    {SR_CONF_TEST, "test", OptKind::EnumVariant, 0, 0, 0, 0, ""},
+    {SR_CONF_STATUS, "status", OptKind::EnumVariant, 0, 0, 0, 0, ""},
+    {SR_CONF_OPERATION_MODE, "operation_mode", OptKind::EnumList, 0, 0, 0, 0, ""},
+    {SR_CONF_BUFFER_OPTIONS, "buffer_options", OptKind::EnumList, 0, 0, 0, 0, ""},
+    {SR_CONF_THRESHOLD, "threshold", OptKind::EnumList, 0, 0, 0, 0, ""},
+    {SR_CONF_FILTER, "filter", OptKind::EnumList, 0, 0, 0, 0, ""},
+    {SR_CONF_EX_TRIGGER_MATCH, "ex_trigger_match", OptKind::EnumList, 0, 0, 0, 0, ""},
+    {SR_CONF_BANDWIDTH_LIMIT, "bandwidth_limit", OptKind::EnumList, 0, 0, 0, 0, ""},
+    {SR_CONF_VTH, "vth", OptKind::Double, 0, 5, 0.1, 1, "V"},
+    {SR_CONF_PWM0_FREQ, "pwm0_freq", OptKind::Double, 0, 1000000, 1, 1, "Hz"},
+    {SR_CONF_PWM1_FREQ, "pwm1_freq", OptKind::Double, 0, 1000000, 1, 1, "Hz"},
+    {SR_CONF_PWM0_DUTY, "pwm0_duty", OptKind::Double, 0, 100, 1, 1, "%"},
+    {SR_CONF_PWM1_DUTY, "pwm1_duty", OptKind::Double, 0, 100, 1, 1, "%"},
+    {SR_CONF_STREAM_BUFF, "stream_buff", OptKind::Double, 1, 128, 1, 0, "GB"},
+    {SR_CONF_RLE, "rle", OptKind::Bool, 0, 0, 0, 0, ""},
+    {SR_CONF_RLE_SUPPORT, "rle_support", OptKind::Bool, 0, 0, 0, 0, ""},
+    {SR_CONF_CLOCK_TYPE, "clock_type", OptKind::Bool, 0, 0, 0, 0, ""},
+    {SR_CONF_CLOCK_EDGE, "clock_edge", OptKind::Bool, 0, 0, 0, 0, ""},
+    {SR_CONF_TRIGGER_OUT, "trigger_out", OptKind::Bool, 0, 0, 0, 0, ""},
+    {SR_CONF_INSTANT, "instant", OptKind::Bool, 0, 0, 0, 0, ""},
+    {SR_CONF_PWM0_EN, "pwm0_en", OptKind::Bool, 0, 0, 0, 0, ""},
+    {SR_CONF_PWM1_EN, "pwm1_en", OptKind::Bool, 0, 0, 0, 0, ""},
+};
+
+const OptSpec *option_spec_for_key(int key)
+{
+    for (const auto &s : kOptSpecs)
+        if (s.key == key)
+            return &s;
+    return nullptr;
+}
+
+/// A list entry or a current value as the text the app uses for its id:
+/// strings as they are, whole numbers in decimal, anything else as
+/// GVariant prints it.
+std::string variant_id(GVariant *v)
+{
+    if (g_variant_is_of_type(v, G_VARIANT_TYPE_STRING))
+        return g_variant_get_string(v, nullptr);
+    if (g_variant_is_of_type(v, G_VARIANT_TYPE_BOOLEAN))
+        return g_variant_get_boolean(v) ? "1" : "0";
+    if (g_variant_is_of_type(v, G_VARIANT_TYPE_BYTE))
+        return std::to_string(g_variant_get_byte(v));
+    if (g_variant_is_of_type(v, G_VARIANT_TYPE_INT16))
+        return std::to_string(g_variant_get_int16(v));
+    if (g_variant_is_of_type(v, G_VARIANT_TYPE_UINT16))
+        return std::to_string(g_variant_get_uint16(v));
+    if (g_variant_is_of_type(v, G_VARIANT_TYPE_INT32))
+        return std::to_string(g_variant_get_int32(v));
+    if (g_variant_is_of_type(v, G_VARIANT_TYPE_UINT32))
+        return std::to_string(g_variant_get_uint32(v));
+    if (g_variant_is_of_type(v, G_VARIANT_TYPE_INT64))
+        return std::to_string(g_variant_get_int64(v));
+    if (g_variant_is_of_type(v, G_VARIANT_TYPE_UINT64))
+        return std::to_string(g_variant_get_uint64(v));
+    gchar *text = g_variant_print(v, FALSE);
+    std::string s(text);
+    g_free(text);
+    return s;
+}
+
+/// A whole-number variant's value, false for other types.
+bool variant_int(GVariant *v, int64_t &out)
+{
+    if (g_variant_is_of_type(v, G_VARIANT_TYPE_BYTE)) out = g_variant_get_byte(v);
+    else if (g_variant_is_of_type(v, G_VARIANT_TYPE_INT16)) out = g_variant_get_int16(v);
+    else if (g_variant_is_of_type(v, G_VARIANT_TYPE_UINT16)) out = g_variant_get_uint16(v);
+    else if (g_variant_is_of_type(v, G_VARIANT_TYPE_INT32)) out = g_variant_get_int32(v);
+    else if (g_variant_is_of_type(v, G_VARIANT_TYPE_UINT32)) out = g_variant_get_uint32(v);
+    else if (g_variant_is_of_type(v, G_VARIANT_TYPE_INT64)) out = g_variant_get_int64(v);
+    else if (g_variant_is_of_type(v, G_VARIANT_TYPE_UINT64)) out = static_cast<int64_t>(g_variant_get_uint64(v));
+    else return false;
+    return true;
+}
+
+/// The choices of an enum option: ids and labels, and for GVariant lists
+/// the item itself (new reference, caller unrefs) so a set can pass it
+/// back unchanged.
+struct OptChoice {
+    std::string id, label;
+    GVariant *item = nullptr;
+};
+
+std::vector<OptChoice> option_choices(DeviceAgent *dev, const OptSpec &spec)
+{
+    std::vector<OptChoice> out;
+    GVariant *list = dev->get_config_list(nullptr, spec.key);
+    if (!list)
+        return out;
+    if (spec.kind == OptKind::EnumList) {
+        // A pointer to an sr_list_item array that ends with id < 0.
+        if (g_variant_is_of_type(list, G_VARIANT_TYPE_UINT64)) {
+            auto *item = reinterpret_cast<const sr_list_item *>(g_variant_get_uint64(list));
+            for (; item && item->id >= 0; ++item) {
+                OptChoice c;
+                c.id = std::to_string(item->id);
+                c.label = item->name ? item->name : c.id;
+                c.item = g_variant_ref_sink(g_variant_new_int16(static_cast<gint16>(item->id)));
+                out.push_back(std::move(c));
+            }
+        }
+    } else if (g_variant_is_container(list)) {
+        GVariantIter iter;
+        g_variant_iter_init(&iter, list);
+        while (GVariant *v = g_variant_iter_next_value(&iter)) {
+            OptChoice c;
+            c.id = variant_id(v);
+            c.label = c.id;
+            c.item = v;
+            out.push_back(std::move(c));
+        }
+    }
+    g_variant_unref(list);
+    return out;
+}
+
+void free_choices(std::vector<OptChoice> &choices)
+{
+    for (auto &c : choices)
+        if (c.item)
+            g_variant_unref(c.item);
+    choices.clear();
+}
+
+/// Whether the device lists `key` in SR_CONF_DEVICE_OPTIONS.
+bool device_lists_option(DeviceAgent *dev, int key)
+{
+    GVariant *opts = dev->get_config_list(nullptr, SR_CONF_DEVICE_OPTIONS);
+    if (!opts)
+        return false;
+    gsize n = 0;
+    const int32_t *keys = static_cast<const int32_t *>(g_variant_get_fixed_array(opts, &n, sizeof(int32_t)));
+    bool found = false;
+    for (gsize i = 0; i < n && !found; ++i)
+        found = keys[i] == key;
+    g_variant_unref(opts);
+    return found;
+}
+
+} // namespace
+
+rust::Vec<DeviceOptionRaw> list_device_options()
+{
+    rust::Vec<DeviceOptionRaw> out;
+    DeviceAgent *dev = core().session->get_device();
+    if (!dev->have_instance())
+        return out;
+    GVariant *opts = dev->get_config_list(nullptr, SR_CONF_DEVICE_OPTIONS);
+    if (!opts)
+        return out;
+    gsize n = 0;
+    const int32_t *keys = static_cast<const int32_t *>(g_variant_get_fixed_array(opts, &n, sizeof(int32_t)));
+    std::vector<int32_t> list(keys, keys + n);
+    g_variant_unref(opts);
+
+    for (int32_t key : list) {
+        const OptSpec *spec = option_spec_for_key(key);
+        const sr_config_info *info = dev->get_config_info(key);
+        if (!spec || !info)
+            continue;
+        // The bandwidth list only applies while the bandwidth limit is on.
+        if (key == SR_CONF_BANDWIDTH_LIMIT) {
+            bool on = false;
+            dev->get_config_bool(SR_CONF_BANDWIDTH, on);
+            if (!on)
+                continue;
+        }
+        GVariant *cur = dev->get_config(key);
+        if (!cur)
+            continue;
+
+        DeviceOptionRaw o;
+        o.id = rust::String(spec->id);
+        o.key = key;
+        o.label = rust::String(info->name ? info->name : spec->id);
+        o.bool_value = false;
+        o.number_value = 0;
+        o.has_range = false;
+        o.min = o.max = o.step = 0;
+        o.decimals = 0;
+        o.unit = rust::String(spec->unit);
+        o.locked = dev->is_file();
+        bool keep = true;
+        switch (spec->kind) {
+        case OptKind::Bool:
+            o.kind = 0;
+            o.bool_value = g_variant_is_of_type(cur, G_VARIANT_TYPE_BOOLEAN) && g_variant_get_boolean(cur);
+            break;
+        case OptKind::EnumVariant:
+        case OptKind::EnumList: {
+            o.kind = 1;
+            auto choices = option_choices(dev, *spec);
+            for (auto &c : choices) {
+                o.choice_ids.push_back(rust::String(c.id));
+                o.choice_labels.push_back(rust::String(c.label));
+            }
+            free_choices(choices);
+            o.choice_value = rust::String(variant_id(cur));
+            keep = !o.choice_ids.empty();
+            break;
+        }
+        case OptKind::Double:
+        case OptKind::Int: {
+            o.kind = 2;
+            int64_t whole = 0;
+            if (g_variant_is_of_type(cur, G_VARIANT_TYPE_DOUBLE))
+                o.number_value = g_variant_get_double(cur);
+            else if (variant_int(cur, whole))
+                o.number_value = static_cast<double>(whole);
+            else
+                keep = false;
+            o.has_range = true;
+            o.min = spec->min;
+            o.max = spec->max;
+            o.step = spec->step;
+            o.decimals = spec->decimals;
+            break;
+        }
+        }
+        g_variant_unref(cur);
+        if (keep)
+            out.push_back(std::move(o));
+    }
+    return out;
+}
+
+/// Sets option `id`. `given` says which value is set: 0 bool, 1 choice,
+/// 2 number; it must match the option's kind.
+void set_device_option(rust::Str id, int32_t given, bool bool_value, double number_value, rust::Str choice_value)
+{
+    require_idle();
+    DeviceAgent *dev = core().session->get_device();
+    if (!dev->have_instance())
+        fail(ErrorCode::MissingDevice, "no device is open");
+    const std::string name(id);
+    const OptSpec *spec = nullptr;
+    for (const auto &s : kOptSpecs)
+        if (name == s.id)
+            spec = &s;
+    if (!spec || !device_lists_option(dev, spec->key))
+        fail(ErrorCode::InvalidRequest, "the device has no option " + name);
+    if (dev->is_file())
+        fail(ErrorCode::ConfigNotSupported, "a file's options cannot change");
+
+    const int expected = spec->kind == OptKind::Bool ? 0 : (spec->kind == OptKind::EnumVariant || spec->kind == OptKind::EnumList) ? 1 : 2;
+    if (given != expected)
+        fail(ErrorCode::InvalidRequest, "option " + name + " takes a " +
+                                            (expected == 0 ? "bool" : expected == 1 ? "choice" : "number") + " value");
+
+    GVariant *value = nullptr;
+    switch (spec->kind) {
+    case OptKind::Bool:
+        value = g_variant_new_boolean(bool_value);
+        break;
+    case OptKind::EnumVariant:
+    case OptKind::EnumList: {
+        const std::string want(choice_value);
+        auto choices = option_choices(dev, *spec);
+        for (auto &c : choices)
+            if (c.id == want)
+                value = g_variant_ref(c.item);
+        free_choices(choices);
+        if (!value)
+            fail(ErrorCode::InvalidRequest, "option " + name + " has no choice " + want);
+        break;
+    }
+    case OptKind::Double:
+    case OptKind::Int: {
+        if (!std::isfinite(number_value) || number_value < spec->min || number_value > spec->max)
+            fail(ErrorCode::InvalidRequest, "option " + name + " is " + std::to_string(static_cast<long long>(spec->min)) + " to " +
+                                                std::to_string(static_cast<long long>(spec->max)));
+        if (spec->kind == OptKind::Double) {
+            value = g_variant_new_double(number_value);
+        } else {
+            // The device's own integer type (PXTOOL's Int property).
+            const long long n = std::llround(number_value);
+            GVariant *cur = dev->get_config(spec->key);
+            const GVariantType *type = cur ? g_variant_get_type(cur) : G_VARIANT_TYPE_INT32;
+            if (g_variant_type_equal(type, G_VARIANT_TYPE_BYTE)) value = g_variant_new_byte(static_cast<guchar>(n));
+            else if (g_variant_type_equal(type, G_VARIANT_TYPE_INT16)) value = g_variant_new_int16(static_cast<gint16>(n));
+            else if (g_variant_type_equal(type, G_VARIANT_TYPE_UINT16)) value = g_variant_new_uint16(static_cast<guint16>(n));
+            else if (g_variant_type_equal(type, G_VARIANT_TYPE_UINT32)) value = g_variant_new_uint32(static_cast<guint32>(n));
+            else if (g_variant_type_equal(type, G_VARIANT_TYPE_INT64)) value = g_variant_new_int64(n);
+            else if (g_variant_type_equal(type, G_VARIANT_TYPE_UINT64)) value = g_variant_new_uint64(static_cast<guint64>(n));
+            else value = g_variant_new_int32(static_cast<gint32>(n));
+            if (cur)
+                g_variant_unref(cur);
+        }
+        break;
+    }
+    }
+    // set_config sinks and releases one reference; ours stays to drop.
+    g_variant_ref_sink(value);
+    const bool ok = dev->set_config(spec->key, value);
+    g_variant_unref(value);
+    if (!ok)
+        fail(ErrorCode::ConfigNotSupported, "the device refused option " + name);
+    // Reload the sampling list and the channels (as set_trace_enabled does).
+    core().session->on_load_config_end();
+    core().session->broadcast_msg(DSV_MSG_DEVICE_OPTIONS_UPDATED);
+    core().session->notify_signals_changed();
+}
+
+// ===========================================================================
 // Trigger
 // ===========================================================================
 namespace {
@@ -1477,6 +1903,220 @@ void set_dso_trigger(const DsoTriggerRaw &want)
     g_dso.holdoff = want.holdoff;
     push(EventKind::TriggerChanged);
 }
+
+// ---------------------------------------------------------------------------
+// The trigger in the session entry of a .dsl file, key "pxstudioTrigger".
+// PXTOOL's own "trigger" object is shaped like its dock widgets; this one is
+// the bridge's LogicTriggerRaw / DsoTriggerRaw, so PXTOOL never misreads it.
+// ---------------------------------------------------------------------------
+namespace {
+/* The trigger shown for the open file came from it, not from a device. */
+bool g_trigger_from_file = false;
+
+bool valid_symbols(const QString &s)
+{
+    if (s.size() > static_cast<int>(MaxTriggerProbes))
+        return false;
+    for (const QChar c : s)
+        if (!QString("01XRFC").contains(c))
+            return false;
+    return true;
+}
+
+QJsonObject stage_to_json(const TriggerStageRaw &s)
+{
+    QJsonObject o;
+    o["value0"] = QString::fromStdString(std::string(s.value0));
+    o["value1"] = QString::fromStdString(std::string(s.value1));
+    o["inv0"] = s.inv0;
+    o["inv1"] = s.inv1;
+    o["logic"] = static_cast<int>(s.logic);
+    o["contiguous"] = s.contiguous;
+    o["count"] = static_cast<qint64>(s.count);
+    return o;
+}
+
+bool stage_from_json(const QJsonValue &v, TriggerStageRaw &s)
+{
+    if (!v.isObject())
+        return false;
+    const QJsonObject o = v.toObject();
+    const QString v0 = o["value0"].toString(), v1 = o["value1"].toString();
+    const int logic = o["logic"].toInt(-1);
+    const double count = o["count"].toDouble(0);
+    if (!valid_symbols(v0) || !valid_symbols(v1) || logic < 0 || logic > 1 || count < 1 || count > 0x7fffffff)
+        return false;
+    s.value0 = rust::String(v0.toStdString());
+    s.value1 = rust::String(v1.toStdString());
+    s.inv0 = o["inv0"].toBool();
+    s.inv1 = o["inv1"].toBool();
+    s.logic = static_cast<uint8_t>(logic);
+    s.contiguous = o["contiguous"].toBool();
+    s.count = static_cast<uint32_t>(count);
+    return true;
+}
+
+/* The same checks apply_logic_trigger makes, without touching libsigrok. */
+bool logic_from_json(const QJsonObject &o, LogicTriggerRaw &t)
+{
+    t = default_logic_trigger();
+    const int position = o["position"].toInt(0), mode = o["mode"].toInt(-1);
+    const int channel = o["serialChannel"].toInt(-1), bits = o["serialBits"].toInt(0);
+    if (position < 1 || position > kMaxPosition || mode < 0 || mode > 2)
+        return false;
+    if (channel < 0 || channel >= static_cast<int>(MaxTriggerProbes) || bits < 1 || bits > 16)
+        return false;
+    const QString simple = o["simple"].toString(), start = o["serialStart"].toString(),
+                  stop = o["serialStop"].toString(), clock = o["serialClock"].toString(),
+                  data = o["serialData"].toString();
+    for (const QString &p : {simple, start, stop, clock, data})
+        if (!valid_symbols(p))
+            return false;
+    const QJsonArray stages = o["stages"].toArray();
+    if (stages.isEmpty() || stages.size() > kMaxStages)
+        return false;
+    std::vector<TriggerStageRaw> parsed;
+    for (const QJsonValue &v : stages) {
+        TriggerStageRaw s;
+        if (!stage_from_json(v, s))
+            return false;
+        parsed.push_back(std::move(s));
+    }
+    t.enabled = o["enabled"].toBool();
+    t.position = static_cast<uint32_t>(position);
+    t.mode = mode;
+    t.simple = rust::String(simple.toStdString());
+    t.stages.clear();
+    for (auto &s : parsed)
+        t.stages.push_back(std::move(s));
+    t.serial_start = rust::String(start.toStdString());
+    t.serial_stop = rust::String(stop.toStdString());
+    t.serial_clock = rust::String(clock.toStdString());
+    t.serial_data = rust::String(data.toStdString());
+    t.serial_channel = channel;
+    t.serial_bits = static_cast<uint32_t>(bits);
+    return true;
+}
+
+bool dso_from_json(const QJsonObject &o, DsoCache &c)
+{
+    const int position = o["position"].toInt(0), source = o["source"].toInt(-1), slope = o["slope"].toInt(-1);
+    const int channel = o["channel"].toInt(-1), margin = o["margin"].toInt(-1);
+    const double holdoff = o["holdoff"].toDouble(-1);
+    if (position < 1 || position > 99 || source < DSO_TRIGGER_AUTO || source > DSO_TRIGGER_CH0O1)
+        return false;
+    if ((slope != DSO_TRIGGER_RISING && slope != DSO_TRIGGER_FALLING) || margin < 0 || margin > 15)
+        return false;
+    if (channel < 0 || channel >= DS_MAX_DSO_PROBES_NUM || holdoff < 0 || holdoff > 1000000000.0)
+        return false;
+    c.position = position;
+    c.source = source;
+    c.slope = slope;
+    c.channel = channel;
+    c.margin = margin;
+    c.holdoff = static_cast<uint64_t>(holdoff);
+    return true;
+}
+} // namespace
+
+namespace {
+QJsonObject trigger_to_json()
+{
+    DeviceAgent *dev = core().session->get_device();
+    if (!dev->have_instance())
+        return QJsonObject();
+    // A file that carries no trigger has nothing to write back.
+    if (dev->is_file() && !g_trigger_from_file)
+        return QJsonObject();
+    const int mode = dev->get_work_mode();
+    QJsonObject root;
+    root["version"] = 1;
+    if (mode == LOGIC) {
+        const LogicTriggerRaw t = g_logic_ready ? g_logic : default_logic_trigger();
+        QJsonObject o;
+        o["enabled"] = t.enabled;
+        o["position"] = static_cast<qint64>(t.position);
+        o["mode"] = t.mode;
+        o["simple"] = QString::fromStdString(std::string(t.simple));
+        QJsonArray stages;
+        for (const auto &s : t.stages)
+            stages.append(stage_to_json(s));
+        o["stages"] = stages;
+        o["serialStart"] = QString::fromStdString(std::string(t.serial_start));
+        o["serialStop"] = QString::fromStdString(std::string(t.serial_stop));
+        o["serialClock"] = QString::fromStdString(std::string(t.serial_clock));
+        o["serialData"] = QString::fromStdString(std::string(t.serial_data));
+        o["serialChannel"] = t.serial_channel;
+        o["serialBits"] = static_cast<qint64>(t.serial_bits);
+        root["logic"] = o;
+    } else if (mode == DSO) {
+        const DsoTriggerRaw t = dso_trigger();
+        QJsonObject o;
+        o["position"] = t.position;
+        o["source"] = t.source;
+        o["slope"] = t.slope;
+        o["channel"] = t.channel;
+        o["margin"] = t.margin;
+        o["holdoff"] = static_cast<double>(t.holdoff);
+        root["dso"] = o;
+    } else {
+        return QJsonObject();
+    }
+    return root;
+}
+
+/* A file was just opened: forget the device's trigger (an older file has none
+ * and shows the defaults), then let trigger_from_json fill in the saved one. */
+void trigger_file_opened()
+{
+    g_logic = default_logic_trigger();
+    g_logic_ready = true;
+    ds_trigger_reset();
+    ds_trigger_set_pos(static_cast<uint16_t>(g_logic.position));
+    g_dso = DsoCache();
+    g_dso.device = core().session->get_device()->handle();
+    g_trigger_from_file = true;
+}
+
+/* Restores what trigger_to_json wrote. Nothing is armed: a file has no
+ * trigger hardware, so only the bridge's copy changes. An object that fails
+ * the checks leaves the defaults. */
+bool trigger_from_json(const QJsonObject &session)
+{
+    const QJsonObject root = session["pxstudioTrigger"].toObject();
+    if (root["version"].toInt(0) != 1)
+        return false;
+    bool ok = false;
+    if (root["logic"].isObject()) {
+        LogicTriggerRaw t;
+        if (logic_from_json(root["logic"].toObject(), t)) {
+            g_logic = t;
+            ok = true;
+        }
+    }
+    if (root["dso"].isObject()) {
+        DsoCache c;
+        c.device = g_dso.device;
+        if (dso_from_json(root["dso"].toObject(), c)) {
+            g_dso = c;
+            ok = true;
+        }
+    }
+    return ok;
+}
+
+/* Another device was opened: a trigger that came from a file goes. */
+void trigger_device_opened()
+{
+    if (!g_trigger_from_file)
+        return;
+    g_trigger_from_file = false;
+    g_logic_ready = false;
+    g_dso = DsoCache();
+    push(EventKind::TriggerChanged);
+}
+} // namespace
+
 // ===========================================================================
 // Files
 // ===========================================================================

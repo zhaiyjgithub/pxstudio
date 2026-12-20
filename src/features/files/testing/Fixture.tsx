@@ -2,9 +2,9 @@
 // commands and menu, the host, and the three file buttons the toolbar would
 // have. Headless tests cannot read the disk (no `fs` grant), so "the file
 // exists" answers from Storage `fake.exists`, a JSON list of paths. The native
-// save dialog is replaced by the test itself (`open`'s `modules`). Not part
+// save dialog is replaced by the test itself (`open`'s `modules`); the native open dialog answers from Storage `fake.open`. Not part
 // of the app.
-import { cleanup, effect, mount, resource, Storage, Text, View } from "nsh";
+import { cleanup, effect, mount, resource, signal, Storage, Text, View } from "nsh";
 import { Menu, Window } from "nsh/desktop";
 import { createCore } from "../../../store/core";
 import { type Command, createCommands, type ShellActions } from "../../../shell/commands";
@@ -30,8 +30,16 @@ const shell: ShellActions = {
 
 function Body(props: { existing: string[] }) {
   const core = createCore();
+  // The native open dialog is replaced: Storage `fake.open` is `{"path": ...}` or `{"error": ...}`.
+  const askedOpen = signal("none");
   const deps: FilesDeps = {
     ...realDeps,
+    pickOpenPath: async (options) => {
+      askedOpen.set(JSON.stringify(options));
+      const answer = JSON.parse((await Storage.getItem("fake.open")) ?? "{}") as { path?: string; error?: string };
+      if (answer.error) throw new Error(answer.error);
+      return answer.path ?? null;
+    },
     now: () => new Date(2024, 0, 2, 3, 4, 5),
     homeDir: () => fixtureHome,
     // The demo device stands in for hardware, so the question can be asked.
@@ -57,6 +65,7 @@ function Body(props: { existing: string[] }) {
       </View>
       <Text>{`Draft: ${files.draft().path}`}</Text>
       <Text>{`Open field: ${files.openText()}`}</Text>
+      <Text>{`Asked open: ${askedOpen()}`}</Text>
       <Text>{`Unsaved: ${files.unsaved() ? "yes" : "no"}`}</Text>
       <Text>{`Recent: ${files.recent().length}`}</Text>
       <FilesHost core={core} />
