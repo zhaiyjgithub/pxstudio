@@ -12,8 +12,8 @@ export function FilesHost(props: { core: Core }) {
   return (
     <>
       <OpenDialog files={files} />
-      <TransferDialog files={files} kind="save" />
-      <TransferDialog files={files} kind="export" />
+      <TransferDialog core={props.core} files={files} kind="save" />
+      <TransferDialog core={props.core} files={files} kind="export" />
       <UnsavedAlert files={files} />
       <TaskCard files={files} />
     </>

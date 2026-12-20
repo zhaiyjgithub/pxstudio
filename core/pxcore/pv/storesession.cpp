@@ -647,6 +647,10 @@ void StoreSession::save_proc(data::Snapshot *snapshot)
     dsv_info("save task end.");
 
     std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    if (_canceled && !_cancel_honoured && !_has_error) {
+        QFile::remove(_file_name);
+        _cancel_honoured = true;
+    }
     _is_busy = false;   
 }
 
@@ -1132,6 +1136,11 @@ void StoreSession::export_proc(data::Snapshot *snapshot)
 
     dsv_info("export task end.");
     std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    // Cancel pressed while the work was ending: the file is taken back too.
+    if (_canceled && !_cancel_honoured && !_has_error) {
+        QFile::remove(_file_name);
+        _cancel_honoured = true;
+    }
     
     _is_busy = false;
 }

@@ -9,10 +9,19 @@ import { cleanup, computed, effect, Storage, signal, type Accessor } from "nsh";
 import { Application, pickSavePath, type PickSavePathOptions } from "nsh/desktop";
 import { exists } from "fs/promises";
 import { homedir } from "os";
-import { App, type CurrentDevice, type ExportFormat, type PickOpenPathOptions } from "pxstudio-core";
+import { App, type CurrentDevice, type ExportFormat, type ExportOption, type PickOpenPathOptions } from "pxstudio-core";
 import { act, messageOf } from "../../store/act";
 import type { Core } from "../../store/core";
 import { toast } from "../../ui";
+import {
+  type ExportChoices,
+  type OptionValues,
+  choicesError,
+  defaultChoices,
+  exportRequest,
+  normalizeChannels,
+  withValue,
+} from "./exportChoices";
 import {
   baseName,
   checkOpenPath,
@@ -35,6 +44,8 @@ export const storageKeys = {
   recent: "pxstudio.files.recent.v1",
   dirs: "pxstudio.files.dirs.v1",
   format: "pxstudio.files.format.v1",
+  /** The last export choices: original or compressed, and each format's option values. */
+  exportChoices: "pxstudio.files.export-choices.v1",
 } as const;
 
 /** What the controller reaches outside the core; tests replace it. */
@@ -100,6 +111,8 @@ export interface Draft {
   error: string | null;
   /** The file exists and the next Export replaces it. */
   replace: boolean;
+  /** An export's range, channels, rows and format options. */
+  choices: ExportChoices;
 }
 
 export interface Files {
@@ -134,6 +147,22 @@ export interface Files {
   closeDialog: () => void;
   setPath: (path: string) => void;
   setFormat: (id: string) => void;
+  /** An end of the export range: `EDGE` or a cursor's key. */
+  setRange: (end: "from" | "to", value: string) => void;
+  /** The channels to export; `null` for all. */
+  setChannels: (channels: number[] | null) => void;
+  /** The channels an export can name (logic channels that are on). */
+  exportChannels: () => number[];
+  /** Original (every sample) or compressed rows. */
+  setOriginal: (original: boolean) => void;
+  /** A value for one of the format's own options. */
+  setOption: (option: ExportOption, value: { bool?: boolean; number?: number; text?: string }) => void;
+  /** What stops the export (an empty range, no channel), for logic data; `null` when it can go. */
+  exportError: () => string | null;
+  /** The device's data is logic data: the range, channels and rows apply. */
+  logicExport: () => boolean;
+  /** Stops the running write. */
+  cancel: () => void;
   /** The native save dialog for the draft's path. */
   browse: () => Promise<void>;
   /** Writes the file the draft names. */
@@ -166,7 +195,7 @@ const parse = <T,>(text: string | null, fallback: T): T => {
   }
 };
 
-const emptyDraft: Draft = { path: "", formatId: "", error: null, replace: false };
+const emptyDraft: Draft = { path: "", formatId: "", error: null, replace: false, choices: defaultChoices() };
 
 export function createFiles(core: Core, deps: FilesDeps): Files {
   const dialog = signal<FilesDialog | null>(null);
@@ -176,6 +205,7 @@ export function createFiles(core: Core, deps: FilesDeps): Files {
   const dirs = signal<{ open: string; export: string }>({ open: "", export: "" });
   const lastFormat = signal<string | null>(null);
   const allFormats = signal<ExportFormat[]>([]);
+  const remembered = signal<{ original: boolean; options: Record<string, OptionValues> }>({ original: false, options: {} });
   const openText = signal("");
   const openError = signal<string | null>(null);
   const opening = signal(false);
@@ -184,6 +214,9 @@ export function createFiles(core: Core, deps: FilesDeps): Files {
   void Storage.getItem(storageKeys.recent).then((t) => recent.set(parse<string[]>(t, []).filter((p) => typeof p === "string")));
   void Storage.getItem(storageKeys.dirs).then((t) => dirs.set({ open: "", export: "", ...parse(t, {}) }));
   void Storage.getItem(storageKeys.format).then((t) => lastFormat.set(t));
+  void Storage.getItem(storageKeys.exportChoices).then((t) =>
+    remembered.set({ original: false, options: {}, ...parse<Partial<{ original: boolean; options: Record<string, OptionValues> }>>(t, {}) }),
+  );
   void App.exportFormats().then(allFormats.set, () => undefined);
 
   const formats = computed(() => formatsFor(allFormats(), core.device()?.workMode));
@@ -236,10 +269,14 @@ export function createFiles(core: Core, deps: FilesDeps): Files {
     return {
       ...emptyDraft,
       formatId: format?.id ?? "",
+      choices: { ...defaultChoices(remembered().original), values: remembered().options[format?.id ?? ""] ?? {} },
       path: joinPath(startDir("export"), defaultName(device, capturedAt ?? deps.now(), extensionOfFormat(format) || "csv")),
     };
   };
 
+  const cursors = () => core.viewState()?.cursors ?? [];
+  const logicExport = () => core.device()?.workMode === "logic";
+  const exportChannels = () => core.traces().filter((t) => t.kind === "logic" && t.enabled).map((t) => t.index);
   const files: Files = {
     dialog,
     draft,
@@ -299,7 +336,19 @@ export function createFiles(core: Core, deps: FilesDeps): Files {
       const ext = extensionOf(d.path);
       const follows = !ext || formatForPath(formats(), d.path) !== undefined;
       const path = follows ? replaceExtension(d.path, extensionOfFormat(next)) : d.path;
-      draft.set({ ...d, formatId: id, path, error: null, replace: false });
+      draft.set({ ...d, formatId: id, path, error: null, replace: false, choices: { ...d.choices, values: remembered().options[id] ?? {} } });
+    },
+    setRange: (end, value) => draft.set({ ...draft(), choices: { ...draft().choices, [end]: value } }),
+    setChannels: (channels) =>
+      draft.set({ ...draft(), choices: { ...draft().choices, channels: channels === null ? null : normalizeChannels(channels, exportChannels()) } }),
+    exportChannels,
+    setOriginal: (original) => draft.set({ ...draft(), choices: { ...draft().choices, original } }),
+    setOption: (option, value) =>
+      draft.set({ ...draft(), choices: { ...draft().choices, values: withValue(draft().choices.values, option, value) } }),
+    logicExport,
+    exportError: () => (dialog()?.type === "export" ? choicesError(draft().choices, cursors(), logicExport()) : null),
+    cancel: () => {
+      if (task()?.state === "running") act(core.session()?.cancelTransfer());
     },
     browseOpen: async () => {
       try {
@@ -365,6 +414,7 @@ export function createFiles(core: Core, deps: FilesDeps): Files {
         draft.set({ ...d, path, error: `${baseName(path)} exists. Press Replace to overwrite it.`, replace: true });
         return false;
       }
+      if (kind === "export" && choicesError(d.choices, cursors(), logicExport())) return false;
       dialog.set(null);
       const done = (): void => {
         rememberDir("export", path);
@@ -372,10 +422,12 @@ export function createFiles(core: Core, deps: FilesDeps): Files {
         else if (format) {
           lastFormat.set(format.id);
           void Storage.setItem(storageKeys.format, format.id);
+          remembered.set({ original: d.choices.original, options: { ...remembered().options, [format.id]: d.choices.values } });
+          void Storage.setItem(storageKeys.exportChoices, JSON.stringify(remembered()));
         }
       };
       return write(kind, path, (onProgress) =>
-        kind === "save" ? session.save(path, onProgress) : session.export({ path, format: format!.id }, onProgress),
+        kind === "save" ? session.save(path, onProgress) : session.export({ path, format: format!.id, ...exportRequest(d.choices, format!, logicExport(), cursors()) }, onProgress),
       ).then((ok) => {
         if (ok) done();
         return ok;
@@ -459,6 +511,12 @@ export function createFiles(core: Core, deps: FilesDeps): Files {
       }, 4000);
       return true;
     } catch (e) {
+      // A stop the user asked for is not a failure: no error card, a plain note.
+      if ((e as { code?: string } | null)?.code === "cancelled") {
+        task.set(null);
+        toast.info(kind === "save" ? "Save cancelled" : "Export cancelled");
+        return false;
+      }
       const error = messageOf(e);
       task.set({ kind, path, name, progress: task()?.progress ?? 0, state: "failed", error });
       toast.error(`${kind === "save" ? "Could not save" : "Could not export"} ${name}`, { description: error });

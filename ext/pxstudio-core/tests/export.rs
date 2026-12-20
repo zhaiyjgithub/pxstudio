@@ -173,7 +173,7 @@ fn demo_export_options() {
         let _ = std::fs::remove_file(&path);
         let o = options(&path, "csv");
         let cancel = async {
-            core_delay(2).await;
+            core_delay(150).await;
             api::cancel_store().await
         };
         let (result, cancelled) = futures_util::future::join(api::export(o.clone(), |_| {}), cancel).await;

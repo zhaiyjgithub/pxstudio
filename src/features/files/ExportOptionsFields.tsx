@@ -1,0 +1,166 @@
+// The Export dialog's choices past the file and format: for logic data the
+// range between two cursors, the channels and original or compressed rows;
+// for any format its own options (the width of an ASCII line, ...). They are
+// the draft's `choices`; the controller turns them into the export's options.
+import { Text, View } from "nsh";
+import type { ExportFormat, ExportOption } from "pxstudio-core";
+import { Checkbox, Field, FieldDescription, FieldError, FieldLabel, Input, NumberInput, Select, Switch } from "../../ui";
+import type { Core } from "../../store/core";
+import { formatSample } from "../decoder/spec";
+import { EDGE, currentValue, rangeError, channelsError } from "./exportChoices";
+import type { Files } from "./files";
+/** The range ends the Select lists: the capture's edge and each cursor. */
+export function rangeItems(core: Core, edge: string) {
+  const rate = core.capture()?.sampleRate ?? 0;
+  return [
+    { value: EDGE, title: edge },
+    ...core.viewState()?.cursors.map((c, i) => ({
+      value: String(c.key),
+      title: `Cursor ${i + 1} (${formatSample(c.sample, rate)})`,
+    })) ?? [],
+  ];
+}
+function OptionField(props: { files: Files; option: ExportOption }) {
+  const o = () => props.option;
+  const value = () => currentValue(o(), props.files.draft().choices.values);
+  return (
+    <>
+      <If when={o().kind === "bool"}>
+        <View class="h-7 flex-row items-center gap-2">
+          <Text class="min-w-0 flex-1 text-sm">{o().name}</Text>
+          <Switch
+            size="sm"
+            accessibilityLabel={o().name}
+            testID={`files:option:${o().id}`}
+            checked={value().bool}
+            onCheckedChange={({ checked }) => props.files.setOption(o(), { bool: checked })}
+          />
+        </View>
+      </If>
+      <If when={o().kind === "number"}>
+        <Field>
+          <FieldLabel label={o().name} />
+          <NumberInput
+            accessibilityLabel={o().name}
+            testID={`files:option:${o().id}`}
+            class="w-full"
+            step={1}
+            value={value().number}
+            onChange={({ value: v }) => v !== null && props.files.setOption(o(), { number: v })}
+          />
+        </Field>
+      </If>
+      <If when={o().kind === "choice"}>
+        <Field>
+          <FieldLabel label={o().name} />
+          <Select
+            accessibilityLabel={o().name}
+            testID={`files:option:${o().id}`}
+            class="w-full"
+            items={o().choices.map((c) => ({ value: c, title: c }))}
+            value={value().text}
+            onValueChange={({ value: v }) => v && props.files.setOption(o(), { text: v })}
+          />
+        </Field>
+      </If>
+      <If when={o().kind === "text"}>
+        <Field>
+          <FieldLabel label={o().name} />
+          <Input
+            accessibilityLabel={o().name}
+            testID={`files:option:${o().id}`}
+            class="w-full"
+            value={value().text}
+            onChange={({ value: v }) => props.files.setOption(o(), { text: v })}
+          />
+        </Field>
+      </If>
+      <If when={o().description}>
+        <FieldDescription label={o().description} />
+      </If>
+    </>
+  );
+}
+export function ExportOptionsFields(props: { core: Core; files: Files; format: ExportFormat | undefined }) {
+  const files = props.files;
+  const choices = () => files.draft().choices;
+  const cursors = () => props.core.viewState()?.cursors ?? [];
+  const selected = (index: number) => choices().channels === null || choices().channels!.includes(index);
+  const toggle = (index: number, on: boolean) => {
+    const now = choices().channels ?? files.exportChannels();
+    files.setChannels(on ? [...now, index] : now.filter((c) => c !== index));
+  };
+  return (
+    <View class="gap-3" testID="files:options">
+      <If when={files.logicExport()}>
+        <Field invalid={rangeError(choices(), cursors()) !== null}>
+          <FieldLabel label="Range" />
+          <View class="flex-row items-center gap-2">
+            <Select
+              accessibilityLabel="Export from"
+              testID="files:from"
+              class="min-w-0 flex-1"
+              items={rangeItems(props.core, "Start of capture")}
+              value={choices().from}
+              onValueChange={({ value }) => value && files.setRange("from", value)}
+            />
+            <Text class="text-sm text-muted-foreground">to</Text>
+            <Select
+              accessibilityLabel="Export to"
+              testID="files:to"
+              class="min-w-0 flex-1"
+              items={rangeItems(props.core, "End of capture")}
+              value={choices().to}
+              onValueChange={({ value }) => value && files.setRange("to", value)}
+            />
+          </View>
+          <If when={rangeError(choices(), cursors())}>{(message) => <FieldError errors={[message()]} />}</If>
+          <If when={rangeError(choices(), cursors()) === null}>
+            <FieldDescription label="Place cursors in the waveform to export the part between them." />
+          </If>
+        </Field>
+        <Field invalid={channelsError(choices()) !== null}>
+          <FieldLabel label="Channels" />
+          <View class="flex-row flex-wrap gap-x-3 gap-y-1" testID="files:channels">
+            <Each of={files.exportChannels()} key={(c) => c}>
+              {(c) => (
+                <View class="flex-row items-center gap-1">
+                  <Checkbox
+                    accessibilityLabel={`Export channel ${c()}`}
+                    checked={selected(c())}
+                    onCheckedChange={({ checked }) => toggle(c(), checked)}
+                  />
+                  <Text class="text-xs tabular-nums">{String(c())}</Text>
+                </View>
+              )}
+            </Each>
+          </View>
+          <If when={channelsError(choices())}>{(message) => <FieldError errors={[message()]} />}</If>
+        </Field>
+        <If when={props.format?.id === "csv"}>
+          <Field>
+            <FieldLabel label="Rows" />
+            <Select
+              accessibilityLabel="Export rows"
+              testID="files:original"
+              class="w-full"
+              items={[
+                { value: "changes", title: "Only where the data changes" },
+                { value: "every", title: "Every sample" },
+              ]}
+              value={choices().original ? "every" : "changes"}
+              onValueChange={({ value }) => value && files.setOriginal(value === "every")}
+            />
+          </Field>
+        </If>
+      </If>
+      <If when={(props.format?.options.length ?? 0) > 0}>
+        <View class="gap-2" testID="files:format-options">
+          <Each of={props.format?.options ?? []} key={(o) => o.id}>
+            {(o) => <OptionField files={files} option={o()} />}
+          </Each>
+        </View>
+      </If>
+    </View>
+  );
+}

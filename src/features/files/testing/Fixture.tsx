@@ -64,6 +64,7 @@ function Body(props: { existing: string[] }) {
         {button(commands["capture.instant"])}
       </View>
       <Text>{`Draft: ${files.draft().path}`}</Text>
+      <Text>{`Choices: ${JSON.stringify(files.draft().choices)}`}</Text>
       <Text>{`Open field: ${files.openText()}`}</Text>
       <Text>{`Asked open: ${askedOpen()}`}</Text>
       <Text>{`Unsaved: ${files.unsaved() ? "yes" : "no"}`}</Text>
