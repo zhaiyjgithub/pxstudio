@@ -31,6 +31,7 @@
 #include <memory>
 #include <mutex>
 #include <functional>
+#include <limits>
 #include <shared_mutex>
 #include <stdexcept>
 #include <string>
@@ -64,6 +65,8 @@
 #include "pv/data/dsosnapshot.h"
 #include "pv/data/formatcapability.h"
 #include "pv/model/decodetrace.h"
+#include "pv/model/analogsignal.h"
+#include "pv/model/dsosignal.h"
 #include "pv/model/signal.h"
 #include "pv/model/viewstate.h"
 
@@ -456,6 +459,88 @@ pv::model::Signal *find_signal(int32_t index)
     return nullptr;
 }
 
+/* The time per division an oscilloscope offers (ns), longest first:
+ * PXTOOL's 1-2-5 ladder from SR_CONF_MAX_TIMEBASE down to MIN_TIMEBASE. */
+std::vector<uint64_t> timebase_list(DeviceAgent *dev)
+{
+    std::vector<uint64_t> list;
+    if (!dev->have_instance() || dev->get_work_mode() != DSO)
+        return list;
+    uint64_t max = 0;
+    uint64_t min = SR_NS(10);
+    dev->get_config_uint64(SR_CONF_MAX_TIMEBASE, max);
+    dev->get_config_uint64(SR_CONF_MIN_TIMEBASE, min);
+    if (max == 0 || min == 0 || min > max)
+        return list;
+    for (uint64_t decade = 1; decade <= max; decade *= 10)
+        for (uint64_t m : {1, 2, 5}) {
+            const uint64_t t = m * decade;
+            if (t >= min && t <= max)
+                list.push_back(t);
+        }
+    list.push_back(max);
+    list.push_back(min);
+    std::sort(list.begin(), list.end(), std::greater<uint64_t>());
+    list.erase(std::unique(list.begin(), list.end()), list.end());
+    return list;
+}
+/* PXTOOL's SamplingBar::commit_hori_res: the sample rate follows the time
+ * per division (the sample limit spread over the ten divisions, capped by
+ * the device's DSO rate shared across the enabled channels), then the
+ * timebase itself. Without data the new rate is applied at once. */
+bool commit_timebase(uint64_t ns)
+{
+    pv::SigSession *s = core().session.get();
+    DeviceAgent *dev = s->get_device();
+    const uint64_t limit = dev->get_sample_limit();
+    uint64_t max_rate = std::numeric_limits<uint64_t>::max();
+    if (dev->supports_config(SR_CONF_MAX_DSO_SAMPLERATE) &&
+        !dev->get_config_uint64(SR_CONF_MAX_DSO_SAMPLERATE, max_rate))
+        return false;
+    uint64_t rate = (uint64_t)(limit * (double)SR_SEC(1) / ((double)ns * DS_CONF_DSO_HDIVS));
+    const int channels = s->get_ch_num(SR_CHANNEL_DSO) ? s->get_ch_num(SR_CHANNEL_DSO) : 1;
+    if (max_rate != std::numeric_limits<uint64_t>::max())
+        rate = std::min(rate, max_rate / channels);
+    if (rate == 0)
+        rate = 1;
+    if (!dev->set_config_uint64(SR_CONF_SAMPLERATE, rate))
+        return false;
+    if (!dev->set_config_uint64(SR_CONF_TIMEBASE, ns))
+        return false;
+    if (!s->have_view_data())
+        s->apply_samplerate();
+    s->broadcast_msg(DSV_MSG_DEVICE_DURATION_UPDATED);
+    return true;
+}
+/* ViewState::hori_knob: dir > 0 is a longer time per division, dir < 0 a
+ * shorter one. The new timebase in ns, or -1 at the end of the list. */
+double step_timebase(int dir)
+{
+    DeviceAgent *dev = core().session->get_device();
+    const std::vector<uint64_t> list = timebase_list(dev);
+    if (list.empty() || dir == 0)
+        return -1;
+    const uint64_t now = dev->get_time_base();
+    size_t at = 0;
+    for (size_t i = 0; i < list.size(); i++)
+        if (list[i] >= now)
+            at = i; // the nearest entry not shorter than the current one
+    if (dir > 0) {
+        if (at == 0)
+            return -1;
+        at--;
+    } else {
+        if (at + 1 >= list.size())
+            return -1;
+        at++;
+    }
+    if (!commit_timebase(list[at]))
+        return -1;
+    // The sample rate and time per division changed: the app's sampleConfig follows.
+    push(EventKind::CoreMessage, DSV_MSG_DEVICE_DURATION_UPDATED);
+    return (double)list[at];
+}
+
 } // namespace
 
 // ===========================================================================
@@ -493,6 +578,8 @@ void init_core(const CoreOptions &options)
 
     pv::model::ViewState *vs = c->session->view_state();
     vs->set_width(1000);
+    // The oscilloscope zooms by stepping the time per division.
+    vs->hori_knob = [](int dir) { return step_timebase(dir); };
     // Every change, whoever makes it, reaches the renderer's mirror at once
     // (core_view_published), then the pump through the event.
     vs->on_changed = []() {
@@ -778,6 +865,9 @@ SampleConfigRaw sample_config()
     for (uint64_t n : sample_depth_list(dev))
         r.sample_depths.push_back(n);
     r.hardware_depth = dev->have_instance() ? hardware_depth(dev) : 0;
+    for (uint64_t t : timebase_list(dev))
+        r.timebases.push_back(t);
+    r.timebase_ns = r.timebases.empty() ? 0 : dev->get_time_base();
     if (dev->have_instance() && dev->is_demo()) {
         r.pattern = rust::String(dev->get_demo_operation_mode().toStdString());
         if (GVariant *list = config_list(SR_CONF_PATTERN_MODE)) {
@@ -813,6 +903,24 @@ void set_sample_limit(uint64_t limit)
     core().session->on_load_config_end();
 }
 
+void set_timebase(uint64_t ns)
+{
+    pv::SigSession *s = core().session.get();
+    DeviceAgent *dev = s->get_device();
+    if (!dev->have_instance() || dev->get_work_mode() != DSO)
+        fail(ErrorCode::InvalidState, "the time per division is an oscilloscope setting");
+    if (s->is_running_status() && s->is_instant())
+        fail(ErrorCode::CaptureInProgress, "an instant capture is running");
+    const std::vector<uint64_t> list = timebase_list(dev);
+    if (std::find(list.begin(), list.end(), ns) == list.end())
+        fail(ErrorCode::InvalidRequest, "the device has no such time per division");
+    if (!commit_timebase(ns))
+        fail(ErrorCode::ConfigInvalid, "the device refused the time per division");
+    // PXTOOL's View::timebase_changed.
+    s->view_state()->update_scale_offset();
+    push(EventKind::ViewChanged);
+    push(EventKind::CoreMessage, DSV_MSG_DEVICE_DURATION_UPDATED);
+}
 void set_work_mode(int32_t mode)
 {
     require_idle();
@@ -905,6 +1013,220 @@ void set_trace_color(int32_t index, uint32_t color)
         fail(ErrorCode::ChannelNotFound, "no enabled channel has the index " + std::to_string(index));
     s->set_colour(color);
     core().session->notify_signals_changed();
+}
+
+// ===========================================================================
+// Channel configuration (oscilloscope and data-acquisition channels)
+// ===========================================================================
+
+namespace {
+/* Probe attenuation steps. The drivers give no list (PXTOOL lets the user
+ * pick the factor freely), so the 1-2-5 ladder from 1x to 1000x is offered
+ * and any entry of it is accepted. */
+const uint64_t kProbeFactors[] = {1, 2, 5, 10, 20, 50, 100, 200, 500, 1000};
+
+pv::model::DsoSignal *as_dso(pv::model::Signal *s) { return dynamic_cast<pv::model::DsoSignal *>(s); }
+pv::model::AnalogSignal *as_analog(pv::model::Signal *s) { return dynamic_cast<pv::model::AnalogSignal *>(s); }
+
+/* The volts/div steps (mV) the driver offers, ascending. */
+std::vector<uint64_t> probe_vdivs()
+{
+    std::vector<uint64_t> out;
+    if (GVariant *list = config_list(SR_CONF_PROBE_VDIV)) {
+        if (GVariant *v = g_variant_lookup_value(list, "vdivs", G_VARIANT_TYPE("at"))) {
+            gsize n = 0;
+            auto *values = static_cast<const uint64_t *>(g_variant_get_fixed_array(v, &n, sizeof(uint64_t)));
+            for (gsize i = 0; i < n; i++)
+                out.push_back(values[i]);
+            g_variant_unref(v);
+        }
+        g_variant_unref(list);
+    }
+    return out;
+}
+
+/* The couplings the driver offers (SR_DC_COUPLING 0, SR_AC_COUPLING 1, SR_GND_COUPLING 2). */
+std::vector<int32_t> probe_couplings()
+{
+    std::vector<int32_t> out;
+    if (GVariant *list = config_list(SR_CONF_PROBE_COUPLING)) {
+        if (GVariant *v = g_variant_lookup_value(list, "coupling", G_VARIANT_TYPE("ay"))) {
+            gsize n = 0;
+            auto *values = static_cast<const uint8_t *>(g_variant_get_fixed_array(v, &n, sizeof(uint8_t)));
+            for (gsize i = 0; i < n; i++)
+                out.push_back(values[i]);
+            g_variant_unref(v);
+        }
+        g_variant_unref(list);
+    }
+    return out;
+}
+} // namespace
+
+rust::Vec<ChannelConfigRaw> channel_configs()
+{
+    rust::Vec<ChannelConfigRaw> out;
+    pv::SigSession *session = core().session.get();
+    DeviceAgent *dev = session->get_device();
+    if (!dev->have_instance() || dev->get_work_mode() == LOGIC)
+        return out;
+    const std::vector<uint64_t> vdivs = probe_vdivs();
+    const std::vector<int32_t> couplings = probe_couplings();
+    for (auto *s : session->get_signals()) {
+        auto *dso = as_dso(s);
+        auto *analog = as_analog(s);
+        if (!dso && !analog)
+            continue;
+        ChannelConfigRaw c;
+        c.index = s->get_index();
+        c.kind = dso ? SR_CHANNEL_DSO : SR_CHANNEL_ANALOG;
+        c.enabled = s->enabled();
+        if (dso) {
+            c.vdiv = dso->get_vDialValue();
+            c.offset = dso->get_zero_offset();
+            c.offset_min = static_cast<int32_t>(dso->get_ref_min());
+            c.offset_max = static_cast<int32_t>(dso->get_ref_max());
+            c.coupling = dso->get_acCoupling();
+            c.factor = dso->get_factor();
+            c.auto_set = dso->auto_running();
+        } else {
+            c.vdiv = analog->get_vdiv();
+            c.offset = analog->get_zero_offset();
+            c.offset_min = static_cast<int32_t>(analog->get_ref_min());
+            c.offset_max = static_cast<int32_t>(analog->get_ref_max());
+            c.coupling = analog->get_acCoupling();
+            c.factor = analog->get_factor();
+        }
+        for (uint64_t v : vdivs)
+            c.vdivs.push_back(v);
+        for (int32_t m : couplings)
+            c.couplings.push_back(m);
+        for (uint64_t f : kProbeFactors)
+            c.factors.push_back(f);
+        out.push_back(std::move(c));
+    }
+    return out;
+}
+
+void set_channel_config(int32_t index, bool has_vdiv, uint64_t vdiv, bool has_offset, int32_t offset,
+                        bool has_coupling, int32_t coupling, bool has_factor, uint64_t factor)
+{
+    pv::SigSession *session = core().session.get();
+    DeviceAgent *dev = session->get_device();
+    if (!dev->have_instance())
+        fail(ErrorCode::MissingDevice, "no device");
+    if (dev->get_work_mode() == LOGIC)
+        fail(ErrorCode::InvalidState, "channel settings apply in oscilloscope or data acquisition mode");
+    if (session->is_running_status() && session->is_instant())
+        fail(ErrorCode::CaptureInProgress, "an instant capture is running");
+    if (core().store && core().store->is_busy())
+        fail(ErrorCode::SessionBusy, "a save or export is running");
+
+    pv::model::Signal *s = find_signal(index);
+    auto *dso = s ? as_dso(s) : nullptr;
+    auto *analog = s ? as_analog(s) : nullptr;
+    if (!dso && !analog)
+        fail(ErrorCode::ChannelNotFound, "no oscilloscope or analog channel has the index " + std::to_string(index));
+    if (!(has_vdiv || has_offset || has_coupling || has_factor))
+        return;
+    if (!s->enabled())
+        fail(ErrorCode::InvalidState, "channel " + std::to_string(index) + " is off");
+
+    // Everything is checked before anything is applied.
+    if (has_vdiv) {
+        const std::vector<uint64_t> list = probe_vdivs();
+        if (std::find(list.begin(), list.end(), vdiv) == list.end())
+            fail(ErrorCode::InvalidRequest, "the device has no such volts per division");
+    }
+    if (has_offset) {
+        const double lo = dso ? dso->get_ref_min() : analog->get_ref_min();
+        const double hi = dso ? dso->get_ref_max() : analog->get_ref_max();
+        if (offset < lo || offset > hi)
+            fail(ErrorCode::InvalidRequest, "the offset must be " + std::to_string(static_cast<int>(lo)) + " to " +
+                                                std::to_string(static_cast<int>(hi)));
+    }
+    if (has_coupling) {
+        const std::vector<int32_t> list = probe_couplings();
+        if (std::find(list.begin(), list.end(), coupling) == list.end())
+            fail(ErrorCode::InvalidRequest, "the device has no such coupling");
+    }
+    if (has_factor && std::find(std::begin(kProbeFactors), std::end(kProbeFactors), factor) == std::end(kProbeFactors))
+        fail(ErrorCode::InvalidRequest, "unknown probe factor");
+
+    const sr_channel *ch = s->probe();
+    if (has_vdiv) {
+        const bool ok = dso ? dso->set_vdiv(vdiv) : dev->set_config_uint64(SR_CONF_PROBE_VDIV, vdiv, ch, NULL);
+        if (!ok)
+            fail(ErrorCode::ConfigInvalid, "the device refused the volts per division");
+    }
+    if (has_offset) {
+        if (dso)
+            dso->set_zero_offset(offset);
+        else
+            analog->set_zero_offset(offset);
+    }
+    if (has_coupling) {
+        if (dso)
+            dso->set_acCoupling(static_cast<uint8_t>(coupling));
+        else if (!dev->set_config_byte(SR_CONF_PROBE_COUPLING, coupling, ch, NULL))
+            fail(ErrorCode::ConfigInvalid, "the device refused the coupling");
+    }
+    if (has_factor) {
+        if (dso)
+            dso->set_factor(factor);
+        else if (!dev->set_config_uint64(SR_CONF_PROBE_FACTOR, factor, ch, NULL))
+            fail(ErrorCode::ConfigInvalid, "the device refused the probe factor");
+    }
+    push(EventKind::ProbesChanged);
+}
+
+/* The device's automatic measurements of each enabled oscilloscope channel
+ * (DsoSignal::update_measure, once per frame): every type between
+ * DSO_MS_BEGIN and DSO_MS_END, `valid` false where PXTOOL shows "--". */
+rust::Vec<DsoMeasurementRaw> dso_measurements()
+{
+    rust::Vec<DsoMeasurementRaw> out;
+    pv::SigSession *session = core().session.get();
+    DeviceAgent *dev = session->get_device();
+    if (!dev->have_instance() || dev->get_work_mode() != DSO)
+        return out;
+    for (auto *s : session->get_signals()) {
+        auto *dso = as_dso(s);
+        if (!dso || !dso->enabled())
+            continue;
+        for (int t = DSO_MS_BEGIN + 1; t < DSO_MS_END; t++) {
+            double value = 0;
+            DsoMeasurementRaw m;
+            m.channel = s->get_index();
+            m.kind = t;
+            m.valid = dso->measure_value(static_cast<DSO_MEASURE_TYPE>(t), value) && std::isfinite(value);
+            m.value = m.valid ? value : 0;
+            out.push_back(m);
+        }
+    }
+    return out;
+}
+
+/* PXTOOL's "Auto" button: while the scope runs, steps the volts per division, the time per division and the
+ * trigger level toward a steady display (DsoSignal::auto_step, after each frame, until it settles or 10 s). */
+void dso_auto_set(int32_t channel)
+{
+    pv::SigSession *session = core().session.get();
+    DeviceAgent *dev = session->get_device();
+    if (!dev->have_instance() || dev->get_work_mode() != DSO)
+        fail(ErrorCode::InvalidState, "auto set applies in oscilloscope mode");
+    if (!session->is_running_status())
+        fail(ErrorCode::CaptureNotStarted, "auto set needs a running capture");
+    if (session->is_instant())
+        fail(ErrorCode::CaptureInProgress, "an instant capture is running");
+    auto *dso = as_dso(find_signal(channel));
+    if (!dso)
+        fail(ErrorCode::ChannelNotFound, "no oscilloscope channel has the index " + std::to_string(channel));
+    if (!dso->enabled())
+        fail(ErrorCode::InvalidState, "channel " + std::to_string(channel) + " is off");
+    dso->auto_start();
+    push(EventKind::ProbesChanged);
+    push(EventKind::TriggerChanged);
 }
 
 // ===========================================================================
@@ -1558,6 +1880,10 @@ struct DsoCache {
     ds_device_handle device = 0;
     int32_t position = 50, source = 0, slope = 0, channel = 0, margin = 0;
     uint64_t holdoff = 0;
+    // The trigger level in mV; only a saved file brings one (has_level), a
+    // device reports its own.
+    double level = 0;
+    bool has_level = false;
 } g_dso;
 
 int logic_channel_count()
@@ -1826,6 +2152,8 @@ DsoTriggerRaw dso_trigger()
     t.channel = g_dso.channel;
     t.margin = g_dso.margin;
     t.holdoff = g_dso.holdoff;
+    t.level = g_dso.level;
+    t.level_min = t.level_max = 0;
     if (!dev->have_instance() || dev->get_work_mode() != DSO)
         return t;
     // What the device reports; what it does not, the last value set.
@@ -1846,6 +2174,12 @@ DsoTriggerRaw dso_trigger()
         t.source = DSO_TRIGGER_AUTO;
     if (t.slope != DSO_TRIGGER_FALLING)
         t.slope = DSO_TRIGGER_RISING;
+    // The level belongs to the trigger channel. A file that brought one keeps it.
+    if (auto *sig = as_dso(find_signal(t.channel))) {
+        sig->get_trig_level_range_mv(t.level_min, t.level_max);
+        if (!(dev->is_file() && g_dso.has_level))
+            t.level = sig->get_trig_level_mv();
+    }
     return t;
 }
 
@@ -1884,6 +2218,18 @@ void set_dso_trigger(const DsoTriggerRaw &want)
         (want.source == DSO_TRIGGER_CH0A1 && (!b0 || !b1)))
         fail(ErrorCode::InvalidRequest, "disabled channels cannot be used for triggering");
     const DsoTriggerRaw now = dso_trigger();
+    // The level is set only when it differs from the one read, so a client
+    // that sends back what it read (also after switching the channel) leaves
+    // it alone. It is checked with everything else before anything changes.
+    pv::model::DsoSignal *level_signal = nullptr;
+    if (!(want.level == now.level)) {
+        level_signal = as_dso(find_signal(want.channel));
+        if (!level_signal || !level_signal->enabled())
+            fail(ErrorCode::InvalidRequest, "the trigger level needs its channel to be on");
+        int value = 0;
+        if (!level_signal->trig_level_value(want.level, value))
+            fail(ErrorCode::InvalidRequest, "the trigger level is outside what this volts per division allows");
+    }
     auto put = [&](bool changed, const std::function<bool()> &set, const char *what) {
         if (changed && !set())
             fail(ErrorCode::ConfigNotSupported, std::string("the device cannot change the trigger ") + what);
@@ -1894,6 +2240,12 @@ void set_dso_trigger(const DsoTriggerRaw &want)
     put(want.channel != now.channel, [&] { return dev->set_config_byte(SR_CONF_TRIGGER_CHANNEL, want.channel); }, "channel");
     put(want.margin != now.margin, [&] { return dev->set_config_byte(SR_CONF_TRIGGER_MARGIN, want.margin); }, "noise sensitivity");
     put(want.holdoff != now.holdoff, [&] { return dev->set_config_uint64(SR_CONF_TRIGGER_HOLDOFF, want.holdoff); }, "hold off");
+    if (level_signal) {
+        if (!level_signal->set_trig_level_mv(want.level))
+            fail(ErrorCode::ConfigNotSupported, "the device cannot change the trigger level");
+        g_dso.level = want.level;
+        g_dso.has_level = false;
+    }
     g_dso.device = dev->handle();
     g_dso.position = want.position;
     g_dso.source = want.source;
@@ -2015,6 +2367,11 @@ bool dso_from_json(const QJsonObject &o, DsoCache &c)
     c.channel = channel;
     c.margin = margin;
     c.holdoff = static_cast<uint64_t>(holdoff);
+    // A file saved before the level existed has none: the device's stays.
+    if (o["level"].isDouble()) {
+        c.level = o["level"].toDouble();
+        c.has_level = std::isfinite(c.level);
+    }
     return true;
 }
 } // namespace
@@ -2058,6 +2415,7 @@ QJsonObject trigger_to_json()
         o["channel"] = t.channel;
         o["margin"] = t.margin;
         o["holdoff"] = static_cast<double>(t.holdoff);
+        o["level"] = t.level;
         root["dso"] = o;
     } else {
         return QJsonObject();

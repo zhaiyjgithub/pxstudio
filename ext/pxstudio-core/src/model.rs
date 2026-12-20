@@ -260,6 +260,11 @@ pub struct SampleConfig {
     pub sample_depths: Vec<f64>,
     /// The most samples the hardware holds; 0 when unknown.
     pub hardware_depth: f64,
+    /// The oscilloscope's time per division in ns; 0 outside DSO mode.
+    pub timebase_ns: f64,
+    /// The times per division the oscilloscope offers in ns, longest first;
+    /// empty outside DSO mode.
+    pub timebases: Vec<f64>,
     /// The work mode.
     pub work_mode: WorkMode,
     /// The work modes the device offers.
@@ -280,6 +285,8 @@ impl From<ffi::SampleConfigRaw> for SampleConfig {
             sample_rates: c.sample_rates.iter().map(|r| *r as f64).collect(),
             sample_depths: c.sample_depths.iter().map(|d| *d as f64).collect(),
             hardware_depth: c.hardware_depth as f64,
+            timebase_ns: c.timebase_ns as f64,
+            timebases: c.timebases.iter().map(|t| *t as f64).collect(),
             work_mode: WorkMode::from_raw(c.work_mode),
             work_modes: c.work_modes.iter().map(|m| WorkMode::from_raw(*m)).collect(),
             collect_mode: CollectMode::from_raw(c.collect_mode),
@@ -336,6 +343,220 @@ impl From<ffi::TraceRaw> for TraceInfo {
             enabled: t.enabled,
             color: if t.color == 0 { String::new() } else { format!("#{:08x}", t.color) },
         }
+    }
+}
+
+/// How an oscilloscope or analog input is coupled.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum)]
+pub enum Coupling {
+    /// Direct: the signal as it is.
+    #[default]
+    Dc,
+    /// Alternating: the DC part is blocked.
+    Ac,
+    /// The input is grounded.
+    Gnd,
+}
+
+impl Coupling {
+    fn from_raw(value: i32) -> Self {
+        match value {
+            1 => Coupling::Ac,
+            2 => Coupling::Gnd,
+            _ => Coupling::Dc,
+        }
+    }
+
+    fn raw(self) -> i32 {
+        match self {
+            Coupling::Dc => 0,
+            Coupling::Ac => 1,
+            Coupling::Gnd => 2,
+        }
+    }
+}
+
+/// The vertical settings of an oscilloscope or analog channel.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct ChannelConfig {
+    /// The channel's index (as in `traces`).
+    pub index: i32,
+    /// `dso` or `analog`.
+    pub kind: TraceKind,
+    /// Whether it is captured; the other settings change only while it is.
+    pub enabled: bool,
+    /// Volts per division in mV.
+    pub vdiv_mv: f64,
+    /// The volts per division the device offers in mV, ascending.
+    pub vdivs_mv: Vec<f64>,
+    /// The zero line in the device's offset counts (the middle of the
+    /// range is the middle of the screen).
+    pub offset: f64,
+    pub offset_min: f64,
+    pub offset_max: f64,
+    pub coupling: Coupling,
+    /// The couplings the device offers.
+    pub couplings: Vec<Coupling>,
+    /// The probe attenuation (1 for a 1x probe).
+    pub factor: f64,
+    /// The attenuations that can be set.
+    pub factors: Vec<f64>,
+    /// An auto set (`dsoAutoSet`) is running on the channel.
+    pub auto_set: bool,
+}
+
+impl From<ffi::ChannelConfigRaw> for ChannelConfig {
+    fn from(c: ffi::ChannelConfigRaw) -> Self {
+        Self {
+            index: c.index,
+            kind: TraceKind::from_raw(c.kind),
+            enabled: c.enabled,
+            vdiv_mv: c.vdiv as f64,
+            vdivs_mv: c.vdivs.iter().map(|v| *v as f64).collect(),
+            offset: c.offset as f64,
+            offset_min: c.offset_min as f64,
+            offset_max: c.offset_max as f64,
+            coupling: Coupling::from_raw(c.coupling),
+            couplings: c.couplings.iter().map(|m| Coupling::from_raw(*m)).collect(),
+            factor: c.factor as f64,
+            factors: c.factors.iter().map(|f| *f as f64).collect(),
+            auto_set: c.auto_set,
+        }
+    }
+}
+
+/// What an oscilloscope measures of a channel on its own.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum)]
+pub enum DsoMeasurementKind {
+    /// Hz.
+    #[default]
+    Frequency,
+    /// Seconds.
+    Period,
+    /// Percent of the period spent high.
+    PositiveDuty,
+    /// Percent of the period spent low.
+    NegativeDuty,
+    /// A count.
+    PulseCount,
+    /// Seconds.
+    RiseTime,
+    /// Seconds.
+    FallTime,
+    /// Seconds.
+    PositiveWidth,
+    /// Seconds.
+    NegativeWidth,
+    /// Seconds.
+    BurstWidth,
+    /// Volts: high level minus low level.
+    Amplitude,
+    /// Volts.
+    HighLevel,
+    /// Volts.
+    LowLevel,
+    /// Volts.
+    Rms,
+    /// Volts.
+    Mean,
+    /// Volts: highest minus lowest.
+    PeakToPeak,
+    /// Volts.
+    Maximum,
+    /// Volts.
+    Minimum,
+    /// Percent of the amplitude below the low level.
+    PositiveOvershoot,
+    /// Percent of the amplitude above the high level.
+    NegativeOvershoot,
+}
+
+impl DsoMeasurementKind {
+    /// From `DSO_MEASURE_TYPE` (`DSO_MS_FREQ` is 1).
+    fn from_raw(kind: i32) -> Option<Self> {
+        use DsoMeasurementKind::*;
+        const ALL: [DsoMeasurementKind; 20] = [
+            Frequency,
+            Period,
+            PositiveDuty,
+            NegativeDuty,
+            PulseCount,
+            RiseTime,
+            FallTime,
+            PositiveWidth,
+            NegativeWidth,
+            BurstWidth,
+            Amplitude,
+            HighLevel,
+            LowLevel,
+            Rms,
+            Mean,
+            PeakToPeak,
+            Maximum,
+            Minimum,
+            PositiveOvershoot,
+            NegativeOvershoot,
+        ];
+        usize::try_from(kind - 1).ok().and_then(|i| ALL.get(i).copied())
+    }
+}
+
+/// One automatic measurement of an oscilloscope channel.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct DsoMeasurement {
+    /// The channel's index.
+    pub channel: i32,
+    pub kind: DsoMeasurementKind,
+    /// In the unit of `kind`: volts, seconds, hertz, percent or a count;
+    /// `null` where the scope has no value (PXTOOL shows `--`).
+    pub value: Option<f64>,
+}
+
+impl DsoMeasurement {
+    /// `None` for a type this version does not know.
+    pub(crate) fn from_raw(m: ffi::DsoMeasurementRaw) -> Option<Self> {
+        Some(Self { channel: m.channel, kind: DsoMeasurementKind::from_raw(m.kind)?, value: m.valid.then_some(m.value) })
+    }
+}
+
+/// Changes to a channel's vertical settings; what is left out stays.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct ChannelConfigPatch {
+    /// Volts per division in mV (one of `vdivsMv`).
+    pub vdiv_mv: Option<f64>,
+    /// The zero line, within `offsetMin` to `offsetMax`.
+    pub offset: Option<f64>,
+    pub coupling: Option<Coupling>,
+    /// The probe attenuation (one of `factors`).
+    pub factor: Option<f64>,
+}
+
+/// A patch as the core takes it: a flag and a value per setting.
+pub(crate) struct ChannelConfigArgs {
+    pub vdiv: Option<u64>,
+    pub offset: Option<i32>,
+    pub coupling: Option<i32>,
+    pub factor: Option<u64>,
+}
+
+impl ChannelConfigPatch {
+    pub(crate) fn to_args(&self) -> Result<ChannelConfigArgs, PxError> {
+        let whole = |value: f64, what: &str| {
+            if value.is_finite() && value >= 0.0 && value.fract() == 0.0 && value <= MAX_SAMPLE {
+                Ok(value as u64)
+            } else {
+                Err(PxError::invalid(format!("`{what}` must be a whole number, got {value}")))
+            }
+        };
+        Ok(ChannelConfigArgs {
+            vdiv: self.vdiv_mv.map(|v| whole(v, "vdivMv")).transpose()?,
+            offset: self
+                .offset
+                .map(|v| whole(v, "offset").and_then(|n| i32::try_from(n).map_err(|_| PxError::invalid("`offset` is out of range"))))
+                .transpose()?,
+            coupling: self.coupling.map(Coupling::raw),
+            factor: self.factor.map(|v| whole(v, "factor")).transpose()?,
+        })
     }
 }
 
@@ -1155,6 +1376,15 @@ pub struct DsoTrigger {
     pub margin: u32,
     /// Hold off time in nanoseconds (0 to 10 s).
     pub holdoff_ns: f64,
+    /// The trigger level in mV at the probe input of `channel` (0 is the
+    /// channel's zero volts). Setting it changes the level of `channel`
+    /// when it differs from the one read last, so sending back what was read
+    /// leaves it. It stays within `levelMin` to `levelMax`.
+    pub level: f64,
+    /// The lowest level `channel` can be set to now (read only).
+    pub level_min: f64,
+    /// The highest level (read only).
+    pub level_max: f64,
 }
 
 /// The device counts hold off in units of 10 ns (PXTOOL sends `slider * unitNs / 10`
@@ -1180,6 +1410,9 @@ impl From<ffi::DsoTriggerRaw> for DsoTrigger {
             channel: t.channel.max(0) as u32,
             margin: t.margin.max(0) as u32,
             holdoff_ns: holdoff_raw_to_ns(t.holdoff),
+            level: t.level,
+            level_min: t.level_min,
+            level_max: t.level_max,
         }
     }
 }
@@ -1196,6 +1429,9 @@ impl DsoTrigger {
         if !self.holdoff_ns.is_finite() || self.holdoff_ns < 0.0 || self.holdoff_ns > HOLDOFF_MAX_NS {
             return Err(PxError::invalid("`holdoffNs` must be from 0 to 10000000000"));
         }
+        if !self.level.is_finite() {
+            return Err(PxError::invalid("`level` must be a number"));
+        }
         Ok(ffi::DsoTriggerRaw {
             position: in_range(self.position, 99, "position")?,
             source: self.source.raw(),
@@ -1203,6 +1439,9 @@ impl DsoTrigger {
             channel: in_range(self.channel, 1, "channel")?,
             margin: in_range(self.margin, 15, "margin")?,
             holdoff: holdoff_ns_to_raw(self.holdoff_ns),
+            level: self.level,
+            level_min: self.level_min,
+            level_max: self.level_max,
         })
     }
 }

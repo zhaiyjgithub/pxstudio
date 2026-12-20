@@ -8,10 +8,12 @@ import { act } from "./act";
 import {
   App,
   type CaptureStatus,
+  type ChannelConfig,
   type CurrentDevice,
   type DecoderState,
   type DeviceInfo,
   type DeviceOption,
+  type DsoMeasurement,
   type Message,
   type SampleConfig,
   type Session,
@@ -34,6 +36,10 @@ export interface Core {
   trigger: Accessor<TriggerState | undefined>;
   /** The settings the device's driver lists, each with its kind and value. */
   deviceOptions: Accessor<DeviceOption[]>;
+  /** The vertical settings of each oscilloscope or analog channel; empty in logic mode. */
+  channelConfigs: Accessor<ChannelConfig[]>;
+  /** The oscilloscope's automatic measurements, per channel; empty outside DSO mode. */
+  dsoMeasurements: Accessor<DsoMeasurement[]>;
   /** A capture is starting, recording or stopping. */
   running: Accessor<boolean>;
   /** Starts a capture, or stops the running one. */
@@ -55,6 +61,8 @@ export function createCore(): Core {
   const decoders = live((s) => s.decoders());
   const trigger = live((s) => s.trigger());
   const deviceOptions = live((s) => s.deviceOptions());
+  const channelConfigs = live((s) => s.channelConfigs());
+  const dsoMeasurements = live((s) => s.dsoMeasurements());
   const running = computed(() => {
     const state = capture()?.()?.state;
     return state === "starting" || state === "recording" || state === "stopping";
@@ -71,6 +79,8 @@ export function createCore(): Core {
     decoders: () => decoders()?.() ?? [],
     trigger: () => trigger()?.(),
     deviceOptions: () => deviceOptions()?.() ?? [],
+    channelConfigs: () => channelConfigs()?.() ?? [],
+    dsoMeasurements: () => dsoMeasurements()?.() ?? [],
     running,
     toggleCapture: () => {
       const s = session();

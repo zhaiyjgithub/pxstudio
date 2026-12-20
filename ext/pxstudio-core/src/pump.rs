@@ -27,6 +27,7 @@ const FRAME: Duration = Duration::from_millis(16);
 const MESSAGE_LOG: usize = 100;
 
 // Interface messages (pv/interface/icallbacks.h).
+const MSG_DURATION_UPDATED: i64 = 6004; // DSV_MSG_DEVICE_DURATION_UPDATED
 const MSG_CAPTURE_FIRST: i64 = 5001; // DSV_MSG_START_COLLECT_WORK_PREV
 const MSG_CAPTURE_LAST: i64 = 5007; // DSV_MSG_REV_END_PACKET
 const MSG_CLEAR_DECODE_DATA: i64 = 8001;
@@ -44,6 +45,10 @@ pub struct Dirty {
     pub devices: bool,
     pub trigger: bool,
     pub options: bool,
+    /// The oscilloscope and analog channels' vertical settings.
+    pub probes: bool,
+    /// The oscilloscope's automatic measurements.
+    pub measures: bool,
     /// The batch has high-frequency events: hold it open for a frame.
     pub high_rate: bool,
 }
@@ -61,12 +66,14 @@ impl Dirty {
             devices: true,
             trigger: true,
             options: true,
+            probes: true,
+            measures: true,
             high_rate: false,
         }
     }
 
     pub fn any(&self) -> bool {
-        self.capture || self.config || self.traces || self.view || self.decoders || self.device || self.devices || self.trigger || self.options
+        self.capture || self.config || self.traces || self.view || self.decoders || self.device || self.devices || self.trigger || self.options || self.probes || self.measures
     }
 
     /// Folds `event` in.
@@ -80,6 +87,11 @@ impl Dirty {
                         self.decoders = true;
                     }
                     MSG_CLEAR_DECODE_DATA => self.decoders = true,
+                    // A new time per division: the sample rate and the view change.
+                    MSG_DURATION_UPDATED => {
+                        self.config = true;
+                        self.view = true;
+                    }
                     // Device list, options, mode, current device, data pool.
                     _ => {
                         self.config = true;
@@ -90,12 +102,15 @@ impl Dirty {
                         self.devices = true;
                         self.trigger = true;
                         self.options = true;
+                        self.probes = true;
+                        self.measures = true;
                     }
                 }
             }
             EventKind::DataUpdated | EventKind::ReceivedLength => {
                 self.capture = true;
                 self.decoders = true;
+                self.measures = true;
                 self.high_rate = true;
             }
             EventKind::TriggerReceived
@@ -104,12 +119,20 @@ impl Dirty {
             | EventKind::RepeatHold => {
                 self.capture = true;
                 self.view = true;
+                // Auto set moves the volts per division and the trigger level between frames.
+                if event.kind == EventKind::FrameEnded {
+                    self.probes = true;
+                    self.trigger = true;
+                    self.measures = true;
+                }
             }
             EventKind::SignalsChanged => {
                 self.traces = true;
                 self.config = true;
                 self.trigger = true;
                 self.options = true;
+                self.probes = true;
+                self.measures = true;
             }
             EventKind::SessionError => self.capture = true,
             EventKind::DecodeDone => {
@@ -118,6 +141,7 @@ impl Dirty {
             }
             EventKind::ViewChanged => self.view = true,
             EventKind::TriggerChanged => self.trigger = true,
+            EventKind::ProbesChanged => self.probes = true,
             _ => {}
         }
     }
@@ -205,6 +229,8 @@ struct Snapshot {
     devices: Option<Vec<DeviceInfo>>,
     trigger: Option<TriggerState>,
     options: Option<Vec<DeviceOption>>,
+    probes: Option<Vec<ChannelConfig>>,
+    measures: Option<Vec<DsoMeasurement>>,
 }
 
 /// Reads what `dirty` names from the core and writes the changed signals.
@@ -224,6 +250,8 @@ pub async fn refresh(dirty: Dirty) -> Result<(), PxError> {
             devices: d.devices.then(|| ffi::device_list().into_iter().map(Into::into).collect()),
             trigger: d.trigger.then(crate::api::read_trigger_state),
             options: d.options.then(|| ffi::list_device_options().into_iter().map(Into::into).collect()),
+            probes: d.probes.then(|| ffi::channel_configs().into_iter().map(Into::into).collect()),
+            measures: d.measures.then(crate::api::read_dso_measurements),
         }
     })
     .await?;
@@ -236,6 +264,8 @@ pub async fn refresh(dirty: Dirty) -> Result<(), PxError> {
     put(snapshot.devices);
     put(snapshot.trigger);
     put(snapshot.options);
+    put(snapshot.probes);
+    put(snapshot.measures);
     Ok(())
 }
 
@@ -301,6 +331,20 @@ mod tests {
         let mut d = Dirty::default();
         d.add(&event(EventKind::DataUpdated, 0));
         assert!(!d.options);
+    }
+
+    #[test]
+    fn probe_changes_mark_the_probes() {
+        let mut d = Dirty::default();
+        d.add(&event(EventKind::ProbesChanged, 0));
+        assert_eq!(d, Dirty { probes: true, ..Dirty::default() });
+        // An auto set moves them between frames.
+        let mut d = Dirty::default();
+        d.add(&event(EventKind::FrameEnded, 0));
+        assert!(d.probes && d.trigger);
+        let mut d = Dirty::default();
+        d.add(&event(EventKind::DataUpdated, 0));
+        assert!(!d.probes);
     }
 
     #[test]

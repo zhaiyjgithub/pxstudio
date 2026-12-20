@@ -245,6 +245,34 @@ bool DsoSignal::go_vDialNext(bool manul)
     return false;
 }
 
+bool DsoSignal::set_vdiv(uint64_t value)
+{
+    if (!enabled())
+        return false;
+    if (_vDial->get_value() == value)
+        return true;
+
+    // Look the step up first: Dial::set_value keeps the selection when it
+    // is not a step, and set_stop_scale needs the old value.
+    const double pre_vdiv = _vDial->get_value();
+    if (!_vDial->set_value(value))
+        return false;
+
+    if (_autoV)
+        autoV_end();
+    if (session->is_running_status())
+        session->refresh(RefreshShort);
+
+    session->get_device()->set_config_uint64(SR_CONF_PROBE_VDIV, _vDial->get_value(), _probe, NULL);
+    if (session->is_stopped_status())
+        set_stop_scale(_stop_scale * (pre_vdiv / _vDial->get_value()));
+    session->get_device()->set_config_uint16(SR_CONF_PROBE_OFFSET, _zero_offset, _probe, NULL);
+
+    vdial_changed();
+    notify_changed();
+    return true;
+}
+
 bool DsoSignal::load_settings()
 {
     int v;
@@ -383,6 +411,72 @@ void DsoSignal::set_trig_ratio(double ratio, bool delta_change)
     session->get_device()->set_config_byte(SR_CONF_TRIGGER_VALUE, _trig_value, _probe, NULL);
 }
 
+namespace {
+/* The span of trigger values the device accepts: set_trig_ratio keeps a
+ * scope's trigger between 6 % and 94.5 % of the screen. */
+const double TrigRatioMin = 0.06;
+const double TrigRatioMax = 0.945;
+}
+
+double DsoSignal::get_trig_level_mv()
+{
+    const double range = _ref_max - _ref_min;
+    if (range <= 0)
+        return 0;
+    const double per_count = (double)_vDial->get_value() * _vDial->get_factor() * DS_CONF_DSO_VDIVS / range;
+    return (get_hw_offset() - _trig_value) * per_count;
+}
+
+void DsoSignal::get_trig_level_range_mv(double &min, double &max)
+{
+    const double range = _ref_max - _ref_min;
+    min = max = 0;
+    if (range <= 0)
+        return;
+    const double per_count = (double)_vDial->get_value() * _vDial->get_factor() * DS_CONF_DSO_VDIVS / range;
+    const bool wide = session->get_device()->is_hardware_logic();
+    const int lo = wide ? (int)_ref_min : (int)ceil(_ref_min + TrigRatioMin * range - 1e-9);
+    const int hi = wide ? (int)_ref_max : (int)floor(_ref_min + TrigRatioMax * range + 1e-9);
+    const int hw_offset = get_hw_offset();
+    // A larger sample value is a lower voltage.
+    min = (hw_offset - hi) * per_count;
+    max = (hw_offset - lo) * per_count;
+}
+
+bool DsoSignal::set_trig_level_mv(double level)
+{
+    int value;
+    if (!trig_level_value(level, value))
+        return false;
+
+    _trig_value = value;
+    _trig_delta = get_trig_vrate() - get_zero_ratio();
+    session->get_device()->set_config_byte(SR_CONF_TRIGGER_VALUE, _trig_value, _probe, NULL);
+    return true;
+}
+
+bool DsoSignal::trig_level_value(double level, int &value)
+{
+    const double range = _ref_max - _ref_min;
+    if (range <= 0 || !std::isfinite(level))
+        return false;
+    const double per_count = (double)_vDial->get_value() * _vDial->get_factor() * DS_CONF_DSO_VDIVS / range;
+    if (per_count <= 0)
+        return false;
+    double lo_mv, hi_mv;
+    get_trig_level_range_mv(lo_mv, hi_mv);
+    // Half a count of slack at the ends: the range itself is made of counts.
+    if (level < lo_mv - per_count / 2 || level > hi_mv + per_count / 2)
+        return false;
+
+    const bool wide = session->get_device()->is_hardware_logic();
+    const int lo = wide ? (int)_ref_min : (int)ceil(_ref_min + TrigRatioMin * range - 1e-9);
+    const int hi = wide ? (int)_ref_max : (int)floor(_ref_min + TrigRatioMax * range + 1e-9);
+    value = (int)lround(get_hw_offset() - level / per_count);
+    value = std::max(lo, std::min(hi, value));
+    return true;
+}
+
 double DsoSignal::get_zero_ratio()
 {
     return value2ratio(_zero_offset);
@@ -399,6 +493,13 @@ void DsoSignal::set_zero_ratio(double ratio)
 {
     _zero_offset = ratio2value(ratio);
     session->get_device()->set_config_uint16(SR_CONF_PROBE_OFFSET, _zero_offset, _probe, NULL);
+}
+
+void DsoSignal::set_zero_offset(int value)
+{
+    _zero_offset = value;
+    session->get_device()->set_config_uint16(SR_CONF_PROBE_OFFSET, _zero_offset, _probe, NULL);
+    notify_changed();
 }
 
 void DsoSignal::set_factor(uint64_t factor)
@@ -589,6 +690,115 @@ QString DsoSignal::get_measure(enum DSO_MEASURE_TYPE type)
         break;
     }
     return mString;
+}
+
+bool DsoSignal::measure_value(enum DSO_MEASURE_TYPE type, double &out)
+{
+    if (_data->empty() || !_mValid)
+        return false;
+
+    const int hw_offset = get_hw_offset();
+    const int index = get_index();
+    // A raw-sample delta as volts: what get_voltage(v, p) formats as mV.
+    const uint64_t k = _data->get_measure_voltage_factor(index);
+    const float data_scale = _data->get_data_scale(index);
+    auto volts = [&](double delta) {
+        return delta * data_scale * k * _vDial->get_factor() * DS_CONF_DSO_VDIVS / 1000.0;
+    };
+    auto seconds = [](double ns) { return ns / 1e9; };
+
+    switch (type) {
+    case DSO_MS_AMPT:
+        if (!_level_valid)
+            return false;
+        out = volts(_high - _low);
+        return true;
+    case DSO_MS_VHIG:
+        if (!_level_valid)
+            return false;
+        out = volts(hw_offset - _low);
+        return true;
+    case DSO_MS_VLOW:
+        if (!_level_valid)
+            return false;
+        out = volts(hw_offset - _high);
+        return true;
+    case DSO_MS_VP2P:
+        out = volts(_max - _min);
+        return true;
+    case DSO_MS_VMAX:
+        out = volts(hw_offset - _min);
+        return true;
+    case DSO_MS_VMIN:
+        out = volts(hw_offset - _max);
+        return true;
+    case DSO_MS_PERD:
+        out = seconds(_period);
+        return true;
+    case DSO_MS_FREQ:
+        if (_period == 0)
+            return false;
+        out = 1e9 / _period;
+        return true;
+    case DSO_MS_VRMS:
+        out = volts(_rms);
+        return true;
+    case DSO_MS_VMEA:
+        out = volts(_mean);
+        return true;
+    case DSO_MS_NOVR:
+        if (!_level_valid || _high - _low == 0)
+            return false;
+        out = (_max - _high) * 100.0 / (_high - _low);
+        return true;
+    case DSO_MS_POVR:
+        if (!_level_valid || _high - _low == 0)
+            return false;
+        out = (_low - _min) * 100.0 / (_high - _low);
+        return true;
+    case DSO_MS_PDUT:
+        if (!_level_valid || _period == 0)
+            return false;
+        out = _high_time / _period * 100;
+        return true;
+    case DSO_MS_NDUT:
+        if (!_level_valid || _period == 0)
+            return false;
+        out = 100 - _high_time / _period * 100;
+        return true;
+    case DSO_MS_PWDT:
+        if (!_level_valid)
+            return false;
+        out = seconds(_high_time);
+        return true;
+    case DSO_MS_NWDT:
+        if (!_level_valid)
+            return false;
+        out = seconds(_period - _high_time);
+        return true;
+    case DSO_MS_RISE:
+        if (!_level_valid)
+            return false;
+        out = seconds(_rise_time);
+        return true;
+    case DSO_MS_FALL:
+        if (!_level_valid)
+            return false;
+        out = seconds(_fall_time);
+        return true;
+    case DSO_MS_BRST:
+        if (!_level_valid)
+            return false;
+        out = seconds(_burst_time);
+        return true;
+    case DSO_MS_PCNT:
+        if (!_level_valid)
+            return false;
+        out = (double)_pcount;
+        return true;
+    default:
+        return false;
+    }
 }
 
 double DsoSignal::trig_hoff(int64_t trig_index)

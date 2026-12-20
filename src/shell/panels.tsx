@@ -8,6 +8,7 @@ import type { Core } from "../store/core";
 import { DevicePanel } from "../features/capture/DevicePanel";
 import { DecodersPanel } from "../features/decoder/DecodersPanel";
 import { ProtocolPanel } from "../features/decoder/ProtocolPanel";
+import { ScopePanel } from "../features/dso/ScopePanel";
 import { LogPanel } from "../features/log/LogPanel";
 import { MeasurePanel } from "../features/measure/MeasurePanel";
 import { McpPanel } from "../features/mcp/McpPanel";
@@ -33,6 +34,7 @@ export const panelSpecs: PanelSpec[] = [
   { id: "measure", title: "Measure", placement: "sidebar", icon: "ruler", render: (core) => <MeasurePanel core={core} /> },
   { id: "decoders", title: "Decoders", placement: "sidebar", icon: "binary", render: (core) => <DecodersPanel core={core} /> },
   { id: "search", title: "Search", placement: "sidebar", icon: "search", render: (core) => <SearchPanel core={core} /> },
+  { id: "scope", title: "Scope", placement: "sidebar", icon: "activity", render: (core) => <ScopePanel core={core} /> },
   { id: "mcp", title: "MCP", placement: "sidebar", icon: "plug", render: () => <McpPanel /> },
   { id: "protocol", title: "Protocol", placement: "bottom", render: (core) => <ProtocolPanel core={core} /> },
   { id: "log", title: "Log", placement: "bottom", render: (core) => <LogPanel core={core} /> },

@@ -43,6 +43,8 @@ struct DeviceDetail;
 struct CaptureRaw;
 struct SampleConfigRaw;
 struct TraceRaw;
+struct ChannelConfigRaw;
+struct DsoMeasurementRaw;
 struct ViewRaw;
 struct MeasurementRaw;
 struct DecoderDescRaw;
@@ -82,6 +84,7 @@ void stop_capture();
 SampleConfigRaw sample_config();
 void set_sample_rate(uint64_t rate);
 void set_sample_limit(uint64_t limit);
+void set_timebase(uint64_t ns);
 void set_work_mode(int32_t mode);
 void set_collect_mode(int32_t mode);
 void set_demo_pattern(rust::Str pattern);
@@ -95,6 +98,13 @@ rust::Vec<TraceRaw> traces();
 void set_trace_name(int32_t index, rust::Str name);
 void set_trace_enabled(int32_t index, bool enabled);
 void set_trace_color(int32_t index, uint32_t color);
+
+// ---- channel configuration (oscilloscope / analog) ----
+rust::Vec<ChannelConfigRaw> channel_configs();
+void set_channel_config(int32_t index, bool has_vdiv, uint64_t vdiv, bool has_offset, int32_t offset,
+                        bool has_coupling, int32_t coupling, bool has_factor, uint64_t factor);
+void dso_auto_set(int32_t channel);
+rust::Vec<DsoMeasurementRaw> dso_measurements();
 
 // ---- view state ----
 ViewRaw view_state();

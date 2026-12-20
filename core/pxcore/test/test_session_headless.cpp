@@ -39,12 +39,14 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 
 #include <libsigrok.h>
 #include <libsigrokdecode.h>
 
 #include "pv/sigsession.h"
 #include "pv/storesession.h"
+#include "pv/model/dsosignal.h"
 #include "pv/model/logicsignal.h"
 #include "pv/model/decodetrace.h"
 #include "pv/model/measure.h"
@@ -123,6 +125,30 @@ public:
 };
 
 static pv::SigSession *g_session = nullptr;
+/* The number in a DsoSignal::get_measure() text ("1.25mV", "10.00kHz", "50.00%"), in the unit
+ * measure_value() uses; `tolerance` is its rounding (the text has two decimals of its unit). */
+static bool text_number(const QString &text, double &value, double &tolerance)
+{
+    static const QRegularExpression re("^(-?[0-9.]+)(mV|V|nS|uS|mS|S|Hz|kHz|MHz|%|K|M)?$");
+    const QRegularExpressionMatch m = re.match(text);
+    if (!m.hasMatch())
+        return false;
+    const QString unit = m.captured(2);
+    double mult = 1;
+    if (unit == "mV" || unit == "mS")
+        mult = 1e-3;
+    else if (unit == "uS")
+        mult = 1e-6;
+    else if (unit == "nS")
+        mult = 1e-9;
+    else if (unit == "kHz" || unit == "K")
+        mult = 1e3;
+    else if (unit == "MHz" || unit == "M")
+        mult = 1e6;
+    value = m.captured(1).toDouble() * mult;
+    tolerance = mult * 0.0051;
+    return true;
+}
 
 static void finish()
 {
@@ -397,6 +423,49 @@ int main(int argc, char **argv)
     CHECK(dev->is_file());
     CHECK(!dev->is_demo());
     QFile::remove(saved_file);
+
+    // ---- DSO measurements: the numbers are what the texts show ----
+    REQUIRE(session.set_default_device());
+    REQUIRE(dev->is_demo());
+    REQUIRE(session.switch_work_mode(DSO));
+    session.init_signals();
+    pv::model::DsoSignal *dso = nullptr;
+    for (auto *s : session.get_signals())
+        if (!dso && s->signal_type() == SR_CHANNEL_DSO && s->enabled())
+            dso = static_cast<pv::model::DsoSignal *>(s);
+    REQUIRE(dso != nullptr);
+    double none = 0;
+    CHECK(!dso->measure_value(DSO_MS_VP2P, none));   // nothing captured yet
+    CHECK(dso->get_measure(DSO_MS_VP2P) == "--");
+    REQUIRE(session.start_capture(false));
+    // Stopping before the first frame can leave the demo's collect thread running.
+    CHECK(spin_until([&]() { return dso->mValid(); }, 20000));
+    int valid = 0;
+    for (int t = DSO_MS_BEGIN + 1; t < DSO_MS_END; t++) {
+        const auto type = static_cast<DSO_MEASURE_TYPE>(t);
+        double number = 0;
+        const bool has = dso->measure_value(type, number);
+        const QString text = dso->get_measure(type);
+        CHECK(has == (text != "--"));
+        if (!has)
+            continue;
+        double parsed = 0, tolerance = 0;
+        if (!CHECK(text_number(text, parsed, tolerance))) {
+            fprintf(stderr, "  type %d text \"%s\"\n", t, qPrintable(text));
+            continue;
+        }
+        valid++;
+        const bool same = fabs(parsed - number) <= tolerance + fabs(number) * 1e-6;
+        CHECK(same);
+        if (!same)
+            fprintf(stderr, "  type %d: text \"%s\" (%g) vs number %g\n", t, qPrintable(text), parsed, number);
+    }
+    printf("%d of %d DSO measurements have a value\n", valid, (int)(DSO_MS_END - DSO_MS_BEGIN - 1));
+    CHECK(valid > 0);
+    CHECK(!dso->measure_value(DSO_MS_BEGIN, none));
+    CHECK(!dso->measure_value(DSO_MS_END, none));
+    session.stop_capture();
+    CHECK(spin_until([&]() { return !session.is_working(); }, 30000));
 
     finish();
     return g_failures == 0 ? 0 : 1;

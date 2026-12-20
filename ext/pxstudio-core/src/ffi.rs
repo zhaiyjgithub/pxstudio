@@ -57,6 +57,8 @@ pub mod ffi {
         RepeatHold,
         /// The trigger settings changed.
         TriggerChanged,
+        /// An oscilloscope or analog channel's vertical settings changed.
+        ProbesChanged,
     }
 
     #[derive(Debug, Clone)]
@@ -115,6 +117,10 @@ pub mod ffi {
         sample_depths: Vec<u64>,
         /// The most samples the hardware holds; 0 when unknown.
         hardware_depth: u64,
+        /// The time per division in ns (oscilloscope; 0 otherwise).
+        timebase_ns: u64,
+        /// The times per division the oscilloscope offers, longest first, in ns.
+        timebases: Vec<u64>,
         /// `pv::api::WorkMode`.
         work_mode: i32,
         work_modes: Vec<i32>,
@@ -145,6 +151,41 @@ pub mod ffi {
         decimals: i32,
         unit: String,
         locked: bool,
+    }
+
+    /// An oscilloscope or analog channel's vertical settings.
+    #[derive(Debug, Clone)]
+    struct ChannelConfigRaw {
+        index: i32,
+        /// libsigrok's channel type: 10001 dso, 10002 analog.
+        kind: i32,
+        enabled: bool,
+        /// Volts per division in mV, and the steps the device offers.
+        vdiv: u64,
+        vdivs: Vec<u64>,
+        /// The zero line in the device's offset counts, and their range.
+        offset: i32,
+        offset_min: i32,
+        offset_max: i32,
+        /// 0 DC, 1 AC, 2 GND, and the ones the device offers.
+        coupling: i32,
+        couplings: Vec<i32>,
+        /// The probe attenuation, and the ones offered.
+        factor: u64,
+        factors: Vec<u64>,
+        /// An auto set is running on this channel.
+        auto_set: bool,
+    }
+
+    /// One automatic measurement of an oscilloscope channel.
+    #[derive(Debug, Clone)]
+    struct DsoMeasurementRaw {
+        channel: i32,
+        /// `DSO_MEASURE_TYPE` (1 to 20).
+        kind: i32,
+        valid: bool,
+        /// Volts, seconds, hertz, percent or a count.
+        value: f64,
     }
 
     #[derive(Debug, Clone)]
@@ -379,6 +420,11 @@ pub mod ffi {
         margin: i32,
         /// Nanoseconds.
         holdoff: u64,
+        /// The level in mV at the probe input of `channel`; `level_min` and
+        /// `level_max` are the levels it can take (read only).
+        level: f64,
+        level_min: f64,
+        level_max: f64,
     }
 
     #[derive(Debug, Clone)]
@@ -433,6 +479,7 @@ pub mod ffi {
         fn sample_config() -> SampleConfigRaw;
         fn set_sample_rate(rate: u64) -> Result<()>;
         fn set_sample_limit(limit: u64) -> Result<()>;
+        fn set_timebase(ns: u64) -> Result<()>;
         fn set_work_mode(mode: i32) -> Result<()>;
         fn set_collect_mode(mode: i32) -> Result<()>;
         fn set_demo_pattern(pattern: &str) -> Result<()>;
@@ -445,6 +492,23 @@ pub mod ffi {
         fn set_trace_name(index: i32, name: &str) -> Result<()>;
         fn set_trace_enabled(index: i32, enabled: bool) -> Result<()>;
         fn set_trace_color(index: i32, color: u32) -> Result<()>;
+
+        // ---- channel configuration ----
+        fn channel_configs() -> Vec<ChannelConfigRaw>;
+        #[allow(clippy::too_many_arguments)]
+        fn set_channel_config(
+            index: i32,
+            has_vdiv: bool,
+            vdiv: u64,
+            has_offset: bool,
+            offset: i32,
+            has_coupling: bool,
+            coupling: i32,
+            has_factor: bool,
+            factor: u64,
+        ) -> Result<()>;
+        fn dso_auto_set(channel: i32) -> Result<()>;
+        fn dso_measurements() -> Vec<DsoMeasurementRaw>;
 
         // ---- view state ----
         fn view_state() -> ViewRaw;

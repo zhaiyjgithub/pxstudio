@@ -5,7 +5,7 @@ import { signal, Text, View } from "nsh";
 import type { DsoTrigger, DsoTriggerSlope, DsoTriggerSource } from "pxstudio-core";
 import { act } from "../../store/act";
 import type { Core } from "../../store/core";
-import { Field, FieldLabel, NumberInput, Select, Slider } from "../../ui";
+import { Button, Field, FieldLabel, NumberInput, Select, Slider } from "../../ui";
 import { PositionField } from "./LogicTriggerForm";
 
 const sources: { value: DsoTriggerSource; title: string }[] = [
@@ -45,6 +45,12 @@ export function DsoTriggerForm(props: { core: Core; trigger: DsoTrigger; locked:
   const chosenUnit = signal<string | null>(null);
   const unit = () => units.find((u) => u.value === chosenUnit()) ?? holdoffUnit(props.trigger.holdoffNs);
   const margin = signal<number | null>(null);
+  // One offset count of the trigger channel, in mV at the probe input.
+  const levelStep = () => {
+    const c = core.channelConfigs().find((x) => x.index === props.trigger.channel);
+    return c ? Math.max(Number(((c.vdivMv * c.factor * 10) / 254).toPrecision(2)), 0.01) : 1;
+  };
+  const canAuto = () => core.running() && !core.capture()?.instant && core.channelConfigs().some((c) => c.index === props.trigger.channel && c.enabled);
   return (
     <View class="gap-4">
       <PositionField
@@ -79,6 +85,34 @@ export function DsoTriggerForm(props: { core: Core; trigger: DsoTrigger; locked:
           disabled={props.locked || channels().length === 0}
           onValueChange={({ value }) => value && apply({ channel: Number(value) })}
         />
+      </Field>
+      <Field disabled={props.locked}>
+        <FieldLabel label="Level" />
+        <View class="flex-row items-center gap-2">
+          <NumberInput
+            accessibilityLabel="Trigger level"
+            testID="trigger:level"
+            class="flex-1"
+            min={props.trigger.levelMin}
+            max={props.trigger.levelMax}
+            step={levelStep()}
+            unit="mV"
+            value={Number(props.trigger.level.toPrecision(6))}
+            disabled={props.locked || channels().length === 0}
+            onChange={({ value }) => {
+              if (value === null) return;
+              const next = Math.min(props.trigger.levelMax, Math.max(props.trigger.levelMin, value));
+              if (Math.abs(next - props.trigger.level) > 1e-9) apply({ level: next });
+            }}
+          />
+          <Button
+            label="Auto set"
+            testID="trigger:auto-set"
+            variant="outline"
+            disabled={!canAuto()}
+            onPress={() => act(core.session()?.dsoAutoSet(props.trigger.channel))}
+          />
+        </View>
       </Field>
       <Field disabled={props.locked}>
         <FieldLabel label="Slope" />

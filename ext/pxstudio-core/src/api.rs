@@ -103,11 +103,56 @@ pub async fn set_work_mode(mode: WorkMode) -> Result<(), PxError> {
     core::try_call(move || cxx(ffi::set_work_mode(mode.raw()))).await
 }
 
+pub async fn set_timebase(ns: u64) -> Result<(), PxError> {
+    core::try_call(move || cxx(ffi::set_timebase(ns))).await
+}
 pub async fn set_collect_mode(mode: CollectMode) -> Result<(), PxError> {
     core::try_call(move || cxx(ffi::set_collect_mode(mode.raw()))).await
 }
 pub async fn set_demo_pattern(pattern: String) -> Result<(), PxError> {
     core::try_call(move || cxx(ffi::set_demo_pattern(&pattern))).await
+}
+
+// ---- channel configuration ----
+
+/// The vertical settings of every oscilloscope or analog channel; empty in
+/// logic mode.
+pub async fn channel_configs() -> Result<Vec<ChannelConfig>, PxError> {
+    core::call(|| ffi::channel_configs().into_iter().map(Into::into).collect()).await
+}
+
+/// Changes channel `index`'s vertical settings.
+pub async fn set_channel_config(index: i32, patch: ChannelConfigPatch) -> Result<(), PxError> {
+    let a = patch.to_args()?;
+    core::try_call(move || {
+        cxx(ffi::set_channel_config(
+            index,
+            a.vdiv.is_some(),
+            a.vdiv.unwrap_or(0),
+            a.offset.is_some(),
+            a.offset.unwrap_or(0),
+            a.coupling.is_some(),
+            a.coupling.unwrap_or(0),
+            a.factor.is_some(),
+            a.factor.unwrap_or(0),
+        ))
+    })
+    .await
+}
+
+/// The oscilloscope's automatic measurements; on the core thread.
+pub fn read_dso_measurements() -> Vec<DsoMeasurement> {
+    ffi::dso_measurements().into_iter().filter_map(DsoMeasurement::from_raw).collect()
+}
+
+/// The oscilloscope's automatic measurements of each enabled channel; empty outside oscilloscope mode.
+pub async fn dso_measurements() -> Result<Vec<DsoMeasurement>, PxError> {
+    core::call(read_dso_measurements).await
+}
+
+/// Starts the oscilloscope's auto set on `channel`.
+pub async fn dso_auto_set(channel: i32) -> Result<(), PxError> {
+    core::try_call(move || cxx(ffi::dso_auto_set(channel))).await
 }
 
 // ---- traces ----

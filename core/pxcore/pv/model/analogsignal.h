@@ -79,6 +79,8 @@ public:
     void set_zero_ratio(double ratio);
     double get_zero_ratio();
     inline int get_zero_offset() const { return _zero_offset; }
+    /** Sets the zero line as the device's offset value, also while capturing. */
+    void set_zero_offset(int value);
 
     int ratio2value(double ratio);
     double value2ratio(int value);

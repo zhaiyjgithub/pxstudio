@@ -71,6 +71,8 @@ const DEVICE_CHANGE: Dirty = Dirty {
     devices: true,
     trigger: true,
     options: true,
+    probes: true,
+    measures: true,
     high_rate: false,
 };
 
@@ -84,11 +86,16 @@ const TRIGGER_ONLY: Dirty = Dirty {
     devices: false,
     trigger: true,
     options: false,
+    probes: false,
+    measures: false,
     high_rate: false,
 };
 
+/// A channel's vertical settings changed; its trace data scale follows.
+const PROBES_ONLY: Dirty = Dirty { probes: true, measures: true, view: true, ..only(false, false, false, false, false) };
+
 const fn only(capture: bool, config: bool, traces: bool, view: bool, decoders: bool) -> Dirty {
-    Dirty { capture, config, traces, view, decoders, device: false, devices: false, trigger: false, options: false, high_rate: false }
+    Dirty { capture, config, traces, view, decoders, device: false, devices: false, trigger: false, options: false, probes: false, measures: false, high_rate: false }
 }
 
 /// The results of the last decoder restore (`openFile`, `loadDecoders`).
@@ -236,6 +243,28 @@ impl Session {
         global::<Vec<DeviceOption>>()
     }
 
+    /// The vertical settings of each oscilloscope or analog channel
+    /// (volts per division, zero line, coupling, probe attenuation, and
+    /// what the device offers); empty in logic mode. Updates after
+    /// `setChannelConfig`, while an auto set runs and when the device or
+    /// its mode changes.
+    pub async fn channel_configs(this: Instance<Self>) -> Signal<Vec<ChannelConfig>> {
+        let _ = this;
+        pump::ensure();
+        global::<Vec<ChannelConfig>>()
+    }
+
+    /// The oscilloscope's automatic measurements of each enabled channel
+    /// (frequency, period, duty, levels, rise and fall time, ...): one entry
+    /// per channel and `DsoMeasurementKind`, with `value` `null` where the
+    /// scope has none. Updates with each frame; empty outside oscilloscope
+    /// mode.
+    pub async fn dso_measurements(this: Instance<Self>) -> Signal<Vec<DsoMeasurement>> {
+        let _ = this;
+        pump::ensure();
+        global::<Vec<DsoMeasurement>>()
+    }
+
     // ---- capture ----
 
     /// Starts a capture (`instant`: without waiting for the trigger).
@@ -279,6 +308,16 @@ impl Session {
         Ok(())
     }
 
+    /// Sets the oscilloscope's time per division in ns (one of
+    /// `sampleConfig().timebases`); the sample rate and the view follow.
+    /// Rejected outside DSO mode, during an instant capture and for a value
+    /// the device does not offer.
+    pub async fn set_timebase(this: Instance<Self>, ns: f64) -> Result<(), JsError> {
+        let _ = this;
+        api::set_timebase(sample_arg(ns, "ns")?).await?;
+        settle(only(false, true, false, true, false)).await?;
+        Ok(())
+    }
     /// Switches the device's work mode.
     pub async fn set_work_mode(this: Instance<Self>, mode: WorkMode) -> Result<(), JsError> {
         let _ = this;
@@ -331,7 +370,10 @@ impl Session {
     /// Sets the oscilloscope's trigger, also while the scope runs (not in
     /// an instant capture); a setting the
     /// device cannot change rejects with `configNotSupported`
-    /// (`trigger().capabilities.dsoFields` lists what it can).
+    /// (`trigger().capabilities.dsoFields` lists what it can). `level` (mV
+    /// at the probe input of `channel`) is applied when it differs from the
+    /// level read last and must lie within `levelMin` to `levelMax`, else
+    /// `invalidRequest`; every value is checked before one is applied.
     pub async fn set_dso_trigger(this: Instance<Self>, trigger: DsoTrigger) -> Result<(), JsError> {
         let _ = this;
         api::set_dso_trigger(trigger).await?;
@@ -371,6 +413,34 @@ impl Session {
         let _ = this;
         api::set_trace(index, patch).await?;
         settle(only(false, true, true, false, false)).await?;
+        Ok(())
+    }
+
+    /// Changes the vertical settings of oscilloscope or analog channel
+    /// `index` (see `channelConfigs`), also while it captures (not in an
+    /// instant capture). Every given value is checked before one is
+    /// applied. Rejects with `channelNotFound` for an index that is no such
+    /// channel (and in logic mode), `invalidState` for a channel that is
+    /// off, `invalidRequest` for a value the device does not offer and
+    /// `configInvalid` when the driver refuses.
+    pub async fn set_channel_config(this: Instance<Self>, index: i32, patch: ChannelConfigPatch) -> Result<(), JsError> {
+        let _ = this;
+        api::set_channel_config(index, patch).await?;
+        settle(PROBES_ONLY).await?;
+        Ok(())
+    }
+
+    /// The oscilloscope's auto set, PXTOOL's "Auto" button: while the scope
+    /// runs it steps the volts per division and the time per division and
+    /// sets the trigger level of channel `channel` until the display is
+    /// steady (at most 10 s). `channelConfigs()[i].autoSet` is true while
+    /// it runs. Rejects with `invalidState` outside oscilloscope mode or for
+    /// a channel that is off, `captureNotStarted` when no capture runs,
+    /// `captureInProgress` in an instant capture and `channelNotFound`.
+    pub async fn dso_auto_set(this: Instance<Self>, channel: i32) -> Result<(), JsError> {
+        let _ = this;
+        api::dso_auto_set(channel).await?;
+        settle(Dirty { probes: true, trigger: true, view: true, config: true, ..only(false, false, false, false, false) }).await?;
         Ok(())
     }
 

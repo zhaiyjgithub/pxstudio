@@ -158,6 +158,13 @@ void ViewState::auto_set_max_scale()
 
 void ViewState::zoom_fit()
 {
+    if (_session->get_device()->get_work_mode() == DSO) {
+        // The oscilloscope shows its ten divisions: the scale is the time
+        // per division, not the whole capture.
+        update_scale_offset();
+        set_scale_offset(_scale, 0);
+        return;
+    }
     auto_set_max_scale();
     set_scale_offset(_scale, 0);
 }
