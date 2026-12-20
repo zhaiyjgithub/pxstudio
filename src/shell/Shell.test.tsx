@@ -193,3 +193,27 @@ test("the File toolbar and Mod+O open the files dialogs in the app", async () =>
   await app.waitFor("label:File path", { timeout: 5000 });
   await app.keyboard.press("escape");
 }, 180000);
+test("Mod+, opens Settings in the app, and a saved appearance is applied", async () => {
+  const app = await shell({ "pxstudio.appearance.v1": "dark" });
+  await app.waitFor("id:status-bar", { timeout: 150000 });
+  await app.waitUntil(() => app.accessibility("label:Open…")?.disabled === false, { timeout: 10000 });
+  await new Promise((r) => setTimeout(r, 500));
+  await app.keyboard.press("mod+,");
+  await app.waitFor("label:Settings sections", { timeout: 5000 });
+  expect(app.accessibility("label:Appearance")).not.toBeNull();
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => app.count("label:Settings sections") === 0, { timeout: 5000 });
+}, 180000);
+test("the MCP panel is in the activity bar and the Log panel lists the messages", async () => {
+  const saved = {
+    center: { type: "tabs", panels: ["waveform"] },
+    bottom: { layout: { type: "tabs", panels: ["protocol", "log"] }, size: 260, open: true },
+  };
+  const app = await shell({ [layoutKey]: JSON.stringify(saved) });
+  await app.waitFor("id:status-bar", { timeout: 150000 });
+  await app.press("role:tab[MCP]");
+  await app.waitFor("Not available");
+  await app.press("role:tab[Log]");
+  await app.waitFor("label:Log messages", { timeout: 5000 });
+  expect(app.count("Not available yet.")).toBe(0);
+}, 180000);

@@ -6,8 +6,10 @@ import type { IconName } from "../ui";
 import { act } from "../store/act";
 import { requestStep } from "../features/search/steps";
 import type { Core } from "../store/core";
+import { aboutOf } from "../features/about/about";
 import { filesOf } from "../features/files/files";
 import { labelsOf } from "../features/files/names";
+import { settingsOf } from "../features/settings/settings";
 import type { Appearance } from "../store/prefs";
 import { sidebarSpecs } from "./panels";
 /** How many recent files the File menu lists. */
@@ -17,6 +19,8 @@ export interface Command {
   label: string;
   /** The keys, `nsh/keymap` style (`"mod+r"`); the menu item carries it. */
   shortcut?: string;
+  /** What `shortcut` is until the user changes it. */
+  readonly defaultShortcut?: string;
   icon?: IconName;
   enabled?: () => boolean;
   /** Set for a command that is on or off. */
@@ -40,9 +44,14 @@ export interface ShellActions {
   appearance: () => Appearance;
   setAppearance: (a: Appearance) => void;
 }
+/** Whether the user can give the command other keys: all but the recent-file slots. */
+export const isBindable = (id: string) => !id.startsWith("file.recent.") && id !== "file.clearRecent";
+
 export function createCommands(core: Core, shell: ShellActions): Record<string, Command> {
   const ready = () => core.session() !== undefined;
   const files = filesOf(core);
+  const settings = settingsOf(core);
+  const about = aboutOf(core);
   const defs: Command[] = [
     { id: "file.open", label: "Open…", shortcut: "mod+o", icon: "folder-open", enabled: files.canOpen, run: files.showOpen },
     { id: "file.save", label: "Save Data…", shortcut: "mod+s", icon: "save", enabled: files.canWrite, run: files.showSave },
@@ -60,6 +69,8 @@ export function createCommands(core: Core, shell: ShellActions): Record<string, 
       },
     })),
     { id: "file.clearRecent", label: "Clear Menu", enabled: () => files.recent().length > 0, run: files.clearRecent },
+    { id: "app.settings", label: "Settings…", shortcut: "mod+,", icon: "settings", run: settings.show },
+    { id: "app.about", label: "About PXStudio", icon: "info", run: about.show },
     {
       id: "capture.toggle",
       // Follows the capture: the menu and the toolbar read it each time they build.
@@ -153,6 +164,15 @@ export function createCommands(core: Core, shell: ShellActions): Record<string, 
     ),
     { id: "view.resetLayout", label: "Reset Layout", run: shell.resetLayout },
   ];
+  // The keys follow what the user set in Settings (read each time the menu and the hints build).
+  for (const c of defs) {
+    if (!isBindable(c.id)) continue;
+    const fallback = c.shortcut;
+    Object.defineProperties(c, {
+      defaultShortcut: { value: fallback, enumerable: true },
+      shortcut: { get: () => settings.shortcutOf(c.id, fallback), enumerable: true },
+    });
+  }
   return Object.fromEntries(defs.map((c) => [c.id, c]));
 }
 /** A shortcut as hints show it where the app runs (`⌘R`, `Ctrl+R`). */
