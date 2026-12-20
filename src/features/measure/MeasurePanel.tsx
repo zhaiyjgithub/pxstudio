@@ -16,6 +16,7 @@ import {
   ScrollArea,
   Select,
 } from "../../ui";
+import { activeCursor, addAtCentre, jumpTo } from "./cursors";
 import { cursorDeltas, deltaText, formatAt, pulseRows } from "./format";
 import { createMeasureState } from "./state";
 export function MeasurePanel(props: { core: Core }) {
@@ -30,19 +31,6 @@ export function MeasurePanel(props: { core: Core }) {
   };
   const nameOf = (index: number) => core.traces().find((t) => t.index === index)?.name ?? `Channel ${index}`;
   const deltas = () => cursorDeltas(state.cursors(), state.rate());
-  const addAtCentre = () => {
-    const v = core.viewState();
-    if (!v) return;
-    act(core.session()?.addCursor(Math.round(v.offsetSamples + (v.samplesPerPixel * v.width) / 2)));
-  };
-  // Centres the cursor at the zoom the view has.
-  const jump = (sample: number) => {
-    const v = core.viewState();
-    if (!v) return;
-    const span = v.samplesPerPixel * v.width;
-    const start = Math.max(0, Math.round(sample - span / 2));
-    act(core.session()?.showRegion(start, Math.round(start + span)));
-  };
   const hasData = () => (core.capture()?.samples ?? 0) > 0;
   return (
     <ScrollArea class="flex-1">
@@ -50,7 +38,7 @@ export function MeasurePanel(props: { core: Core }) {
         <View class="gap-1">
           <View class="h-7 flex-row items-center gap-1">
             <Text class="flex-1 text-sm font-medium">Cursors</Text>
-            <IconButton icon="plus" label="Add cursor" testID="measure:add" disabled={!hasData()} onPress={addAtCentre} />
+            <IconButton icon="plus" label="Add cursor" testID="measure:add" disabled={!hasData()} onPress={() => addAtCentre(core)} />
             <IconButton
               icon="trash-2"
               label="Clear cursors"
@@ -73,7 +61,10 @@ export function MeasurePanel(props: { core: Core }) {
                     icon="locate-fixed"
                     label={`Jump to cursor ${i() + 1}`}
                     size="sm"
-                    onPress={() => jump(c().sample)}
+                    onPress={() => {
+                      activeCursor.set(c().key);
+                      jumpTo(core, c().sample);
+                    }}
                   />
                   <IconButton
                     icon="ruler"

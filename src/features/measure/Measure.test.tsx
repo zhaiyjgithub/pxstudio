@@ -166,3 +166,23 @@ test("the readout shows nothing, then the cursor distance and the pulse numbers"
   await session.clearCursors();
   await app.waitUntil(() => app.count("id:measure-readout") === 0, { timeout: 5000 });
 }, 180000);
+test("a cursor added with the panel's button is the active one: F4 from it finds the next", async () => {
+  const app = await shell();
+  const { session, viewState } = await ready(app);
+  await session.showRegion(0, 500);
+  await app.press("id:measure:add");
+  await app.waitUntil(() => viewState().cursors.length === 1, { timeout: 5000 });
+  const added = viewState().cursors[0];
+  await session.addCursor(added.sample + 20000);
+  await app.waitUntil(() => viewState().cursors.length === 2, { timeout: 5000 });
+  await app.keyboard.press("f4");
+  await app.waitUntil(
+    () => {
+      const v = viewState();
+      return v.offsetSamples <= added.sample + 20000 && added.sample + 20000 <= v.offsetSamples + v.samplesPerPixel * v.width;
+    },
+    { timeout: 5000 },
+  );
+  await session.clearCursors();
+  await session.zoomFit(false);
+}, 180000);

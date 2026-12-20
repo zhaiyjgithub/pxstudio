@@ -60,6 +60,8 @@ export interface WaveformProps {
   stats?: boolean;
   onFrame?: (stats: WaveFrameStats) => void;
   onContextMenu?: (e: WaveContextMenu) => void;
+  /** A drag started on the cursor with this key. */
+  onCursorPick?: (key: number) => void;
   class?: string;
   testID?: string;
 }
@@ -74,7 +76,8 @@ export function Waveform(props: WaveformProps) {
   const responder = PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onPanResponderGrant: (e) => {
-      props.session.dragStart(e.locationX);
+      const hit = props.session.dragStart(e.locationX);
+      if (hit.cursor !== undefined && hit.cursor !== null) props.onCursorPick?.(hit.cursor);
     },
     onPanResponderMove: (_e, g) => props.session.dragMove(g.dx),
     onPanResponderRelease: () => props.session.dragEnd(),

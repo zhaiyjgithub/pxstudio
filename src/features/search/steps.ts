@@ -1,4 +1,4 @@
-// Find Next / Find Previous from the menu and F3: they ask the Search panel
+// Find Next / Find Previous from the menu and Mod+G: they ask the Search panel
 // to step, so the panel's own pattern, position and answers move as when its
 // buttons are pressed. The panel registers its step while it is shown; a
 // request made before it is shown (the command shows it first) waits for it.

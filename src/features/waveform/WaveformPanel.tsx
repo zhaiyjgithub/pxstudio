@@ -4,6 +4,7 @@ import { Menu } from "nsh/desktop";
 import { View } from "nsh";
 import { act } from "../../store/act";
 import type { Core } from "../../store/core";
+import { activeCursor } from "../measure/cursors";
 import { layoutLanes } from "../../waveform/lanes";
 import { type WaveContextMenu, Waveform } from "../../waveform/Waveform";
 import { wavePalette } from "../../ui";
@@ -35,6 +36,7 @@ export function WaveformPanel(props: { core: Core }) {
             lanes={lanes()}
             palette={wavePalette()}
             onContextMenu={contextMenu}
+            onCursorPick={(key) => activeCursor.set(key)}
           />
         )}
       </If>

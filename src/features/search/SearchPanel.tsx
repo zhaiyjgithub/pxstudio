@@ -95,7 +95,7 @@ export function SearchPanel(props: { core: Core }) {
       else await show(hit);
     });
 
-  // Find Next / Find Previous (menu, F3) step as the buttons do, while a search can run.
+  // Find Next / Find Previous (menu, Mod+G) step as the buttons do, while a search can run.
   cleanup(
     registerStep((forward) => {
       if (reason() === null && count() > 0 && !busy()) void step(forward);

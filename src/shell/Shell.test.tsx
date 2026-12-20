@@ -218,3 +218,195 @@ test("the MCP panel is in the activity bar and the Log panel lists the messages"
   await app.waitFor("label:Log messages", { timeout: 5000 });
   expect(app.count("Not available yet.")).toBe(0);
 }, 180000);
+// ---- keyboard (parity decision B5) ----
+const sidebarSaved = (app: Awaited<ReturnType<typeof shell>>) => JSON.parse(app.storage()[sidebarKey] ?? "{}").active as string | undefined;
+// A shell with a capture on the demo device, no cursors, and the waveform laid out.
+const prepared = async () => {
+  const app = await shell();
+  await app.waitFor("id:status-bar", { timeout: 150000 });
+  const session = await App.session();
+  await app.waitUntil(() => app.texts().some((t) => /^[1-9]\d* channels$/.test(t)), { timeout: 150000 });
+  const capture = await session.capture();
+  if (capture().samples === 0 || capture().state !== "stopped") {
+    await app.press("label:Start Capture");
+    await app.waitUntil(() => capture().samples > 0 && capture().state === "stopped", { timeout: 30000 });
+  }
+  const view = await session.viewState();
+  await app.waitUntil(() => view().width > 100, { timeout: 10000 });
+  await session.clearCursors();
+  // The menu and the key bindings are set once the shell has rendered.
+  await new Promise((r) => setTimeout(r, 500));
+  return { app, session, view };
+};
+const inView = (v: { offsetSamples: number; samplesPerPixel: number; width: number }, sample: number) =>
+  sample >= v.offsetSamples && sample <= v.offsetSamples + v.samplesPerPixel * v.width;
+test("F8, F9 and F10 zoom in, out and to fit", async () => {
+  const { app, session, view } = await prepared();
+  await session.zoomFit();
+  await app.waitUntil(() => view().samplesPerPixel > 0, { timeout: 5000 });
+  const fit = view().samplesPerPixel;
+  await app.keyboard.press("f8");
+  await app.waitUntil(() => view().samplesPerPixel < fit, { timeout: 5000 });
+  await app.keyboard.press("f10");
+  await app.waitUntil(() => view().samplesPerPixel === fit, { timeout: 5000 });
+  await app.keyboard.press("f8");
+  await app.waitUntil(() => view().samplesPerPixel < fit, { timeout: 5000 });
+  const zoomed = view().samplesPerPixel;
+  await app.keyboard.press("f9");
+  await app.waitUntil(() => view().samplesPerPixel > zoomed, { timeout: 5000 });
+  // The old keys still work: Mod+0 fits, Left zooms in, Right zooms out.
+  await app.keyboard.press("mod+0");
+  await app.waitUntil(() => view().samplesPerPixel === fit, { timeout: 5000 });
+  await app.keyboard.press("left");
+  await app.waitUntil(() => view().samplesPerPixel < fit, { timeout: 5000 });
+  const inned = view().samplesPerPixel;
+  await app.keyboard.press("right");
+  await app.waitUntil(() => view().samplesPerPixel > inned, { timeout: 5000 });
+  await session.zoomFit();
+}, 180000);
+test("F1 starts and F2 stops a capture", async () => {
+  const { app, session } = await prepared();
+  const status = await session.capture();
+  const config = await session.sampleConfig();
+  const mode = config().workMode;
+  await app.waitUntil(() => app.accessibility("label:Start Capture")?.disabled === false, { timeout: 10000 });
+  // The oscilloscope demo keeps capturing until it is stopped.
+  await session.setWorkMode("dso");
+  try {
+    await app.waitFor("Oscilloscope", { timeout: 10000 });
+    await app.waitUntil(() => app.accessibility("label:Start Capture")?.disabled === false, { timeout: 10000 });
+    await app.keyboard.press("f1");
+    await app.waitUntil(() => status().state === "recording", { timeout: 20000 });
+    await app.waitFor("label:Stop Capture");
+    await app.keyboard.press("f2");
+    await app.waitUntil(() => status().state === "stopped", { timeout: 20000 });
+  } finally {
+    if (status().state === "recording") await session.stop();
+    await session.setWorkMode(mode);
+  }
+}, 180000);
+test("F3 and F4 move the view to the previous and next cursor, and Delete removes the active one", async () => {
+  const { app, session, view } = await prepared();
+  const a = await session.addCursor(12000);
+  const b = await session.addCursor(40000);
+  await app.waitUntil(() => view().cursors.length === 2, { timeout: 5000 });
+  await session.showRegion(0, 8000);
+  await app.waitUntil(() => !inView(view(), 40000), { timeout: 5000 });
+  // No cursor is active yet: Delete does nothing.
+  await app.keyboard.press("delete");
+  await new Promise((r) => setTimeout(r, 300));
+  expect(view().cursors.length).toBe(2);
+  await app.keyboard.press("f4");
+  await app.waitUntil(() => inView(view(), 12000), { timeout: 5000 });
+  await app.keyboard.press("f4");
+  await app.waitUntil(() => inView(view(), 40000), { timeout: 5000 });
+  await app.keyboard.press("f3");
+  await app.waitUntil(() => inView(view(), 12000), { timeout: 5000 });
+  await app.waitUntil(() => !inView(view(), 40000), { timeout: 5000 });
+  // Cursor `a` is the active one now.
+  await app.keyboard.press("delete");
+  await app.waitUntil(() => view().cursors.length === 1, { timeout: 5000 });
+  expect(view().cursors[0].key).toBe(b);
+  expect(view().cursors.some((c) => c.key === a)).toBe(false);
+  await session.clearCursors();
+  await session.zoomFit();
+}, 180000);
+test("Ctrl+H adds a cursor at the centre of the view and Delete removes it", async () => {
+  const { app, session, view } = await prepared();
+  await session.showRegion(1000, 1500);
+  await app.waitUntil(() => view().offsetSamples > 0, { timeout: 5000 });
+  await app.keyboard.press("ctrl+h");
+  await app.waitUntil(() => view().cursors.length === 1, { timeout: 5000 });
+  const v = view();
+  const centre = v.offsetSamples + (v.samplesPerPixel * v.width) / 2;
+  expect(Math.abs(v.cursors[0].sample - centre)).toBeLessThan(v.samplesPerPixel * 2);
+  await app.keyboard.press("delete");
+  await app.waitUntil(() => view().cursors.length === 0, { timeout: 5000 });
+  await session.zoomFit();
+}, 180000);
+test("F7 shows the start; Page Down and Page Up pan by a view width", async () => {
+  const { app, session, view } = await prepared();
+  await session.showRegion(1000, 1500);
+  await app.waitUntil(() => view().offset > 0, { timeout: 5000 });
+  await app.keyboard.press("f7");
+  await app.waitUntil(() => view().offset === 0, { timeout: 5000 });
+  await app.keyboard.press("pagedown");
+  await app.waitUntil(() => view().offset > 0, { timeout: 5000 });
+  const paged = view().offset;
+  expect(Math.abs(paged - view().width)).toBeLessThan(2);
+  await app.keyboard.press("pageup");
+  await app.waitUntil(() => view().offset < paged, { timeout: 5000 });
+  await session.zoomFit();
+}, 180000);
+test("bare keys show the sidebar panels, and do nothing while an input has the focus", async () => {
+  const { app } = await prepared();
+  for (const [key, tab] of [
+    ["t", "Trigger"],
+    ["d", "Decoders"],
+    ["m", "Measure"],
+    ["r", "Search"],
+    ["o", "Device"],
+  ]) {
+    await app.keyboard.press(key);
+    await app.waitUntil(() => app.accessibility(`role:tab[${tab}]`)?.selected === true, { timeout: 5000 });
+  }
+  // Typing in Settings' filter reaches the field: `o` and `m` do not show panels.
+  await app.keyboard.press("mod+,");
+  await app.waitFor("label:Settings sections", { timeout: 5000 });
+  await app.press("role:tab[Keyboard]");
+  await app.waitFor("label:Filter commands");
+  await app.type("label:Filter commands", "zoom");
+  await app.waitUntil(() => app.count("label:Shortcut for Zoom In") === 1 && app.count("label:Shortcut for Open…") === 0, { timeout: 5000 });
+  expect(sidebarSaved(app)).toBe("device");
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => app.count("label:Settings sections") === 0, { timeout: 5000 });
+}, 180000);
+test("Settings lists the B5 keys, Mod+F and the others show their panels", async () => {
+  const { app } = await prepared();
+  await app.keyboard.press("mod+f");
+  await app.waitUntil(() => app.accessibility("role:tab[Search]")?.selected === true, { timeout: 5000 });
+  await app.keyboard.press("ctrl+g");
+  await app.waitUntil(() => app.accessibility("role:tab[Measure]")?.selected === true, { timeout: 5000 });
+  await app.keyboard.press("mod+,");
+  await app.waitFor("label:Settings sections", { timeout: 5000 });
+  await app.press("role:tab[Keyboard]");
+  for (const name of ["Start", "Stop", "Previous Cursor", "Next Cursor", "Jump to Start", "Add Cursor", "Delete Cursor", "Page Left"]) {
+    await app.type("label:Filter commands", name);
+    await app.waitFor(`label:Shortcut for ${name}`, { timeout: 5000 });
+    await app.clear("label:Filter commands");
+  }
+  await app.keyboard.press("escape");
+}, 180000);
+test("0 picks an oscilloscope channel's V/div dial; Up and Down step it", async () => {
+  const { app, session } = await prepared();
+  const config = await session.sampleConfig();
+  const mode = config().workMode;
+  await session.setWorkMode("dso");
+  let original: number | undefined;
+  try {
+    await app.waitFor("Oscilloscope", { timeout: 10000 });
+    const configs = await session.channelConfigs();
+    await app.waitUntil(() => configs().some((c) => c.index === 0 && c.enabled), { timeout: 10000 });
+    const c0 = () => configs().find((c) => c.index === 0)!;
+    const steps = [...c0().vdivsMv].sort((x, y) => x - y);
+    original = c0().vdivMv;
+    const middle = steps[Math.floor(steps.length / 2)];
+    await session.setChannelConfig(0, { vdivMv: middle });
+    await app.waitUntil(() => c0().vdivMv === middle, { timeout: 5000 });
+    await new Promise((r) => setTimeout(r, 500));
+    // Up and Down do nothing until a dial is picked.
+    await app.keyboard.press("up");
+    await new Promise((r) => setTimeout(r, 300));
+    expect(c0().vdivMv).toBe(middle);
+    await app.keyboard.press("0");
+    await app.keyboard.press("up");
+    await app.waitUntil(() => c0().vdivMv > middle, { timeout: 5000 });
+    await app.keyboard.press("down");
+    await app.waitUntil(() => c0().vdivMv === middle, { timeout: 5000 });
+    await app.keyboard.press("down");
+    await app.waitUntil(() => c0().vdivMv < middle, { timeout: 5000 });
+  } finally {
+    if (original !== undefined) await session.setChannelConfig(0, { vdivMv: original });
+    await session.setWorkMode(mode);
+  }
+}, 180000);
