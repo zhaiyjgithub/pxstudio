@@ -3,6 +3,7 @@
 // what they change.
 import { expect, open, test } from "nsh/test";
 import { App } from "pxstudio-core";
+import { formatDepth } from "./options";
 const shell = () => open("../../../App.tsx", { platform: "macos", width: 1280, height: 800 });
 // The test's own copy of a core signal follows the core's events; a sample
 // depth change made by the app has none, so read the settings back through
@@ -30,14 +31,23 @@ test("choosing a sample depth sets it in the core", async () => {
   const app = await shell();
   const { config } = await ready(app);
   const before = config().sampleLimit;
+  const target = config().sampleDepths.find((d) => d !== before)!;
   await app.press("id:capture:depth");
-  await app.press("role:option[1 M]");
-  await app.waitFor("1 M");
+  await app.press(`role:option[${formatDepth(target)}]`);
   const session = await App.session();
-  expect((await settled(session)).sampleLimit).toBe(1e6);
-  // The device's own depth was in the list only while it was the current one.
+  expect((await settled(session)).sampleLimit).toBe(target);
   await session.setSampleLimit(before);
   await app.waitUntil(() => config().sampleLimit === before, { timeout: 5000 });
+}, 180000);
+test("the depth Select lists the device's depths", async () => {
+  const app = await shell();
+  const { config } = await ready(app);
+  expect(config().sampleDepths.length).toBeGreaterThan(1);
+  expect(config().sampleDepths).toContain(config().sampleLimit);
+  await app.press("id:capture:depth");
+  expect(app.count("role:option")).toBe(config().sampleDepths.length);
+  // Choosing the current depth closes the list and changes nothing.
+  await app.press(`role:option[${formatDepth(config().sampleLimit)}]`);
 }, 180000);
 test("choosing how captures repeat sets the collect mode", async () => {
   const app = await shell();

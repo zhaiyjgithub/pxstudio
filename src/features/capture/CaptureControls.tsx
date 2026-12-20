@@ -37,7 +37,7 @@ export function CaptureControls(props: { core: Core }) {
         accessibilityLabel="Sample depth"
         testID="capture:depth"
         class="w-24"
-        items={depthItems(core.sampleConfig()?.sampleLimit ?? 0)}
+        items={depthItems(core.sampleConfig())}
         value={core.sampleConfig() ? String(core.sampleConfig()?.sampleLimit) : null}
         disabled={locked()}
         onValueChange={({ value }) => value && act(core.session()?.setSampleLimit(Number(value)))}

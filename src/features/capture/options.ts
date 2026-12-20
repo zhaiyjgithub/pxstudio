@@ -8,12 +8,12 @@ export function formatDepth(n: number): string {
   if (n >= 1e3 && n % 1e3 === 0) return `${n / 1e3} K`;
   return formatCount(n);
 }
-/** Depths offered next to the device's current one. The core does not list
- * a device's own depths yet (see DESIGN.md, open decisions). */
-export const depthPresets = [1e4, 1e5, 1e6, 1e7];
-export function depthItems(current: number): SelectItem[] {
-  const all = depthPresets.includes(current) ? depthPresets : [...depthPresets, current].sort((a, b) => a - b);
-  return all.map((n) => ({ value: String(n), title: formatDepth(n) }));
+/** The device's own depths, plus the current limit when it is not one of
+ * them (a file), so the Select shows the real value. */
+export function depthItems(config: SampleConfig | undefined): SelectItem[] {
+  if (!config) return [];
+  const all = config.sampleDepths.includes(config.sampleLimit) ? config.sampleDepths : [...config.sampleDepths, config.sampleLimit];
+  return [...all].sort((a, b) => a - b).map((n) => ({ value: String(n), title: formatDepth(n) }));
 }
 export function rateItems(config: SampleConfig | undefined): SelectItem[] {
   if (!config) return [];
