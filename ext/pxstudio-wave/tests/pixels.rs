@@ -305,6 +305,24 @@ fn cursors_trigger_and_grid_lines() {
 }
 
 #[test]
+fn scroll_y_moves_lanes_and_keeps_the_ruler_clear() {
+    let g = gpu_or_skip!();
+    let layout = json!([{ "kind": "logic", "y": 24, "height": 50, "channel": 0, "color": "#ff0000ff" }]);
+    let mut r = renderer(&g, fake(200.0, 1.0), layout, 24.0);
+    // Channel 0 is high from sample 25: its level line is at lane top + 10.
+    let img = render(&g, &mut r, 200, 100, 1.0);
+    assert_eq!(img.at(37, 34), RED);
+    r.set_prop("scrollY", Some(&json!(20)));
+    let img = render(&g, &mut r, 200, 100, 1.0);
+    // Scrolled by 20: the high level (y 14) is under the ruler and is cut,
+    // the low level of samples 50..75 (y 63 - 20) shows.
+    assert_eq!(img.at(37, 34), BG);
+    assert_eq!(img.at(62, 43), RED);
+    // Nothing red in the ruler rows.
+    assert!((0..24).all(|y| (0..200).all(|x| img.at(x, y) != RED)));
+}
+
+#[test]
 fn hover_line_follows_the_prop() {
     let g = gpu_or_skip!();
     let mut r = renderer(&g, fake(100.0, 1.0), json!([]), 0.0);

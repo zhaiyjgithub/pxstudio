@@ -69,6 +69,9 @@ pub struct Input<'a> {
     pub hover_x: Option<f32>,
     /// The ruler's height (points; 0: no ruler).
     pub ruler: f32,
+    /// How far the lanes are scrolled up (points). Lanes draw below the
+    /// ruler only; the cache keeps their unscrolled geometry.
+    pub scroll_y: f32,
 }
 
 /// A lane's last geometry, for frames when the core is busy.
@@ -86,6 +89,18 @@ fn push(rects: &mut Vec<Rect>, x: f32, y: f32, w: f32, h: f32, color: Color) {
     if w > 0.0 && h > 0.0 && color.0[3] > 0.0 {
         rects.push(Rect { rect: [x, y, w, h], color: color.0 });
     }
+}
+
+/// `r` cut to the rows `[min, max)`; `None` when nothing is left.
+fn clip_rect(mut r: Rect, min: f32, max: f32) -> Option<Rect> {
+    let y0 = r.rect[1].max(min);
+    let y1 = (r.rect[1] + r.rect[3]).min(max);
+    if y1 <= y0 || r.color[3] <= 0.0 {
+        return None;
+    }
+    r.rect[1] = y0;
+    r.rect[3] = y1 - y0;
+    Some(r)
 }
 
 /// Builds the frame.
@@ -137,10 +152,11 @@ pub fn build(input: &Input<'_>, source: &dyn Source, cache: &mut LaneCache) -> S
     }
 
     // ---- lanes ----
+    let scroll = (input.scroll_y.max(0.0) * s).round();
     for lane in input.lanes {
         let top = (lane.y * s).round();
         let bottom = ((lane.y + lane.height) * s).round();
-        if bottom <= ruler || top >= h {
+        if bottom - scroll <= ruler || top - scroll >= h {
             continue;
         }
         let key = format!("{:?}@{}", lane.kind, lane.y);
@@ -196,10 +212,16 @@ pub fn build(input: &Input<'_>, source: &dyn Source, cache: &mut LaneCache) -> S
                 labels = l.clone();
             }
         }
-        scene.rects.extend(rects);
-        scene.labels.extend(labels);
-        // The lane's bottom edge.
-        push(&mut scene.rects, 0.0, bottom - line, w, line, p.grid.alpha(0.5));
+        // Scroll, then keep only what is below the ruler and inside the view.
+        let mut edge = vec![Rect { rect: [0.0, bottom - line, w, line], color: p.grid.alpha(0.5).0 }];
+        for r in rects.iter_mut().chain(edge.iter_mut()) {
+            r.rect[1] -= scroll;
+        }
+        scene.rects.extend(rects.into_iter().chain(edge).filter_map(|r| clip_rect(r, ruler, h)));
+        scene.labels.extend(labels.into_iter().filter_map(|mut l| {
+            l.y -= scroll;
+            (l.y >= ruler && l.y + l.size <= h).then_some(l)
+        }));
     }
 
     // ---- markers ----
@@ -384,4 +406,79 @@ fn decode_lane(
         }
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source::{AnnSpan, Busy, LogicColumns};
+
+    /// Channel 0 is high everywhere.
+    struct High;
+
+    impl Source for High {
+        fn displayed(&self, _mix: f32) -> Option<(RenderView, bool)> {
+            None
+        }
+        fn revision(&self) -> u64 {
+            0
+        }
+        fn samplerate(&self) -> Result<f64, Busy> {
+            Ok(1e6)
+        }
+        fn logic_columns(&self, _c: i32, _s: f64, _spc: f64, columns: u32) -> Result<Option<LogicColumns>, Busy> {
+            Ok(Some(LogicColumns {
+                first_level: true,
+                sample_count: 1000,
+                columns: vec![column::DATA | column::LEVEL; columns as usize],
+            }))
+        }
+        fn decode_spans(&self, _d: &str, _r: i32, _s: f64, _spc: f64, _c: u32, _m: u32) -> Result<Option<Vec<AnnSpan>>, Busy> {
+            Ok(None)
+        }
+        fn on_change(&self, _wake: Box<dyn Fn() + Send + Sync>) -> Box<dyn Send> {
+            Box::new(())
+        }
+    }
+
+    fn rects_for(scroll_y: f32) -> Vec<Rect> {
+        let view = RenderView { width: 50.0, samples_per_point: 1.0, offset_samples: 0.0, cursors: vec![], trigger: None };
+        let lanes = [Lane { kind: LaneKind::Logic { channel: 0 }, y: 24.0, height: 40.0, color: None }];
+        let palette = Palette::default();
+        let input = Input {
+            width: 50,
+            height: 60,
+            scale: 1.0,
+            view: &view,
+            samplerate: 0.0,
+            lanes: &lanes,
+            palette: &palette,
+            hover_x: None,
+            ruler: 24.0,
+            scroll_y,
+        };
+        build(&input, &High, &mut LaneCache::default()).rects
+    }
+
+    #[test]
+    fn scrolled_lanes_move_up_and_never_cover_the_ruler() {
+        // Unscrolled: the high level is at y 24 + 8 = 32.
+        assert!(rects_for(0.0).iter().any(|r| r.rect[1] == 32.0 && r.rect[3] == 1.0));
+        // Scrolled by 12: at y 20, inside the ruler, so cut; the lane's
+        // bottom edge (y 63 - 12 = 51) is kept.
+        let scrolled = rects_for(12.0);
+        // (The ruler's own bottom line is the one rect above y 24.)
+        let lane_rects: Vec<_> = scrolled.iter().filter(|r| r.rect[1] != 23.0).collect();
+        assert!(lane_rects.iter().all(|r| r.rect[1] >= 24.0 && r.rect[1] + r.rect[3] <= 60.0), "{scrolled:?}");
+        assert!(scrolled.iter().any(|r| r.rect[1] == 51.0));
+        // Scrolled past the whole lane: nothing.
+        assert!(rects_for(40.0).iter().all(|r| r.rect[1] == 23.0));
+    }
+
+    #[test]
+    fn clip_cuts_to_the_rows() {
+        let r = Rect { rect: [0.0, 10.0, 5.0, 20.0], color: [1.0; 4] };
+        assert_eq!(clip_rect(r, 24.0, 100.0).unwrap().rect, [0.0, 24.0, 5.0, 6.0]);
+        assert!(clip_rect(r, 30.0, 100.0).is_none());
+    }
 }

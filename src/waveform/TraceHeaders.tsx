@@ -3,7 +3,8 @@
 // channel's row shows its trace color (a picker), its name (renamed with a
 // double click or Enter) and, on oscilloscope and analog lanes, the V/div the
 // device uses. A decode lane's row shows the decoder row's title. The row's
-// context menu sets the lane's height. Names and colors are the session's
+// context menu sets the lane's height. When the lanes are taller than the
+// view the rows scroll with them (`scrollY`), under the fixed ruler space. Names and colors are the session's
 // (`Session.setTrace`); the heights are view preferences (`rows.ts`).
 import { signal, Text, View } from "nsh";
 import { Menu } from "nsh/desktop";
@@ -21,6 +22,8 @@ export interface TraceHeadersProps {
   heights: RowHeights;
   /** The ruler's height: the space above the first row. */
   ruler: number;
+  /** How far the rows are scrolled up, in points: the renderer's `scrollY`. */
+  scrollY?: number;
   class?: string;
 }
 
@@ -32,9 +35,13 @@ export function TraceHeaders(props: TraceHeadersProps) {
       class={`w-40 shrink-0 border-e border-border bg-background ${props.class ?? ""}`}
     >
       <View style={{ height: props.ruler }} class="border-b border-border" />
-      <Each of={props.lanes} key={(l) => laneKey(l)}>
-        {(lane) => (lane().kind === "decode" ? <DecodeHeader lane={lane()} /> : <ChannelHeader {...props} lane={lane()} />)}
-      </Each>
+      <View class="flex-1 overflow-hidden">
+        <View style={{ marginTop: -(props.scrollY ?? 0) }}>
+          <Each of={props.lanes} key={(l) => laneKey(l)}>
+            {(lane) => (lane().kind === "decode" ? <DecodeHeader lane={lane()} /> : <ChannelHeader {...props} lane={lane()} />)}
+          </Each>
+        </View>
+      </View>
     </View>
   );
 }

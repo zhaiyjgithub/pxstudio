@@ -31,6 +31,8 @@ pub struct FrameStats {
 /// - `palette`: the theme's waveform colors ([`Palette::from_json`]).
 /// - `hoverX`: the pointer's x in points, or `null`.
 /// - `ruler`: the ruler's height in points (24 when left out; 0: none).
+/// - `scrollY`: how far the lanes are scrolled up, in points (0 when left
+///   out); lanes draw below the ruler only.
 /// - `viewMix`: the animated value an animated zoom moves
 ///   (`Session.viewMix()`).
 /// - `stats`: emit a `frame` event with [`FrameStats`] after each frame.
@@ -44,6 +46,7 @@ pub struct Waveform {
     palette: Palette,
     hover_x: Option<f32>,
     ruler: f32,
+    scroll_y: f32,
     mix: f32,
     stats: bool,
     samplerate: f64,
@@ -68,6 +71,7 @@ impl Waveform {
             palette: Palette::default(),
             hover_x: None,
             ruler: 24.0,
+            scroll_y: 0.0,
             mix: 1.0,
             stats: false,
             samplerate: 0.0,
@@ -103,6 +107,7 @@ impl GpuRenderer for Waveform {
             "palette" => self.palette = Palette::from_json(value),
             "hoverX" => self.hover_x = value.and_then(JsonValue::as_f64).map(|v| v as f32),
             "ruler" => self.ruler = value.and_then(JsonValue::as_f64).map_or(24.0, |v| v.max(0.0) as f32),
+            "scrollY" => self.scroll_y = value.and_then(JsonValue::as_f64).map_or(0.0, |v| v.max(0.0) as f32),
             "viewMix" => self.mix = value.and_then(JsonValue::as_f64).map_or(1.0, |v| v as f32),
             "stats" => self.stats = value.and_then(JsonValue::as_bool).unwrap_or(false),
             _ => {}
@@ -141,6 +146,7 @@ impl GpuRenderer for Waveform {
             palette: &self.palette,
             hover_x: self.hover_x,
             ruler: self.ruler,
+            scroll_y: self.scroll_y,
         };
         let scene = if view.samples_per_point > 0.0 {
             scene::build(&input, &*self.source, &mut self.cache)
