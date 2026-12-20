@@ -23,6 +23,7 @@ import {
   ButtonGroup,
   ButtonGroupText,
   Checkbox,
+  ColorPicker,
   DataTable,
   type DataTableColumn,
   Dialog,
@@ -72,6 +73,7 @@ import {
   ToggleGroup,
   ToggleGroupItem,
   Toolbar,
+  WaveScrollBar,
   type ToolbarGroupSpec,
   toast,
   type ButtonVariant,
@@ -275,8 +277,60 @@ function Inputs() {
   const rate = signal<string | null>("100m");
   const on = signal(true);
   const checked = signal(false);
+  const color = signal("#0090ff");
+  const hOffset = signal(200);
+  const vOffset = signal(0);
   return (
     <View class="gap-6">
+      <Section title="WaveScrollBar">
+        <Row label="horizontal">
+          <View class="w-80">
+            <WaveScrollBar
+              orientation="horizontal"
+              label="Gallery horizontal scroll"
+              testID="gallery-hscroll"
+              contentSize={1000}
+              viewSize={250}
+              offset={hOffset()}
+              onScroll={hOffset.set}
+            />
+          </View>
+          <Text class="text-xs text-muted-foreground">{`offset ${Math.round(hOffset())}`}</Text>
+        </Row>
+        <Row label="vertical">
+          <View class="h-24">
+            <WaveScrollBar
+              orientation="vertical"
+              label="Gallery vertical scroll"
+              contentSize={300}
+              viewSize={100}
+              offset={vOffset()}
+              onScroll={vOffset.set}
+            />
+          </View>
+        </Row>
+        <Row label="nothing to scroll">
+          <View class="w-80">
+            <WaveScrollBar
+              orientation="horizontal"
+              label="Gallery idle scroll"
+              contentSize={100}
+              viewSize={100}
+              offset={0}
+              onScroll={() => {}}
+            />
+          </View>
+        </Row>
+      </Section>
+      <Section title="ColorPicker">
+        <Row label="swatch">
+          <ColorPicker label="Trace color" value={color()} onChange={color.set} />
+          <Text class="text-xs text-muted-foreground">{color()}</Text>
+        </Row>
+        <Row label="disabled">
+          <ColorPicker label="Trace color disabled" value="#e5484d" onChange={() => {}} disabled />
+        </Row>
+      </Section>
       <Section title="Input: sizes × states">
         <Each of={sizes}>
           {(s) => (

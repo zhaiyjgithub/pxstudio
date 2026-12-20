@@ -1,15 +1,39 @@
 // The waveform in the dock's center: the `Waveform` view over the session,
 // its lane layout from the traces and decoders, and its context menu.
 import { Menu } from "nsh/desktop";
-import { View } from "nsh";
+import { signal, View } from "nsh";
 import { act } from "../../store/act";
 import type { Core } from "../../store/core";
-import { layoutLanes } from "../../waveform/lanes";
+import { activeCursor } from "../measure/cursors";
+import { defaultLaneSizes, layoutLanes } from "../../waveform/lanes";
+import { channelHeights, rowHeights } from "../../waveform/rows";
+import { TraceHeaders } from "../../waveform/TraceHeaders";
 import { type WaveContextMenu, Waveform } from "../../waveform/Waveform";
-import { wavePalette } from "../../ui";
+import { WaveScrollBar, wavePalette } from "../../ui";
 export function WaveformPanel(props: { core: Core }) {
   const core = props.core;
-  const lanes = () => layoutLanes(core.traces(), core.decoders());
+  // The lanes' area (the ruler and the lanes, without the scroll bar below).
+  const viewHeight = signal(0);
+  const scrollTop = signal(0);
+  const lanes = () => {
+    const traces = core.traces();
+    const decoders = core.decoders();
+    const heights = channelHeights(traces, decoders, rowHeights.choices(), viewHeight());
+    return layoutLanes(traces, decoders, defaultLaneSizes, heights);
+  };
+  const ruler = defaultLaneSizes.top;
+  // The lanes' end, and how far they scroll: nothing while they fit.
+  const laneEnd = () => lanes().reduce((end, l) => Math.max(end, l.y + l.height), ruler);
+  const maxScrollY = () => Math.max(0, laneEnd() - viewHeight());
+  const scrollY = () => Math.min(scrollTop(), maxScrollY());
+  const scrollBy = (dy: number) => scrollTop.set(Math.min(maxScrollY(), Math.max(0, scrollY() + dy)));
+  // The horizontal bar: the capture at this zoom is `width * maxScale / scale`
+  // pixels wide, the view `width` of it starting at `offset`.
+  const hBar = () => {
+    const v = core.viewState();
+    if (!v || v.scale <= 0) return null;
+    return { content: (v.width * v.maxScale) / v.scale, view: v.width, offset: v.offset, scale: v.scale };
+  };
   const contextMenu = (e: WaveContextMenu) => {
     const s = core.session();
     if (!s) return;
@@ -28,14 +52,53 @@ export function WaveformPanel(props: { core: Core }) {
     <View class="flex-1 bg-wave-bg">
       <If when={core.session()}>
         {(s) => (
-          <Waveform
-            class="flex-1"
-            testID="waveform"
-            session={s()}
-            lanes={lanes()}
-            palette={wavePalette()}
-            onContextMenu={contextMenu}
-          />
+          <>
+            <View class="flex-1 flex-row" onLayout={(e) => viewHeight.set(e.bounds.size.height)}>
+              <TraceHeaders core={core} lanes={lanes()} heights={rowHeights} ruler={ruler} scrollY={scrollY()} />
+              <Waveform
+                class="flex-1"
+                testID="waveform"
+                session={s()}
+                lanes={lanes()}
+                palette={wavePalette()}
+                scrollY={scrollY()}
+                onScrollY={scrollBy}
+                onContextMenu={contextMenu}
+                onCursorPick={(key) => activeCursor.set(key)}
+              />
+              <View class="shrink-0">
+                <View style={{ height: ruler }} />
+                <WaveScrollBar
+                  orientation="vertical"
+                  label="Lanes scroll bar"
+                  testID="lanes-scroll"
+                  class="flex-1"
+                  contentSize={Math.max(1, laneEnd() - ruler)}
+                  viewSize={Math.max(1, viewHeight() - ruler)}
+                  offset={scrollY()}
+                  onScroll={(y) => scrollTop.set(y)}
+                />
+              </View>
+            </View>
+            <View class="flex-row">
+              <View class="w-40 shrink-0" />
+              <If when={hBar()}>
+                {(b) => (
+                  <WaveScrollBar
+                    orientation="horizontal"
+                    label="Waveform scroll bar"
+                    testID="wave-scroll"
+                    class="flex-1"
+                    contentSize={b().content}
+                    viewSize={b().view}
+                    offset={b().offset}
+                    onScroll={(x) => act(s().setScaleOffset(b().scale, x))}
+                  />
+                )}
+              </If>
+              <View class="w-3 shrink-0" />
+            </View>
+          </>
         )}
       </If>
     </View>

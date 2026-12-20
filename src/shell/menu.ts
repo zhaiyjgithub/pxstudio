@@ -3,12 +3,12 @@
 // Windows and Linux draw it in the title bar (`AppMenuBar`).
 import { platform } from "nsh";
 import type { MenuItem } from "nsh/desktop";
-import { type Command, recentSlots, type ShellActions } from "./commands";
+import { type Command, menuKeyOf, recentSlots, type ShellActions } from "./commands";
 import { panelSpecs, sidebarSpecs } from "./panels";
 import type { Appearance } from "../store/prefs";
 const item = (c: Command): MenuItem => ({
   label: c.label,
-  shortcut: c.shortcut,
+  shortcut: menuKeyOf(c),
   disabled: !(c.enabled?.() ?? true),
   ...(c.checked ? { checked: c.checked() } : {}),
   onSelect: c.run,
@@ -46,7 +46,15 @@ export function buildMenu(commands: Record<string, Command>, shell: ShellActions
     },
     {
       label: "Capture",
-      submenu: [item(c["capture.toggle"]), item(c["capture.instant"]), { type: "separator" }, item(c["capture.clearTrigger"])],
+      submenu: [
+        item(c["capture.toggle"]),
+        item(c["capture.instant"]),
+        { type: "separator" },
+        item(c["capture.start"]),
+        item(c["capture.stop"]),
+        { type: "separator" },
+        item(c["capture.clearTrigger"]),
+      ],
     },
     {
       label: "View",
@@ -55,7 +63,19 @@ export function buildMenu(commands: Record<string, Command>, shell: ShellActions
         item(c["view.zoomOut"]),
         item(c["view.fit"]),
         { type: "separator" },
+        item(c["view.jumpZero"]),
+        item(c["view.jumpTrigger"]),
+        item(c["view.pageLeft"]),
+        item(c["view.pageRight"]),
+        { type: "separator" },
+        item(c["cursor.add"]),
+        item(c["cursor.delete"]),
+        item(c["cursor.prev"]),
+        item(c["cursor.next"]),
+        { type: "separator" },
         ...sidebarSpecs.map((p) => item(c[`sidebar.${p.id}`])),
+        item(c["measure.show"]),
+        item(c["search.focus"]),
         item(c["search.next"]),
         item(c["search.previous"]),
         { type: "separator" },

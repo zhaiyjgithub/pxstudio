@@ -127,7 +127,9 @@ export {
 
 // nsh-shadcn at the desktop density, with the app's icons.
 export { Button, IconButton, type ButtonProps, type ButtonVariant, type IconButtonProps } from "./Button";
+export { ColorPicker, parseHex, tracePalette, type ColorPickerProps } from "./ColorPicker";
 export { Input, type InputProps } from "./Input";
+export { WaveScrollBar, type WaveScrollBarProps } from "./WaveScrollBar";
 export { Select, type SelectItem, type SelectProps } from "./Select";
 
 // The gap components, on nsh/base.

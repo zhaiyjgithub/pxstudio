@@ -33,7 +33,7 @@ import {
   saveSidebar,
   type Prefs,
 } from "../store/prefs";
-import { type Command, createCommands, type ShellActions, shortcutLabel } from "./commands";
+import { bindCommandKeys, type Command, createCommands, type ShellActions, shortcutLabel } from "./commands";
 import { buildMenu } from "./menu";
 import {
   defaultLayout,
@@ -117,6 +117,8 @@ function ShellBody(props: { core: Core; prefs: Prefs }) {
     },
   };
   const commands = createCommands(core, actions);
+  // The keys the menu does not carry (bare keys, F-keys of unlisted commands, extra keys).
+  bindCommandKeys(commands);
   // The application menu follows the state it shows (labels, checks, disabled).
   effect(() => {
     Menu.setApplicationMenu(buildMenu(commands, actions));

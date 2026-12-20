@@ -47,13 +47,16 @@ import {
   MoveHorizontal,
   PanelBottom,
   PanelRight,
+  Palette,
   Pause,
+  Pencil,
   Pin,
   Play,
   Plug,
   Plus,
   Redo2,
   Repeat,
+  RotateCcw,
   RotateCw,
   Ruler,
   Save,
@@ -126,7 +129,11 @@ export const icons = {
   "move-horizontal": MoveHorizontal,
   "panel-bottom": PanelBottom,
   "panel-right": PanelRight,
+  /** Trace color. */
+  palette: Palette,
   pause: Pause,
+  /** Rename. */
+  pencil: Pencil,
   pin: Pin,
   play: Play,
   /** The MCP server. */
@@ -134,6 +141,8 @@ export const icons = {
   plus: Plus,
   "redo-2": Redo2,
   repeat: Repeat,
+  /** Reset to default. */
+  "rotate-ccw": RotateCcw,
   "rotate-cw": RotateCw,
   /** Measure between cursors. */
   ruler: Ruler,

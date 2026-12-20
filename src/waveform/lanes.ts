@@ -29,18 +29,29 @@ export interface LaneSizes {
 
 export const defaultLaneSizes: LaneSizes = { top: 24, logic: 28, analog: 96, decode: 22 };
 
+/** A decoder's rows that have annotations (or its first row while it has none). */
+export function shownRows(d: DecoderState) {
+  const rows = d.rows.filter((r) => r.count > 0);
+  return rows.length > 0 ? rows : d.rows.slice(0, 1);
+}
+
+/** The height of each lane's channel in points, by channel index. */
+export type ChannelHeights = Readonly<Record<number, number>>;
+
 /** Enabled traces top to bottom, then each decoder's rows that have
- * annotations (or its first row while it has none). */
+ * annotations (or its first row while it has none). A channel's lane is
+ * `heights[channel]` tall when given, else the size of its kind. */
 export function layoutLanes(
   traces: readonly TraceInfo[],
   decoders: readonly DecoderState[],
   sizes: LaneSizes = defaultLaneSizes,
+  heights: ChannelHeights = {},
 ): WaveLane[] {
   const lanes: WaveLane[] = [];
   let y = sizes.top;
   for (const t of traces) {
     if (!t.enabled) continue;
-    const height = t.kind === "logic" ? sizes.logic : sizes.analog;
+    const height = heights[t.index] ?? (t.kind === "logic" ? sizes.logic : sizes.analog);
     lanes.push({
       kind: t.kind,
       y,
@@ -52,8 +63,7 @@ export function layoutLanes(
     y += height;
   }
   for (const d of decoders) {
-    const rows = d.rows.filter((r) => r.count > 0);
-    for (const r of rows.length > 0 ? rows : d.rows.slice(0, 1)) {
+    for (const r of shownRows(d)) {
       lanes.push({
         kind: "decode",
         y,

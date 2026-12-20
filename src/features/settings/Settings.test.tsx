@@ -45,7 +45,7 @@ test("choosing an appearance applies and saves it", async () => {
 test("a command's keys are rebound, saved and reset", async () => {
   const app = await fixture();
   await keyboardTab(app);
-  await app.waitFor("Fit keys: ⌘0");
+  await app.waitFor("Fit keys: F10");
   await app.clear("label:Shortcut for Zoom to Fit");
   await app.type("label:Shortcut for Zoom to Fit", "mod+9");
   await app.keyboard.press("enter");
@@ -53,7 +53,7 @@ test("a command's keys are rebound, saved and reset", async () => {
   await app.waitUntil(() => saved(app)?.shortcuts?.["view.fit"] === "mod+9", { timeout: 5000 });
   // Reset puts the default back and drops the saved override.
   await app.press("label:Reset Zoom to Fit shortcut");
-  await app.waitFor("Fit keys: ⌘0");
+  await app.waitFor("Fit keys: F10");
   await app.waitUntil(() => saved(app)?.shortcuts?.["view.fit"] === undefined, { timeout: 5000 });
 }, 180000);
 test("an empty field removes the shortcut", async () => {
@@ -68,11 +68,11 @@ test("a keystroke another command has is refused", async () => {
   const app = await fixture();
   await keyboardTab(app);
   await app.clear("label:Shortcut for Zoom to Fit");
-  // Zoom In has ⌘= (mod+plus).
+  // Zoom In has ⌘= (mod+plus) besides F8.
   await app.type("label:Shortcut for Zoom to Fit", "mod+plus");
   await app.keyboard.press("enter");
   await app.waitFor("⌘= is already used by another command.");
-  expect(app.texts()).toContain("Fit keys: ⌘0");
+  expect(app.texts()).toContain("Fit keys: F10");
   expect(app.storage()[settingsKey]).toBeUndefined();
 }, 180000);
 test("a text that is not a keystroke is refused", async () => {
@@ -82,7 +82,7 @@ test("a text that is not a keystroke is refused", async () => {
   await app.type("label:Shortcut for Zoom to Fit", "banana");
   await app.keyboard.press("enter");
   await app.waitUntil(() => app.texts().some((t) => t.includes("is not a keystroke")), { timeout: 5000 });
-  expect(app.texts()).toContain("Fit keys: ⌘0");
+  expect(app.texts()).toContain("Fit keys: F10");
 }, 180000);
 test("Reset all shortcuts restores every default", async () => {
   const app = await fixture({ [settingsKey]: JSON.stringify({ shortcuts: { "view.fit": "mod+9", "view.zoomIn": "" } }) });
@@ -90,8 +90,8 @@ test("Reset all shortcuts restores every default", async () => {
   await app.waitFor("Fit keys: ⌘9");
   await app.waitFor("Zoom In keys: none");
   await app.press("label:Reset all shortcuts");
-  await app.waitFor("Fit keys: ⌘0");
-  await app.waitFor("Zoom In keys: ⌘=");
+  await app.waitFor("Fit keys: F10");
+  await app.waitFor("Zoom In keys: F8");
 }, 180000);
 test("the filter narrows the commands", async () => {
   const app = await fixture();

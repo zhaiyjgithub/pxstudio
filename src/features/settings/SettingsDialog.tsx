@@ -56,8 +56,9 @@ function KeyboardTab(props: { settings: Settings; commands: Record<string, Comma
     const text = drafts()[c.id];
     if (text === undefined) return;
     const taken = Object.values(commands)
-      .filter((o) => o.id !== c.id && o.shortcut)
-      .map((o) => o.shortcut!);
+      .filter((o) => o.id !== c.id)
+      .flatMap((o) => [o.shortcut, ...(o.extraShortcuts ?? [])])
+      .filter((k): k is string => !!k);
     const result = checkShortcut(text, taken);
     if ("error" in result) {
       errors.set({ ...errors(), [c.id]: result.error });

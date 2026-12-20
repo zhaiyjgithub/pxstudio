@@ -41,12 +41,13 @@ type RendererProps = {
   palette: WavePalette;
   hoverX: number | null;
   ruler: number;
+  scrollY: number;
   viewMix: number;
   stats: boolean;
 };
 
 const WaveRenderer = gpuView<RendererProps, { frame: WaveFrameStats }>("pxstudio/waveform", {
-  props: ["session", "layout", "palette", "hoverX", "ruler", "viewMix", "stats"],
+  props: ["session", "layout", "palette", "hoverX", "ruler", "scrollY", "viewMix", "stats"],
   events: ["frame"],
 });
 
@@ -56,16 +57,22 @@ export interface WaveformProps {
   palette: WavePalette;
   /** The ruler's height in points (24 when left out). */
   ruler?: number;
+  /** How far the lanes are scrolled up, in points (0 when left out). */
+  scrollY?: number;
+  /** Alt + wheel: scroll the lanes by this many points (the wheel alone zooms). */
+  onScrollY?: (dy: number) => void;
   /** Report each frame's cost through `onFrame`. */
   stats?: boolean;
   onFrame?: (stats: WaveFrameStats) => void;
   onContextMenu?: (e: WaveContextMenu) => void;
+  /** A drag started on the cursor with this key. */
+  onCursorPick?: (key: number) => void;
   class?: string;
   testID?: string;
 }
 
 /** The session's waveform: wheel zooms around the pointer (Shift pans,
- * Ctrl/⌘ zooms finely), a drag pans or moves the cursor under it, and a
+ * Ctrl/⌘ zooms finely, Alt scrolls the lanes), a drag pans or moves the cursor under it, and a
  * secondary click asks for a context menu. */
 export function Waveform(props: WaveformProps) {
   const hoverX = signal<number | null>(null);
@@ -74,7 +81,8 @@ export function Waveform(props: WaveformProps) {
   const responder = PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onPanResponderGrant: (e) => {
-      props.session.dragStart(e.locationX);
+      const hit = props.session.dragStart(e.locationX);
+      if (hit.cursor !== undefined && hit.cursor !== null) props.onCursorPick?.(hit.cursor);
     },
     onPanResponderMove: (_e, g) => props.session.dragMove(g.dx),
     onPanResponderRelease: () => props.session.dragEnd(),
@@ -100,14 +108,16 @@ export function Waveform(props: WaveformProps) {
       accessibilityLabel="Waveform"
       onLayout={(e) => void props.session.setViewWidth(Math.max(1, Math.round(e.bounds.size.width)))}
       onWheel={(e) =>
-        props.session.wheel({
-          x: e.position.x,
-          dx: e.delta.x,
-          dy: e.delta.y,
-          lines: e.deltaMode === "lines",
-          fine: e.modifiers.control || e.modifiers.platform,
-          pan: e.modifiers.shift,
-        })
+        e.modifiers.alt
+          ? props.onScrollY?.(e.delta.y)
+          : props.session.wheel({
+              x: e.position.x,
+              dx: e.delta.x,
+              dy: e.delta.y,
+              lines: e.deltaMode === "lines",
+              fine: e.modifiers.control || e.modifiers.platform,
+              pan: e.modifiers.shift,
+            })
       }
       onMouseMove={(e) => hoverX.set(e.position.x)}
       onMouseLeave={() => hoverX.set(null)}
@@ -121,6 +131,7 @@ export function Waveform(props: WaveformProps) {
         palette={props.palette}
         hoverX={hoverX()}
         ruler={props.ruler ?? 24}
+        scrollY={props.scrollY ?? 0}
         viewMix={viewMix() ?? 1}
         stats={props.stats ?? false}
         onFrame={(s) => props.onFrame?.(s)}

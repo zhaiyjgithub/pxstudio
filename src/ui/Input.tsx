@@ -1,4 +1,5 @@
 // `Input`: nsh-shadcn's Input at the desktop density.
+import type { ViewRef } from "nsh";
 import { Input as ShadcnInput, type InputType } from "nsh-shadcn";
 import { type ControlSize, fieldPadding, fieldSize } from "./density";
 
@@ -20,6 +21,10 @@ export interface InputProps {
   testID?: string;
   onChange?: (event: { value: string }) => void;
   onSubmit?: (event: { value: string }) => void;
+  /** It lost the keyboard focus. */
+  onBlur?: () => void;
+  /** The field's node, to focus it (`node.focus()`). */
+  inputRef?: (node: ViewRef) => void;
 }
 
 export function Input(props: InputProps) {
@@ -37,6 +42,8 @@ export function Input(props: InputProps) {
       testID={props.testID}
       onChange={props.onChange}
       onSubmit={props.onSubmit}
+      onBlur={props.onBlur}
+      ref={props.inputRef}
       class={`${fieldSize[size()]} ${fieldPadding[size()]} py-0 ${props.class ?? ""}`}
     />
   );
