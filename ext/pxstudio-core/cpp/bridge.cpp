@@ -843,6 +843,11 @@ SampleConfigRaw sample_config()
     r.sample_limit = cfg.sample_limit;
     r.collect_mode = static_cast<int32_t>(cfg.collect_mode);
     r.work_mode = static_cast<int32_t>(core().service->get_work_mode());
+    r.repeat_interval = cfg.repeat_interval;
+    {
+        DeviceAgent *d = core().session->get_device();
+        r.repeat_fixed = d->have_instance() && (d->is_demo() || d->is_stream_mode());
+    }
 
     auto modes = core().service->get_supported_work_modes();
     if (modes.ok())
@@ -934,8 +939,22 @@ void set_collect_mode(int32_t mode)
     require_idle();
     if (mode < 0 || mode > 2)
         fail(ErrorCode::InvalidRequest, "unknown collect mode");
+    // PXTOOL fixes the repeat interval at 0.1 s for the demo and stream mode
+    // (samplingbar.cpp on_collect_mode); other devices ask for it.
+    DeviceAgent *dev = core().session->get_device();
+    if (mode == static_cast<int32_t>(pv::api::CollectMode::Repeat) && dev->have_instance()
+        && (dev->is_demo() || dev->is_stream_mode()))
+        check(core().service->set_repeat_interval(0.1));
     check(core().service->set_collect_mode(static_cast<pv::api::CollectMode>(mode)));
     core().session->on_load_config_end();
+}
+
+void set_repeat_interval(double seconds)
+{
+    require_idle();
+    if (!std::isfinite(seconds) || seconds < 0.1 - 1e-9 || seconds > 10.0 + 1e-9)
+        fail(ErrorCode::InvalidRequest, "the repeat interval is 0.1 to 10 seconds");
+    check(core().service->set_repeat_interval(std::round(seconds * 10.0) / 10.0));
 }
 void set_demo_pattern(rust::Str pattern)
 {

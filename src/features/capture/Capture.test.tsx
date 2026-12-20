@@ -55,6 +55,10 @@ test("choosing how captures repeat sets the collect mode", async () => {
   await app.press("id:capture:collect");
   await app.press("role:option[Repeat]");
   await app.waitUntil(() => config().collectMode === "repeat", { timeout: 5000 });
+  // The demo's interval is fixed at 0.1 s (PXTOOL): no interval control.
+  expect(config().repeatFixed).toBe(true);
+  expect(Math.abs(config().repeatInterval - 0.1) < 1e-6).toBe(true);
+  expect(app.count("id:capture:interval")).toBe(0);
   await app.press("id:capture:collect");
   await app.press("role:option[Single]");
   await app.waitUntil(() => config().collectMode === "single", { timeout: 5000 });

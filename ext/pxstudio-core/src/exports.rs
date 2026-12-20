@@ -333,6 +333,13 @@ impl Session {
         settle(only(false, true, false, true, false)).await?;
         Ok(())
     }
+    /// Sets the seconds between captures in Repeat mode (0.1 to 10).
+    pub async fn set_repeat_interval(this: Instance<Self>, seconds: f64) -> Result<(), JsError> {
+        let _ = this;
+        api::set_repeat_interval(seconds).await?;
+        settle(only(false, true, false, true, false)).await?;
+        Ok(())
+    }
     /// Sets the demo device's data pattern (one of
     /// `sampleConfig().patterns`).
     pub async fn set_demo_pattern(this: Instance<Self>, pattern: String) -> Result<(), JsError> {

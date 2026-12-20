@@ -126,6 +126,10 @@ pub mod ffi {
         work_modes: Vec<i32>,
         /// `pv::api::CollectMode`.
         collect_mode: i32,
+        /// Seconds between repeated captures.
+        repeat_interval: f64,
+        /// The interval is fixed (demo, stream mode): no choice to offer.
+        repeat_fixed: bool,
         /// The demo's pattern; empty for other devices.
         pattern: String,
         patterns: Vec<String>,
@@ -482,6 +486,7 @@ pub mod ffi {
         fn set_timebase(ns: u64) -> Result<()>;
         fn set_work_mode(mode: i32) -> Result<()>;
         fn set_collect_mode(mode: i32) -> Result<()>;
+        fn set_repeat_interval(seconds: f64) -> Result<()>;
         fn set_demo_pattern(pattern: &str) -> Result<()>;
         // ---- device options ----
         fn list_device_options() -> Vec<DeviceOptionRaw>;

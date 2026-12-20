@@ -271,6 +271,10 @@ pub struct SampleConfig {
     pub work_modes: Vec<WorkMode>,
     /// How captures repeat.
     pub collect_mode: CollectMode,
+    /// Seconds between captures in Repeat mode.
+    pub repeat_interval: f64,
+    /// The interval is fixed at 0.1 s (demo, stream mode) and not user-set.
+    pub repeat_fixed: bool,
     /// The demo device's data pattern; `null` for other devices.
     pub pattern: Option<String>,
     /// The demo device's patterns.
@@ -290,6 +294,8 @@ impl From<ffi::SampleConfigRaw> for SampleConfig {
             work_mode: WorkMode::from_raw(c.work_mode),
             work_modes: c.work_modes.iter().map(|m| WorkMode::from_raw(*m)).collect(),
             collect_mode: CollectMode::from_raw(c.collect_mode),
+            repeat_interval: c.repeat_interval,
+            repeat_fixed: c.repeat_fixed,
             pattern: (!c.pattern.is_empty()).then_some(c.pattern),
             patterns: c.patterns,
         }

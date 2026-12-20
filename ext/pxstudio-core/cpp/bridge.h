@@ -87,6 +87,7 @@ void set_sample_limit(uint64_t limit);
 void set_timebase(uint64_t ns);
 void set_work_mode(int32_t mode);
 void set_collect_mode(int32_t mode);
+void set_repeat_interval(double seconds);
 void set_demo_pattern(rust::Str pattern);
 // ---- device options ----
 rust::Vec<DeviceOptionRaw> list_device_options();

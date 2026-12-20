@@ -109,6 +109,9 @@ pub async fn set_timebase(ns: u64) -> Result<(), PxError> {
 pub async fn set_collect_mode(mode: CollectMode) -> Result<(), PxError> {
     core::try_call(move || cxx(ffi::set_collect_mode(mode.raw()))).await
 }
+pub async fn set_repeat_interval(seconds: f64) -> Result<(), PxError> {
+    core::try_call(move || cxx(ffi::set_repeat_interval(seconds))).await
+}
 pub async fn set_demo_pattern(pattern: String) -> Result<(), PxError> {
     core::try_call(move || cxx(ffi::set_demo_pattern(&pattern))).await
 }
