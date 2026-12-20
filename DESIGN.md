@@ -101,6 +101,12 @@ when its screen is built.
 | Auto button in the DSO trigger dock | "Auto set" Button in the Trigger panel | Disabled until the scope runs, as the core requires. |
 | Timebase combo plus sample-rate combo in DSO mode | One timebase Select, rate as text | The rate is derived; two controls for one setting could disagree. |
 | Trigger level handle dragged on the waveform | Level NumberInput in mV | Exact input and keyboard use. |
+| Channel name and colour changed through a header menu and a colour dialog | A header row per lane: the colour swatch opens a popover of swatches and a hex field; the name renames in place (double click, Enter or menu) | One place for what a channel looks like; no modal dialog for a colour |
+| Row height as a menu of 1X..8X plus Auto, remembered per channel | Same choices in the header's context menu with a check on the current one; Auto fills the free height | Same function, the current choice is visible |
+| Scroll bars with arrow buttons | Slim track and thumb from theme tokens, no arrow buttons; arrow keys, Page Up/Down, Home and End scroll when the bar has focus | The arrows repeat what the wheel, the drag and the page keys do; the bar stays narrow (12 pt) |
+| One vertical bar over everything | The vertical bar starts below the ruler and scrolls only the lanes and their headers | The ruler and cursor flags stay visible |
+| Wheel scrolls lanes when they overflow | Wheel keeps zooming; Alt + wheel and the bar scroll the lanes | The wheel zooms in every waveform view; a mode that depends on content height surprises |
+| Keys known from a help page only | Settings > Keyboard lists every key with Reset; menu items show the accelerator | One command list drives menu, keys and settings |
 
 ## Design system (P3)
 
@@ -818,7 +824,7 @@ binaries pass; `nsh test` 156 tests: 153 passed, 2 failed (the two above),
 
 ## Settings, log, MCP and about (P5, step 9)
 
-Shortcut defaults: this step kept the app's `mod+…` defaults; parity decision B5 (F1–F10 with PXTOOL's meaning, Find on ⌘G) is applied in the waveform-interaction step. Every command can already be rebound in Settings > Keyboard.
+Shortcut defaults: this step kept the app's `mod+…` defaults; parity decision B5 (F1–F10 with PXTOOL's meaning, Find on ⌘G) was applied in the waveform-interaction step, and Settings > Keyboard's defaults follow it. Every command can already be rebound in Settings > Keyboard.
 
 ### Settings
 
@@ -1167,6 +1173,126 @@ Files: `ScopePanel.tsx` (sidebar panel "Scope", after Search, `mod+alt+6`; MCP f
 #### Open points
 - Dragging the level on the waveform is not done (parity row for the trigger line).
 
+## Waveform interaction (P5, step 11)
+
+Trace header column (`src/waveform/TraceHeaders.tsx`), scroll bars (`ui/WaveScrollBar`, renderer `scrollY`), cursor navigation and the PXTOOL keyboard (parity decision B5). Two keys differ from PXTOOL because of the platform and of B5: Add Cursor is Ctrl+H on macOS (⌘H hides the app), and Measure is Ctrl+G on macOS and Ctrl+Alt+G elsewhere (Ctrl+G is Find Next off macOS).
+
+### Motion inventory
+Written before the scroll bar code (FEAT-003); the header and picker rows are from FEAT-002.
+
+| Element | Motion | Token | Reduced motion |
+| --- | --- | --- | --- |
+| Scroll bar thumb | color wash on hover (`bg-border` to `bg-muted-foreground/50`) | `motionClass.wash` (instant, ease-out) | `motion-reduce:transition-none` |
+| Scroll bar thumb while dragging | none: it follows the pointer 1:1 with no easing, so it never lags the content | – | – |
+| Scroll bar track press (page) | none: the view jumps one page | – | – |
+| Scroll bar thumb appears or disappears (content fits or not) | none: a state, not a transition | – | – |
+| Lanes and headers scrolling | none: the renderer's `scrollY` and the header offset change in the same frame, so the two cannot drift apart | – | – |
+| Trace header colour swatch | wash on hover, `pressClass.icon` on press (ColorPicker) | `motionClass.wash` | `motion-reduce:` counterparts |
+| Trace header rename field | appears in place of the name, no transition | – | – |
+| Height change | lanes and header rows move to their new size at once | – | – |
+
+### Redesign
+| PXTOOL UI | Redesign | Reason |
+| --- | --- | --- |
+| Channel name and colour changed through a header menu and a colour dialog | A header row per lane: the colour swatch opens a popover of swatches and a hex field; the name renames in place (double click, Enter or menu) | One place for what a channel looks like; no modal dialog for a colour |
+| Row height as a menu of 1X..8X plus Auto, remembered per channel | Same choices in the header's context menu with a check on the current one; Auto fills the free height | Same function, the current choice is visible |
+| Scroll bars with arrow buttons | Slim track and thumb from theme tokens, no arrow buttons; arrow keys, Page Up/Down, Home and End scroll when the bar has focus | The arrows repeat what the wheel, the drag and the page keys do; the bar stays narrow (12 pt) |
+| One vertical bar over everything | The vertical bar starts below the ruler and scrolls only the lanes and their headers | The ruler and cursor flags stay visible |
+| Wheel scrolls lanes when they overflow | Wheel keeps zooming; Alt + wheel and the bar scroll the lanes | The wheel zooms in every waveform view; a mode that depends on content height surprises |
+| Keys known from a help page only | Settings > Keyboard lists every key with Reset; menu items show the accelerator | One command list drives menu, keys and settings |
+
+### Parity
+Row numbers are those of `docs/parity-matrix.md` (not edited here).
+
+| PXTOOL function | status | note |
+| --- | --- | --- |
+| 22 Change channel colour | done | Header colour picker, `Session.setTrace({color})` |
+| 23 Row height Auto, 1X, 2X, 4X, 8X, reset one, reset all | done | Header context menu; stored in `Storage` (`waveform.rowHeights`), not in the session file (needs core). Auto is simplified: equal share of the free height, clamped 1X..8X |
+| 24 Drag to reorder channels | needs core | `TraceInfo` has no view index |
+| 25 Trace header strip | done | `TraceHeaders`: colour, name, V/div on dso and analog lanes, decode row titles |
+| 41 Page up/down | done | `view.pageLeft` / `view.pageRight`, one view width through `setScaleOffset` |
+| 42 Jump to zero (F7) | done | `view.jumpZero` |
+| 43 Horizontal and vertical scroll bars | done | `WaveScrollBar` over `viewState` (horizontal) and a TSX `scrollY` with a renderer prop (vertical) |
+| 49 Bare keys S I T D M R O, Left/Right, 0/1 + Up/Down | done | `bindCommandKeys`, `when: "notEditing"`. 0/1 + Up/Down step the V/div of channel 0 / 1 through `setChannelConfig` |
+| 51 Add cursor at view centre | done | Ctrl+H on macOS, Mod+H elsewhere |
+| 54 Delete cursor with Delete | done | Deletes the active cursor (last added, jumped to, or dragged) |
+| 55 Previous / next cursor (F3 / F4) | done | Centres on it at the same zoom |
+| 62 Cursor times typed in | not done | Not part of this step |
+| 140-142 Session tabs, F5 / F6 | needs core | `session.prev` / `session.next` reserve the keys, disabled |
+
+### Keys
+Menu accelerators are the modified keys and F-keys; the rest go through `keymap.bind`. Every key can be changed in Settings > Keyboard.
+
+| Key | Command |
+| --- | --- |
+| F1 / F2 | Start / Stop capture |
+| F3 / F4 | Previous / next cursor |
+| F5 / F6 | Previous / next session (disabled, needs core) |
+| F7 | Jump to start |
+| F8 / F9 / F10 | Zoom in / zoom out / fit (also Left / Right, Mod +, Mod -, Mod 0) |
+| S, Mod+R | Start or stop (toggle) |
+| I, Mod+Shift+R | Instant capture |
+| Ctrl+H (macOS), Mod+H | Add cursor at the view centre |
+| Delete, Backspace | Delete the active cursor |
+| Ctrl+G (macOS), Ctrl+Alt+G | Measure panel |
+| Mod+F | Search panel |
+| Mod+G / Mod+Shift+G | Search next / previous |
+| Page Up / Page Down | Pan one view width |
+| T D M R O | Trigger, Decoders, Measure, Search, Device panels |
+| 0 / 1, Up / Down | Pick channel 0 / 1's V/div; step it |
+| Alt + wheel | Scroll the lanes (wheel alone zooms; Shift + wheel pans) |
+| Arrows, Page Up/Down, Home, End on a focused scroll bar | Scroll that bar |
+
+### Scroll bars (FEAT-003)
+- Horizontal: `WaveScrollBar` under the waveform, aligned with it (a spacer as wide as the header column). Content is
+  `width * maxScale / scale` pixels, the view `width`, the offset `viewState.offset`; a drag calls
+  `Session.setScaleOffset(scale, offset)` with the zoom unchanged. It has no thumb when the whole capture is in view.
+- Vertical: right of the waveform, below the ruler. `scrollY` is a signal in `WaveformPanel`, clamped to the lanes' end
+  minus the view height (and again whenever the lanes get shorter). The headers translate by `-scrollY` inside a
+  clipping view under the ruler space; the renderer gets `scrollY` as a prop.
+- Renderer: lanes are built at their unscrolled y (the lane cache key does not change while scrolling), then moved up
+  by `scrollY` and cut to the rows below the ruler; labels that would leave that band are dropped.
+- The thumb is its own responder (1:1 drag from its position at the grant); the track is a second responder that pages.
+
+### Open points
+- Channel reorder (row 24) and persisted heights need core.
+- F5 / F6 do nothing until the bridge has several sessions.
+- Add Cursor (Ctrl+H on macOS) and Measure (Ctrl+G on macOS, Ctrl+Alt+G elsewhere) differ from PXTOOL because Cmd+H
+  hides the app on macOS and Mod+G is Find Next; the orchestrator should confirm.
+- Row heights are per channel index, not per device; switching device keeps them.
+- The vertical scroll position is a view preference and is not stored.
+- The scroll bar's arrow keys and track paging have no headless test (the runner has no focus call and a track press
+  is not a press); the thumb drags do.
+
+### Needs core
+
+- F5 / F6 (previous / next session tab): the bridge has one session. `session.prev` and `session.next` are defined
+  (disabled) so the keys are kept and can be rebound; they do nothing until the core has several sessions.
+
+- Channel reorder (drag a header to a new row): `TraceInfo` has no view index, so the order cannot be stored or
+  drawn differently. Not done (matrix row 24).
+- Row heights are a TSX view preference in `Storage` (`waveform.rowHeights`); saving them in the session file needs
+  core (a per-channel height in the session).
+### Trace headers (FEAT-002)
+- `TraceHeaders` is a column left of the renderer, rows from the same `layoutLanes` result (same y and height).
+  Rename: double click, Enter, or the context menu's Rename (`Session.setTrace({name})`); Escape or leaving the
+  field cancels. Color: `ColorPicker` (`setTrace({color})`). Height: context menu > Height (Auto, 1X, 2X, 4X, 8X),
+  Reset Height, Reset All Heights. V/div (read only) on dso and analog lanes from `core.channelConfigs()`.
+- Auto: the free viewport height (below the ruler and decode lanes, minus fixed channels) shared equally by the Auto
+  channels, clamped to 1X..8X of the lane's base size. Simplified: each Auto channel gets the same share, not a
+  multiple of the base.
+### Keyboard (FEAT-001)
+
+- Menu accelerators: modified keys and F-keys of commands the menu lists. `bindCommandKeys` binds the rest with
+  `keymap.bind`: bare keys with `when: "notEditing"`, the extra keys, and the keys of commands the menu does not
+  list (`keymapOnly`).
+- Add Cursor is Ctrl+H on macOS (Cmd+H hides the app), Mod+H elsewhere. Measure is Ctrl+G on macOS, Ctrl+Alt+G
+  elsewhere (Mod+G is Find Next).
+- DSO: `0` / `1` pick (again to let go) channel 0 / 1's V/div dial; Up / Down step it to the next larger / smaller
+  `vdivsMv` through `setChannelConfig`. Up / Down do nothing while no dial is picked, so the arrows keep their
+  other uses.
+- Cursor jumps keep the zoom: they set the left edge with `setScaleOffset` (`showRegion` may widen the region).
+
 ## Parity decisions (P5)
 
 The full PXTOOL → PXStudio parity matrix (147 rows, behaviour differences B1–B11, gap classes and a suggested order) is `docs/parity-matrix.md`, rebuilt from both code bases at 5a9aa64. Decisions taken with the user on its behaviour differences:
@@ -1174,7 +1300,7 @@ The full PXTOOL → PXStudio parity matrix (147 rows, behaviour differences B1�
 | Item | PXTOOL | Decision | Status |
 |---|---|---|---|
 | B4 file names | `<device>-<la/osc/daq>-<yyMMdd-hhmmss>` from libsigrok's lower-case acronyms and the capture's time (`storesession.cpp:2023-2100`) | Follow PXTOOL: lower-case `la`, `osc`, `daq`, and the capture's time, so existing files sort the same | Done (`names.ts`; the time is the capture's start, as the bridge reports no trigger time) |
-| B5 shortcuts | F1 start, F2 stop, F3/F4 previous/next cursor, F5/F6 previous/next tab, F7 jump to zero, F8/F9/F10 zoom in/out/fit, Ctrl+H add cursor, Ctrl+G measure, Ctrl+F search, Delete removes the active cursor (`appconfig.h:149-168`) | Keep PXTOOL's meaning of F1–F10 and its other keys. Find Next / Find Previous move from F3 / Shift+F3 to ⌘G / ⇧⌘G (Ctrl elsewhere), the platform's find keys. PXStudio's own keys (⌘R, ⌘+/−/0, ⌘B, ⌘J, ⌥⌘1…5) stay as extra keys | To do, with the waveform-interaction batch |
+| B5 shortcuts | F1 start, F2 stop, F3/F4 previous/next cursor, F5/F6 previous/next tab, F7 jump to zero, F8/F9/F10 zoom in/out/fit, Ctrl+H add cursor, Ctrl+G measure, Ctrl+F search, Delete removes the active cursor (`appconfig.h:149-168`) | Keep PXTOOL's meaning of F1–F10 and its other keys. Find Next / Find Previous move from F3 / Shift+F3 to ⌘G / ⇧⌘G (Ctrl elsewhere), the platform's find keys. PXStudio's own keys (⌘R, ⌘+/−/0, ⌘B, ⌘J, ⌥⌘1…5) stay as extra keys | Done (waveform interaction; key table there) |
 | B6 collect mode names | Single, Repetitive, Loop | Single, Repeat, Loop ("Rolling" described something else) | Done (`options.ts`) |
 | B3 repeat interval | 0.1 s on the demo device and in stream mode; asked otherwise | Match PXTOOL | To do, next bridge batch |
 | B7 time text | `+1.250us` | Keep PXStudio's `1.25 µs` (four significant digits, unit with a space): a deliberate redesign; copied numbers differ | Recorded |

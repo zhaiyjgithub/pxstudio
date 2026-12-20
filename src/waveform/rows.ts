@@ -1,7 +1,7 @@
 // Row heights of the waveform's channel lanes: a view preference per channel
 // (Auto, 1X, 2X, 4X, 8X of the lane's base size), kept in `Storage`. It is
 // TSX state because the bridge has no per-channel view data; persisting it in
-// the session file needs core (see src/features/waveform/NOTES.md).
+// the session file needs core (DESIGN.md, Waveform interaction).
 import { signal, Storage, type Accessor } from "nsh";
 import type { DecoderState, TraceInfo } from "pxstudio-core";
 import { type ChannelHeights, defaultLaneSizes, type LaneSizes, shownRows } from "./lanes";

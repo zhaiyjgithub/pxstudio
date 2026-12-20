@@ -74,10 +74,10 @@ Total 147 rows. Many "done" rows in the logic workflow are listed once here and 
 | --- | --- | --- | --- | --- | --- |
 | 20 | Channel on/off, All / None (`deviceoptionsdock.cpp`) | redesigned | `DevicePanel.tsx` | – | DESIGN. |
 | 21 | Rename channel | done | `DevicePanel.tsx` input, `Session.setTrace` | – | Applies on every edit event. |
-| 22 | Change channel colour (header menu) | needs core | `TracePatch.color` exists; no UI | UI | Bridge is ready (`setTrace`). Needs a picker. |
-| 23 | Channel row height: Auto, 1X, 2X, 4X, 8X, reset one, reset all (`header.cpp`) | not done | `layoutLanes` has fixed sizes (`lanes.ts:28`) | UI | `signalHeightMultiple` setting too. |
-| 24 | Drag to reorder channels (`header.cpp`, `load_channel_view_indexs`) | not done | none | needs core | `TraceInfo` has no view index; bridge change. |
-| 25 | Trace header strip with names and per-channel state | not done | `lanes.ts` comment: "trace headers (P5)" | UI+renderer | Lane labels come from the layout; no header column yet. |
+| 22 | Change channel colour (header menu) | needs core | `TracePatch.color` exists; no UI | UI | Bridge is ready (`setTrace`). Needs a picker. | **Update:** done (P5 waveform): header colour picker.
+| 23 | Channel row height: Auto, 1X, 2X, 4X, 8X, reset one, reset all (`header.cpp`) | not done | `layoutLanes` has fixed sizes (`lanes.ts:28`) | UI | `signalHeightMultiple` setting too. | **Update:** done (P5 waveform): header context menu; heights in Storage, not the session file.
+| 24 | Drag to reorder channels (`header.cpp`, `load_channel_view_indexs`) | not done | none | needs core | `TraceInfo` has no view index; bridge change. | **Update:** still needs core (no view index on TraceInfo).
+| 25 | Trace header strip with names and per-channel state | not done | `lanes.ts` comment: "trace headers (P5)" | UI+renderer | Lane labels come from the layout; no header column yet. | **Update:** done (P5 waveform): TraceHeaders column.
 | 26 | Channel mode limit "max count of channels!" | needs core | none | bridge | `VLD_CH_NUM`, `CHANNEL_MODE` configs. Core refusal text would show as a toast. |
 | 27 | Analog→Logic conversion with high/low threshold or Schmitt (`header.cpp`) | needs core | none | bridge | `pv/data/analogtologic.*` exists in core. |
 | 28 | Disabled channel → decoder shows error (decoder preserved) (`protocoldock.cpp:770`) | done | `DecoderState.missingChannels` | – | The manual says decoders are removed; the code keeps them. PXStudio keeps them too. |
@@ -105,26 +105,26 @@ All rows confirmed against `src/features/trigger/*`, `bridge.cpp` and PXTOOL `tr
 | 38 | Pan by drag | done | `Waveform.tsx`, `dragStart/Move/End` | – | |
 | 39 | Pan by sideways wheel, Shift+wheel | done | `viewport.rs` | – | |
 | 40 | Zoom in / out / fit buttons and menu | done | `commands.ts` `view.*`, toolbar | – | Animated 240 ms. Broken in DSO mode (B1). |
-| 41 | Page up/down pans one view width (`mainwindow.cpp:3021`) | not done | none | UI | `Session.setScaleOffset` is enough. |
-| 42 | Jump to zero (`F7`, `sc_jump_zero`) | not done | none | UI | |
-| 43 | Horizontal and vertical scroll bars (`waveformscrollbar`, `verticalscrollbar`) | not done | none | UI | The dock has no scroll bar; long captures rely on drag and zoom. |
+| 41 | Page up/down pans one view width (`mainwindow.cpp:3021`) | not done | none | UI | `Session.setScaleOffset` is enough. | **Update:** done (P5 waveform): Page Up/Down.
+| 42 | Jump to zero (`F7`, `sc_jump_zero`) | not done | none | UI | | **Update:** done (P5 waveform): F7.
+| 43 | Horizontal and vertical scroll bars (`waveformscrollbar`, `verticalscrollbar`) | not done | none | UI | The dock has no scroll bar; long captures rely on drag and zoom. | **Update:** done (P5 waveform): WaveScrollBar horizontal and vertical.
 | 44 | Ruler with time ticks | done | renderer `ruler.rs` | – | Format differs from PXTOOL's `+1.250us` (B7). |
 | 45 | Quick scroll, auto scroll latest data, "Used abort data" options (`applicationpardlg.cpp`) | needs core | none | bridge | Settings workflow (p5-app) only covers UI prefs unless the core gets the flags. |
 | 46 | Context menu: Add X-cursor, Add Y-cursor (`viewport.cpp`) | partial | `WaveformPanel.tsx` has Add Cursor Here, Remove, Clear Measure Point, Zoom to Fit | UI | X cursors only (§3.5). |
 | 47 | Zoom to selected region (region options) (`regionoptions.cpp`) | partial | `Session.showRegion` | UI | The cursor-pair region dialog is not built; `showRegion` is used by search and protocol rows. |
 | 48 | Search cursor line and hit marker (`view.cpp:580-610`) | not done | none | UI+renderer | DESIGN open point. |
-| 49 | Bare-key shortcuts S, I, T, D, M, R, O, Left/Right zoom, 0/1 + Up/Down V/div (`mainwindow.cpp:2993-3100`) | not done | none | UI | One command list already drives menu and toolbar. |
+| 49 | Bare-key shortcuts S, I, T, D, M, R, O, Left/Right zoom, 0/1 + Up/Down V/div (`mainwindow.cpp:2993-3100`) | not done | none | UI | One command list already drives menu and toolbar. | **Update:** done (P5 waveform): bare keys via keymap, not while editing.
 | 50 | FFT view (second viewport with its own zoom) | needs core | none | core | See §3.8. |
 
 ### 3.5 Cursors and measurements
 
 | # | Function | Status | PXStudio | Gap | Note |
 | --- | --- | --- | --- | --- | --- |
-| 51 | Add cursor at view centre | done | `MeasurePanel.tsx:30-34` | – | Same centre rule as `sc_vernier_create`. No shortcut (PXTOOL `Ctrl+H`). |
+| 51 | Add cursor at view centre | done | `MeasurePanel.tsx:30-34` | – | Same centre rule as `sc_vernier_create`. No shortcut (PXTOOL `Ctrl+H`). | **Update:** done (P5 waveform): Ctrl+H on macOS, Mod+H elsewhere.
 | 52 | Add cursor at pointer (context menu) | done | `WaveformPanel.tsx` | – | |
 | 53 | Drag cursor | done | `dragStart` picks within 5 pt | – | |
-| 54 | Delete cursor (button, `Delete` key) | partial | row button, context menu | UI | No `Delete` key. |
-| 55 | Previous / next cursor (`F3` / `F4`), centre on it | partial | per-cursor jump button | UI | No navigation keys (B5: `F3` is Find Next). |
+| 54 | Delete cursor (button, `Delete` key) | partial | row button, context menu | UI | No `Delete` key. | **Update:** done (P5 waveform): Delete removes the active cursor.
+| 55 | Previous / next cursor (`F3` / `F4`), centre on it | partial | per-cursor jump button | UI | No navigation keys (B5: `F3` is Find Next). | **Update:** done (P5 waveform): F3/F4.
 | 56 | Cursor distance: time and samples | partial | Δ and 1/Δ in `CursorDelta` (`format.ts:66`), samples exist in the data but are not shown | UI | |
 | 57 | Mouse (hover) pulse measurement: width, period, frequency, duty | redesigned | measure point from a cursor + channel `Select` | UI | A "Measure Pulse Here" context item is open (needs `y` in `WaveContextMenu`). |
 | 58 | Floating measurement tooltip toggle | not done | none | UI+renderer | |
@@ -257,7 +257,7 @@ DESIGN.md has the full table (24 rows). I confirmed the status of each against `
 | # | Function | Status | PXStudio | Gap | Note |
 | --- | --- | --- | --- | --- | --- |
 | 140 | Session tab bar with "+" and per-tab close, one session per device or file (`mainwindow.cpp:940-1070, 1338-1420`) | redesigned | one device tab menu | bridge | `IAppService::create_session/set_active_session` exist (`iapp_service.h:23-30`); the bridge exposes one session (`App.session()`). |
-| 141 | Previous / next tab (`F5` / `F6`), close session (`Ctrl+W`) | not done | none | bridge | |
+| 141 | Previous / next tab (`F5` / `F6`), close session (`Ctrl+W`) | not done | none | bridge | | **Update:** still needs core (one session; F5/F6 reserved, disabled).
 | 142 | Open file in its own tab | not done | replaces the device | bridge | |
 
 ### 3.15 Menus and toolbar groups
