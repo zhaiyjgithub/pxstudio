@@ -37,3 +37,7 @@
 ## Open points
 
 - A cancel that arrives after the core has fully finished (its 300 ms tail ended) cannot be taken back; the export then reports success.
+
+## Shared with the decoder feature
+
+- `Files.writeExternal(request)`: another feature's file (the protocol list) goes through the system save dialog in its own remembered folder (`dirs.protocol`) and the same progress card, with Cancel. `Files.capturedAt()` gives the capture's time for default names.

@@ -3,6 +3,8 @@
 // run in order and put back what they change.
 import { expect, open, test } from "nsh/test";
 import { App } from "pxstudio-core";
+import { defaultRows, protocolFileName } from "./ProtocolExport";
+import { plain } from "./spec";
 // A removal made here is not an event the app's own copy of the decoder list hears (the app is one realm, and its
 // own calls settle its state), so tests remove decoders through the app's buttons, and a leftover from a failed
 // test is removed before the app opens.
@@ -290,4 +292,81 @@ test("a restored decoder with a required channel missing opens its editor on the
   await app.press("label:Remove I²C");
   await app.waitFor("0 added");
   await session.setDemoPattern(pattern);
+}, 240000);
+// ---- protocol list export ----
+test("the protocol list's rows default to the shown row, the file name is PXTOOL's", () => {
+  const state = {
+    instanceId: "a",
+    rows: [
+      { index: 0, title: "samples", count: 0 },
+      { index: 1, title: "data", count: 5 },
+      { index: 8, title: "signs", count: 3 },
+    ],
+  } as Parameters<typeof defaultRows>[0];
+  expect(defaultRows(state, 8)).toEqual([8]);
+  expect(defaultRows(state, null)).toEqual([1, 8]);
+  // A row without annotations is not a default.
+  expect(defaultRows(state, 0)).toEqual([1, 8]);
+  expect(protocolFileName(new Date(2024, 0, 2, 3, 4, 5), "csv")).toBe("decoder-240102-030405.csv");
+});
+test("Export in the Protocol panel writes the chosen rows through the save dialog and the progress card", async () => {
+  try {
+    const s = await App.session();
+    for (const d of (await s.decoders())()) await s.removeDecoder(d.instanceId);
+  } catch {
+    // No core yet.
+  }
+  const asked: { title?: string | null; fileName?: string | null; filters?: unknown }[] = [];
+  const out = `/tmp/pxstudio-protocol-${Date.now().toString(36)}`;
+  const app = await open("../../../App.tsx", {
+    platform: "macos",
+    width: 1280,
+    height: 800,
+    modules: {
+      "nsh/desktop": {
+        pickSavePath: async (o: { title?: string | null; fileName?: string | null; filters?: unknown }) => {
+          asked.push(o);
+          return out;
+        },
+      },
+    },
+  });
+  const { session, decoders } = await ready(app);
+  const pattern = await capture(session);
+  // No decoder yet: nothing to export.
+  await app.press("label:Lists");
+  await app.waitFor("role:tab[Protocol]");
+  const id = await session.addDecoder({ id: "uart_c", channels: { rx: 5 }, options: { baudrate: 115200 } });
+  try {
+    await session.waitForDecoders();
+    await app.waitFor("label:Export protocol list", { timeout: 10000 });
+    const state = decoders().find((d) => d.instanceId === id)!;
+    const withData = state.rows.filter((r) => r.count > 0);
+    await app.press("label:Export protocol list");
+    await app.waitFor("id:protocol:export-rows");
+    // The panel shows the first row with annotations: it alone is checked.
+    for (const r of withData) expect(app.count(`label:Export row ${plain(r.title)}`)).toBe(1);
+    expect(app.accessibility(`label:Export row ${plain(withData[0].title)}`)?.checked).toBe("true");
+    if (withData.length > 1) expect(app.accessibility(`label:Export row ${plain(withData[1].title)}`)?.checked).toBe("false");
+    await app.press("label:Protocol export format");
+    await app.press("role:option[Text (.txt)]");
+    await app.press("id:protocol:export-run");
+    await app.waitFor("Exported " + out.split("/").pop() + ".txt", { timeout: 30000 });
+    expect(asked).toHaveLength(1);
+    expect(asked[0].title).toBe("Export Protocol List");
+    expect(asked[0].fileName).toMatch(/^decoder-\d{6}-\d{6}\.txt$/);
+    expect(asked[0].filters).toEqual([{ name: "Text files", extensions: ["txt"] }]);
+    // No row checked: Export… is off.
+    await app.press("label:Export protocol list");
+    await app.waitFor("id:protocol:export-rows");
+    await app.press(`label:Export row ${plain(withData[0].title)}`);
+    await app.waitUntil(() => app.accessibility("id:protocol:export-run")?.disabled === true, { timeout: 5000 });
+    await app.keyboard.press("escape");
+  } finally {
+    await app.press("role:tab[Decoders]");
+    await app.press("label:Remove UART");
+    await app.waitFor("No decoders");
+    await app.press("label:Lists");
+    await session.setDemoPattern(pattern);
+  }
 }, 240000);

@@ -444,7 +444,12 @@ async fn store(
 /// `PxErrorCode::Cancelled` and the partly written file is removed. Does
 /// nothing when none runs.
 pub async fn cancel_store() -> Result<(), PxError> {
+    crate::protocol_export::cancel();
     core::call(ffi::store_cancel).await
+}
+/// Writes a decoder's annotations to a file (PXTOOL's protocol list export).
+pub async fn export_protocol(options: ProtocolExportOptions, progress: impl FnMut(f64)) -> Result<(), PxError> {
+    crate::protocol_export::export(options, progress).await
 }
 
 /// Saves the session (data and decoders) to `path` (`.dsl`).

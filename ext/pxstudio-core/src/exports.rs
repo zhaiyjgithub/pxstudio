@@ -737,8 +737,22 @@ impl Session {
         Ok(())
     }
 
-    /// Stops the running save or export and removes the partly written
-    /// file. Its `save` or `export` call then rejects with the code
+    /// Writes a decoder's annotation rows to a file, one column per row and
+    /// one line per start sample (`Id,Time[ns],<rows>`, PXTOOL's protocol
+    /// list). Rejects `decoderNotFound`, `noData` (no annotations),
+    /// `invalidRequest` (a row the decoder has not) and `sessionBusy` (still
+    /// decoding); `cancelTransfer` stops it with `cancelled` and no file.
+    pub async fn export_protocol(
+        this: Instance<Self>,
+        options: ProtocolExportOptions,
+        #[args(progress)] on_progress: Option<Callback<f64>>,
+    ) -> Result<(), JsError> {
+        let _ = this;
+        api::export_protocol(options, progress(on_progress)).await?;
+        Ok(())
+    }
+    /// Stops the running save, export or protocol list export and removes
+    /// the partly written file. Its `save` or `export` call then rejects with the code
     /// `cancelled`. Does nothing when none runs.
     pub async fn cancel_transfer(this: Instance<Self>) -> Result<(), JsError> {
         let _ = this;

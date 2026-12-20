@@ -92,6 +92,18 @@ export type FilesDialog =
   | { type: "unsaved"; path: string | null };
 
 export type TaskKind = "save" | "export";
+/** A write `Files.writeExternal` runs for another feature. */
+export interface ExternalWrite {
+  /** The save dialog's title. */
+  title: string;
+  /** The file name to suggest, with its extension. */
+  name: string;
+  /** The file type: its name and extension (without the dot). */
+  filter: { name: string; extension: string };
+  /** Which remembered folder it starts in. */
+  dir: "protocol";
+  run: (path: string, onProgress: (p: number) => void) => Promise<void>;
+}
 
 /** The write in flight, or the last one's outcome. */
 export interface Task {
@@ -163,8 +175,14 @@ export interface Files {
   logicExport: () => boolean;
   /** Stops the running write. */
   cancel: () => void;
+  /** A file another feature writes (the protocol list): the system save
+   * dialog in `dir`'s last folder, then the write on the progress card.
+   * `false` when the user cancels the dialog or the write fails. */
+  writeExternal: (request: ExternalWrite) => Promise<boolean>;
   /** The native save dialog for the draft's path. */
   browse: () => Promise<void>;
+  /** When the data was captured, for default file names; now when unknown. */
+  capturedAt: () => Date;
   /** Writes the file the draft names. */
   submit: () => Promise<boolean>;
   dismissTask: () => void;
@@ -202,7 +220,7 @@ export function createFiles(core: Core, deps: FilesDeps): Files {
   const draft = signal<Draft>(emptyDraft);
   const task = signal<Task | null>(null);
   const recent = signal<string[]>([]);
-  const dirs = signal<{ open: string; export: string }>({ open: "", export: "" });
+  const dirs = signal<{ open: string; export: string; protocol: string }>({ open: "", export: "", protocol: "" });
   const lastFormat = signal<string | null>(null);
   const allFormats = signal<ExportFormat[]>([]);
   const remembered = signal<{ original: boolean; options: Record<string, OptionValues> }>({ original: false, options: {} });
@@ -212,7 +230,7 @@ export function createFiles(core: Core, deps: FilesDeps): Files {
   const unsaved = signal(false);
 
   void Storage.getItem(storageKeys.recent).then((t) => recent.set(parse<string[]>(t, []).filter((p) => typeof p === "string")));
-  void Storage.getItem(storageKeys.dirs).then((t) => dirs.set({ open: "", export: "", ...parse(t, {}) }));
+  void Storage.getItem(storageKeys.dirs).then((t) => dirs.set({ open: "", export: "", protocol: "", ...parse(t, {}) }));
   void Storage.getItem(storageKeys.format).then((t) => lastFormat.set(t));
   void Storage.getItem(storageKeys.exportChoices).then((t) =>
     remembered.set({ original: false, options: {}, ...parse<Partial<{ original: boolean; options: Record<string, OptionValues> }>>(t, {}) }),
@@ -252,13 +270,13 @@ export function createFiles(core: Core, deps: FilesDeps): Files {
     recent.set(pushRecent(recent(), path));
     void Storage.setItem(storageKeys.recent, JSON.stringify(recent()));
   };
-  const rememberDir = (which: "open" | "export", path: string) => {
+  const rememberDir = (which: "open" | "export" | "protocol", path: string) => {
     const dir = dirName(path);
     if (!dir || dirs()[which] === dir) return;
     dirs.set({ ...dirs(), [which]: dir });
     void Storage.setItem(storageKeys.dirs, JSON.stringify(dirs()));
   };
-  const startDir = (which: "open" | "export") => dirs()[which] || deps.homeDir();
+  const startDir = (which: "open" | "export" | "protocol") => dirs()[which] || deps.homeDir();
 
   const defaultDraft = (kind: TaskKind): Draft => {
     const device = core.device();
@@ -347,6 +365,28 @@ export function createFiles(core: Core, deps: FilesDeps): Files {
       draft.set({ ...draft(), choices: { ...draft().choices, values: withValue(draft().choices.values, option, value) } }),
     logicExport,
     exportError: () => (dialog()?.type === "export" ? choicesError(draft().choices, cursors(), logicExport()) : null),
+    capturedAt: () => capturedAt ?? deps.now(),
+    writeExternal: async (request) => {
+      if (busy()) return false;
+      let picked: string | null;
+      try {
+        picked = await deps.pickSavePath({
+          title: request.title,
+          buttonLabel: "Export",
+          fileName: request.name,
+          directory: startDir(request.dir) || undefined,
+          filters: [{ name: request.filter.name, extensions: [request.filter.extension] }],
+        });
+      } catch (e) {
+        toast.error(messageOf(e));
+        return false;
+      }
+      if (!picked) return false;
+      const path = withExtension(picked, request.filter.extension);
+      const ok = await write("export", path, (onProgress) => request.run(path, onProgress));
+      if (ok) rememberDir(request.dir, path);
+      return ok;
+    },
     cancel: () => {
       if (task()?.state === "running") act(core.session()?.cancelTransfer());
     },

@@ -23,6 +23,7 @@ pub mod exports;
 mod ffi;
 pub mod model;
 pub mod paths;
+pub mod protocol_export;
 pub mod pump;
 pub mod render;
 pub mod viewport;

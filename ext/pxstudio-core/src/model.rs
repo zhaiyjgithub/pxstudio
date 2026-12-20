@@ -1038,6 +1038,30 @@ impl ExportOptionValue {
     }
 }
 
+/// The file type of a protocol list export; both are written alike.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum)]
+pub enum ProtocolExportFormat {
+    /// Comma-separated values (`.csv`).
+    #[default]
+    Csv,
+    /// Text (`.txt`), the same lines.
+    Txt,
+}
+
+/// A protocol list export: a decoder's annotations to a file.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct ProtocolExportOptions {
+    /// The file to write.
+    pub path: String,
+    /// The decoder's instance id.
+    pub instance_id: String,
+    /// Its rows to write (`DecoderRow.index`), a column each; left out,
+    /// every row with annotations.
+    pub rows: Option<Vec<i32>>,
+    /// Left out, CSV.
+    pub format: Option<ProtocolExportFormat>,
+}
+
 /// A format the session exports to.
 #[derive(Debug, Clone, Default, PartialEq, JsObject)]
 pub struct ExportFormat {
