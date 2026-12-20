@@ -123,3 +123,65 @@ test("starting with no channel enabled says so in a toast", async () => {
   await app.waitUntil(() => traces().every((t) => t.enabled), { timeout: 5000 });
   void session;
 }, 180000);
+test("the Device panel lists the driver's options by kind", async () => {
+  const app = await shell();
+  const { session } = await ready(app);
+  const options = await session.deviceOptions();
+  await app.waitFor("id:device:options");
+  expect(options().map((o) => o.kind).sort()).toEqual(["bool", "choice", "number"]);
+  expect(app.count("id:device-option:max_height")).toBe(1);
+  expect(app.count("id:device-option:vth")).toBe(1);
+  expect(app.count("id:device-option:clock_edge")).toBe(1);
+  expect(app.count("label:Threshold Level")).toBe(1);
+  // The pattern Select stays; it is not one of the options.
+  expect(app.count("id:device:pattern")).toBe(1);
+}, 180000);
+test("a choice option is changed in the Device panel", async () => {
+  const app = await shell();
+  const { session } = await ready(app);
+  const options = await session.deviceOptions();
+  const before = options().find((o) => o.id === "max_height")!;
+  const other = before.choices.find((c) => c.id !== before.choiceValue)!;
+  await app.press("id:device-option:max_height");
+  await app.press(`role:option[${other.label}]`);
+  await app.waitUntil(() => options().find((o) => o.id === "max_height")?.choiceValue === other.id, { timeout: 5000 });
+  await session.setDeviceOption("max_height", { choiceValue: before.choiceValue! });
+  await app.waitUntil(() => options().find((o) => o.id === "max_height")?.choiceValue === before.choiceValue, { timeout: 5000 });
+}, 180000);
+test("a number option is typed in the Device panel", async () => {
+  const app = await shell();
+  const { session } = await ready(app);
+  const options = await session.deviceOptions();
+  const value = () => options().find((o) => o.id === "vth")?.numberValue;
+  const before = value()!;
+  await app.clear("label:Threshold Level");
+  await app.type("label:Threshold Level", "3.3");
+  await app.waitUntil(() => value() === 3.3, { timeout: 5000 });
+  await session.setDeviceOption("vth", { numberValue: before });
+  await app.waitUntil(() => value() === before, { timeout: 5000 });
+}, 180000);
+test("a bool option is switched in the Device panel", async () => {
+  const app = await shell();
+  const { session } = await ready(app);
+  const options = await session.deviceOptions();
+  const value = () => options().find((o) => o.id === "clock_edge")?.boolValue;
+  const before = value()!;
+  await app.press("label:Using Clock Negedge");
+  await app.waitUntil(() => value() === !before, { timeout: 5000 });
+  await app.press("label:Using Clock Negedge");
+  await app.waitUntil(() => value() === before, { timeout: 5000 });
+}, 180000);
+test("the option controls lock while capturing", async () => {
+  const app = await shell();
+  const { session, config } = await ready(app);
+  await session.setWorkMode("dso");
+  await app.waitUntil(() => config().workMode === "dso", { timeout: 10000 });
+  await app.press("label:Start Capture");
+  await app.waitFor("label:Stop Capture", { timeout: 10000 });
+  expect(app.accessibility("label:Using Clock Negedge")?.disabled).toBe(true);
+  expect(app.accessibility("label:Threshold Level")?.disabled).toBe(true);
+  await app.press("label:Stop Capture");
+  await app.waitUntil(() => app.accessibility("label:Sample rate")?.disabled === false, { timeout: 20000 });
+  await session.setWorkMode("logic");
+  await app.waitUntil(() => config().workMode === "logic", { timeout: 10000 });
+}, 180000);

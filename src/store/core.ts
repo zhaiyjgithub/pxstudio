@@ -11,6 +11,7 @@ import {
   type CurrentDevice,
   type DecoderState,
   type DeviceInfo,
+  type DeviceOption,
   type Message,
   type SampleConfig,
   type Session,
@@ -31,6 +32,8 @@ export interface Core {
   decoders: Accessor<DecoderState[]>;
   /** The trigger settings and what the device allows. */
   trigger: Accessor<TriggerState | undefined>;
+  /** The settings the device's driver lists, each with its kind and value. */
+  deviceOptions: Accessor<DeviceOption[]>;
   /** A capture is starting, recording or stopping. */
   running: Accessor<boolean>;
   /** Starts a capture, or stops the running one. */
@@ -51,6 +54,7 @@ export function createCore(): Core {
   const viewState = live((s) => s.viewState());
   const decoders = live((s) => s.decoders());
   const trigger = live((s) => s.trigger());
+  const deviceOptions = live((s) => s.deviceOptions());
   const running = computed(() => {
     const state = capture()?.()?.state;
     return state === "starting" || state === "recording" || state === "stopping";
@@ -66,6 +70,7 @@ export function createCore(): Core {
     viewState: () => viewState()?.(),
     decoders: () => decoders()?.() ?? [],
     trigger: () => trigger()?.(),
+    deviceOptions: () => deviceOptions()?.() ?? [],
     running,
     toggleCapture: () => {
       const s = session();
