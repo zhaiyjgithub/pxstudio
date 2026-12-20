@@ -19,6 +19,7 @@ import {
 } from "../ui";
 import { CaptureControls } from "../features/capture/CaptureControls";
 import { FilesHost } from "../features/files/FilesHost";
+import { logOf } from "../features/log/log";
 import { createCore, type Core } from "../store/core";
 import {
   type Appearance,
@@ -120,6 +121,8 @@ function ShellBody(props: { core: Core; prefs: Prefs }) {
   });
   cleanup(() => Menu.setApplicationMenu(null));
   showMessages(core);
+  // The log keeps the messages from now on, shown or not.
+  logOf(core);
   return (
     <View class="flex-1">
       <ShellTitleBar core={core} commands={commands} />
