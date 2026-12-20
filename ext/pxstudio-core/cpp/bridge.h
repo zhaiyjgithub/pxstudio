@@ -42,6 +42,8 @@ struct DeviceEntry;
 struct DeviceDetail;
 struct CaptureRaw;
 struct SampleConfigRaw;
+struct GlitchChannelRaw;
+struct GlitchStateRaw;
 struct TraceRaw;
 struct ChannelConfigRaw;
 struct DsoMeasurementRaw;
@@ -142,6 +144,10 @@ void set_logic_trigger(const LogicTriggerRaw &trigger);
 DsoTriggerRaw dso_trigger();
 void set_dso_trigger(const DsoTriggerRaw &trigger);
 
+// ---- glitch filter ----
+GlitchStateRaw glitch_state();
+uint64_t glitch_apply(const rust::Vec<GlitchChannelRaw> &channels);
+void glitch_clear();
 // ---- search ----
 /* The next (forward) or previous match of `pattern` (one of 0 1 X R F C per
  * channel) after or before sample `from`; -1 when there is none. */

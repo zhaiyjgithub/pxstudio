@@ -70,6 +70,7 @@ const DEVICE_CHANGE: Dirty = Dirty {
     device: true,
     devices: true,
     trigger: true,
+    glitch: true,
     options: true,
     probes: true,
     measures: true,
@@ -85,17 +86,20 @@ const TRIGGER_ONLY: Dirty = Dirty {
     device: false,
     devices: false,
     trigger: true,
+    glitch: false,
     options: false,
     probes: false,
     measures: false,
     high_rate: false,
 };
 
+/// The glitch filter changed the data: what reads it follows.
+const GLITCH_CHANGE: Dirty = Dirty { glitch: true, capture: true, view: true, decoders: true, ..only(false, false, false, false, false) };
 /// A channel's vertical settings changed; its trace data scale follows.
 const PROBES_ONLY: Dirty = Dirty { probes: true, measures: true, view: true, ..only(false, false, false, false, false) };
 
 const fn only(capture: bool, config: bool, traces: bool, view: bool, decoders: bool) -> Dirty {
-    Dirty { capture, config, traces, view, decoders, device: false, devices: false, trigger: false, options: false, probes: false, measures: false, high_rate: false }
+    Dirty { capture, config, traces, view, decoders, device: false, devices: false, trigger: false, glitch: false, options: false, probes: false, measures: false, high_rate: false }
 }
 
 /// The results of the last decoder restore (`openFile`, `loadDecoders`).
@@ -234,6 +238,14 @@ impl Session {
         global::<TriggerState>()
     }
 
+    /// The glitch filter and signal invert: the settings per logic channel,
+    /// whether they are in the data, and `block` when they cannot run;
+    /// updates after `applyGlitchFilter`, `clearGlitchFilter` and with the data.
+    pub async fn glitch_filter(this: Instance<Self>) -> Signal<GlitchFilterState> {
+        let _ = this;
+        pump::ensure();
+        global::<GlitchFilterState>()
+    }
     /// The settings the device's driver lists (thresholds, clock edge,
     /// buffers, PWM, ...), each with its kind, value and limits; updates
     /// after `setDeviceOption` and when the device or its mode changes.
@@ -361,6 +373,27 @@ impl Session {
         Ok(())
     }
 
+    // ---- glitch filter ----
+
+    /// Applies glitch removal and invert to the captured data (not while
+    /// capturing; the capture must not be a loop capture), replacing the filter
+    /// already applied. `channels` holds the settings per channel (threshold 1
+    /// to 9999 samples). With nothing selected it removes the filter, or
+    /// rejects with `invalidRequest` when there is none. Returns the number of
+    /// regions flipped.
+    pub async fn apply_glitch_filter(this: Instance<Self>, channels: Vec<GlitchChannel>) -> Result<f64, JsError> {
+        let _ = this;
+        let regions = api::glitch_apply(channels).await?;
+        settle(GLITCH_CHANGE).await?;
+        Ok(regions)
+    }
+    /// Takes the glitch filter and invert out of the data.
+    pub async fn clear_glitch_filter(this: Instance<Self>) -> Result<(), JsError> {
+        let _ = this;
+        api::glitch_clear().await?;
+        settle(GLITCH_CHANGE).await?;
+        Ok(())
+    }
     // ---- trigger ----
 
     /// Sets the logic analyzer's trigger (not while capturing). Rejects

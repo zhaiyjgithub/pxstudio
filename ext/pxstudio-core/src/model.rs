@@ -1519,6 +1519,107 @@ pub struct TriggerState {
     pub dso: DsoTrigger,
 }
 
+/// Which pulses a glitch filter removes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum)]
+pub enum GlitchMode {
+    /// Short runs of either level.
+    #[default]
+    Both,
+    /// Short high runs (spikes on a low line).
+    High,
+    /// Short low runs (dips on a high line).
+    Low,
+}
+
+impl GlitchMode {
+    pub fn raw(self) -> i32 {
+        match self {
+            GlitchMode::Both => 0,
+            GlitchMode::High => 1,
+            GlitchMode::Low => 2,
+        }
+    }
+    pub fn from_raw(mode: i32) -> Self {
+        match mode {
+            1 => GlitchMode::High,
+            2 => GlitchMode::Low,
+            _ => GlitchMode::Both,
+        }
+    }
+}
+
+/// One logic channel's post-processing: polarity and glitch removal.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct GlitchChannel {
+    /// The channel's index.
+    pub index: i32,
+    /// Flip the channel's level.
+    pub invert: bool,
+    /// Remove glitches no longer than `threshold`.
+    pub enabled: bool,
+    /// The longest glitch in samples (1 to 9999).
+    pub threshold: u32,
+    pub mode: GlitchMode,
+}
+
+impl From<ffi::GlitchChannelRaw> for GlitchChannel {
+    fn from(c: ffi::GlitchChannelRaw) -> Self {
+        Self { index: c.index, invert: c.invert, enabled: c.enabled, threshold: c.threshold, mode: GlitchMode::from_raw(c.mode) }
+    }
+}
+
+impl From<&GlitchChannel> for ffi::GlitchChannelRaw {
+    fn from(c: &GlitchChannel) -> Self {
+        Self { index: c.index, invert: c.invert, enabled: c.enabled, threshold: c.threshold, mode: c.mode.raw() }
+    }
+}
+
+/// Why the glitch filter cannot run now.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum)]
+pub enum GlitchBlock {
+    /// It can run.
+    #[default]
+    None,
+    /// There is no logic data.
+    NoData,
+    /// A capture is running.
+    Capturing,
+    /// The data is a loop capture.
+    Loop,
+    /// The device is not in logic analyzer mode.
+    NotLogic,
+}
+
+/// The glitch filter and signal invert: the last settings, whether they are
+/// in the data now, and whether they can run.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct GlitchFilterState {
+    /// The settings of every logic channel (the last applied, or the defaults).
+    pub channels: Vec<GlitchChannel>,
+    /// The filter is in the data.
+    pub applied: bool,
+    /// Regions the filter flipped, when applied.
+    pub regions: f64,
+    pub block: GlitchBlock,
+}
+
+impl From<ffi::GlitchStateRaw> for GlitchFilterState {
+    fn from(s: ffi::GlitchStateRaw) -> Self {
+        Self {
+            channels: s.channels.into_iter().map(Into::into).collect(),
+            applied: s.applied,
+            regions: s.regions as f64,
+            block: match s.block {
+                1 => GlitchBlock::NoData,
+                2 => GlitchBlock::Capturing,
+                3 => GlitchBlock::Loop,
+                4 => GlitchBlock::NotLogic,
+                _ => GlitchBlock::None,
+            },
+        }
+    }
+}
+
 /// How a device option is edited.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum)]
 pub enum DeviceOptionKind {

@@ -311,6 +311,24 @@ pub async fn update_decoder(instance_id: String, spec: DecoderSpec) -> Result<()
     .await
 }
 
+// ---- glitch filter ----
+pub async fn glitch_state() -> Result<GlitchFilterState, PxError> {
+    core::call(read_glitch_state).await
+}
+/// Reads the glitch filter state; on the core thread.
+pub fn read_glitch_state() -> GlitchFilterState {
+    ffi::glitch_state().into()
+}
+/// Applies the settings of `channels` (PXTOOL's Apply): glitch removal and
+/// invert, replacing the filter already applied. Returns the regions flipped.
+pub async fn glitch_apply(channels: Vec<GlitchChannel>) -> Result<f64, PxError> {
+    let raw: Vec<ffi::GlitchChannelRaw> = channels.iter().map(Into::into).collect();
+    core::try_call(move || cxx(ffi::glitch_apply(&raw)).map(|n| n as f64)).await
+}
+/// Takes the filter out of the data and resets the settings.
+pub async fn glitch_clear() -> Result<(), PxError> {
+    core::try_call(move || cxx(ffi::glitch_clear())).await
+}
 // ---- trigger ----
 
 /// The trigger settings and what the device allows.

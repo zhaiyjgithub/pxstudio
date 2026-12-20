@@ -44,6 +44,7 @@ pub struct Dirty {
     pub device: bool,
     pub devices: bool,
     pub trigger: bool,
+    pub glitch: bool,
     pub options: bool,
     /// The oscilloscope and analog channels' vertical settings.
     pub probes: bool,
@@ -65,6 +66,7 @@ impl Dirty {
             device: true,
             devices: true,
             trigger: true,
+            glitch: true,
             options: true,
             probes: true,
             measures: true,
@@ -73,7 +75,7 @@ impl Dirty {
     }
 
     pub fn any(&self) -> bool {
-        self.capture || self.config || self.traces || self.view || self.decoders || self.device || self.devices || self.trigger || self.options || self.probes || self.measures
+        self.capture || self.config || self.traces || self.view || self.decoders || self.device || self.devices || self.trigger || self.glitch || self.options || self.probes || self.measures
     }
 
     /// Folds `event` in.
@@ -101,6 +103,7 @@ impl Dirty {
                         self.device = true;
                         self.devices = true;
                         self.trigger = true;
+                        self.glitch = true;
                         self.options = true;
                         self.probes = true;
                         self.measures = true;
@@ -109,6 +112,7 @@ impl Dirty {
             }
             EventKind::DataUpdated | EventKind::ReceivedLength => {
                 self.capture = true;
+                self.glitch = true;
                 self.decoders = true;
                 self.measures = true;
                 self.high_rate = true;
@@ -119,6 +123,7 @@ impl Dirty {
             | EventKind::RepeatHold => {
                 self.capture = true;
                 self.view = true;
+                self.glitch = true;
                 // Auto set moves the volts per division and the trigger level between frames.
                 if event.kind == EventKind::FrameEnded {
                     self.probes = true;
@@ -128,6 +133,7 @@ impl Dirty {
             }
             EventKind::SignalsChanged => {
                 self.traces = true;
+                self.glitch = true;
                 self.config = true;
                 self.trigger = true;
                 self.options = true;
@@ -228,6 +234,7 @@ struct Snapshot {
     device: Option<Option<CurrentDevice>>,
     devices: Option<Vec<DeviceInfo>>,
     trigger: Option<TriggerState>,
+    glitch: Option<GlitchFilterState>,
     options: Option<Vec<DeviceOption>>,
     probes: Option<Vec<ChannelConfig>>,
     measures: Option<Vec<DsoMeasurement>>,
@@ -249,6 +256,7 @@ pub async fn refresh(dirty: Dirty) -> Result<(), PxError> {
             }),
             devices: d.devices.then(|| ffi::device_list().into_iter().map(Into::into).collect()),
             trigger: d.trigger.then(crate::api::read_trigger_state),
+            glitch: d.glitch.then(crate::api::read_glitch_state),
             options: d.options.then(|| ffi::list_device_options().into_iter().map(Into::into).collect()),
             probes: d.probes.then(|| ffi::channel_configs().into_iter().map(Into::into).collect()),
             measures: d.measures.then(crate::api::read_dso_measurements),
@@ -263,6 +271,7 @@ pub async fn refresh(dirty: Dirty) -> Result<(), PxError> {
     put(snapshot.device);
     put(snapshot.devices);
     put(snapshot.trigger);
+    put(snapshot.glitch);
     put(snapshot.options);
     put(snapshot.probes);
     put(snapshot.measures);
@@ -347,6 +356,15 @@ mod tests {
         assert!(!d.probes);
     }
 
+    #[test]
+    fn data_changes_mark_the_glitch_filter() {
+        let mut d = Dirty::default();
+        d.add(&event(EventKind::DataUpdated, 0));
+        assert!(d.glitch);
+        let mut d = Dirty::default();
+        d.add(&event(EventKind::TriggerChanged, 0));
+        assert!(!d.glitch);
+    }
     #[test]
     fn messages_are_not_state() {
         let mut d = Dirty::default();

@@ -396,6 +396,26 @@ pub mod ffi {
     }
 
     #[derive(Debug, Clone)]
+    struct GlitchChannelRaw {
+        index: i32,
+        invert: bool,
+        enabled: bool,
+        /// Samples, 1 to 9999.
+        threshold: u32,
+        /// 0 both, 1 high only, 2 low only.
+        mode: i32,
+    }
+
+    #[derive(Debug, Clone)]
+    struct GlitchStateRaw {
+        channels: Vec<GlitchChannelRaw>,
+        applied: bool,
+        regions: u64,
+        /// 0 usable, 1 no data, 2 capturing, 3 loop capture, 4 not logic.
+        block: i32,
+    }
+
+    #[derive(Debug, Clone)]
     struct LogicTriggerRaw {
         enabled: bool,
         /// Percent of the capture before the trigger.
@@ -562,6 +582,10 @@ pub mod ffi {
         fn set_logic_trigger(trigger: &LogicTriggerRaw) -> Result<()>;
         fn dso_trigger() -> DsoTriggerRaw;
         fn set_dso_trigger(trigger: &DsoTriggerRaw) -> Result<()>;
+        // ---- glitch filter ----
+        fn glitch_state() -> GlitchStateRaw;
+        fn glitch_apply(channels: &Vec<GlitchChannelRaw>) -> Result<u64>;
+        fn glitch_clear() -> Result<()>;
         // ---- search ----
         fn search(from: u64, forward: bool, pattern: &str) -> Result<i64>;
         fn search_all(pattern: &str, limit: u32) -> Result<SearchRaw>;

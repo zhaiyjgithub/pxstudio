@@ -2565,6 +2565,111 @@ void store_finish()
     if (!error.empty())
         fail(core().store_is_save ? ErrorCode::SaveFailed : ErrorCode::ExportFailed, error);
 }
+// ---- glitch filter ----
+namespace {
+/* Why the filter cannot run now: 0 it can, 1 no data, 2 a capture runs,
+ * 3 a loop capture, 4 the device is not a logic analyzer. */
+int glitch_block(pv::data::LogicSnapshot **snapshot = nullptr)
+{
+    pv::SigSession *s = core().session.get();
+    DeviceAgent *dev = s->get_device();
+    if (!dev->have_instance() || dev->get_work_mode() != LOGIC)
+        return 4;
+    if (s->is_working())
+        return 2;
+    pv::data::LogicSnapshot *logic = s->get_view_logic_snapshot();
+    if (!logic || !logic->have_data() || logic->get_sample_count() == 0)
+        return 1;
+    if (!logic->is_linear())
+        return 3;
+    if (snapshot)
+        *snapshot = logic;
+    return 0;
+}
+int glitch_channels()
+{
+    return std::min<int>(core().session->get_ch_num(SR_CHANNEL_LOGIC), GLITCH_FILTER_MAX_CH);
+}
+} // namespace
+/* PXTOOL's GlitchFilterDock calls the session directly; the service layer's
+ * glitch and invert calls are stubs. */
+GlitchStateRaw glitch_state()
+{
+    pv::SigSession *s = core().session.get();
+    GlitchStateRaw r;
+    r.block = glitch_block();
+    const pv::data::GlitchFilterConfig &cfg = s->glitch_filter_config();
+    const int n = glitch_channels();
+    for (int i = 0; i < n; i++) {
+        GlitchChannelRaw c;
+        c.index = i;
+        c.invert = cfg.invert[i];
+        c.enabled = cfg.enabled[i];
+        c.threshold = cfg.threshold[i] > 0 ? cfg.threshold[i] : 3;
+        c.mode = static_cast<int32_t>(cfg.mode[i]);
+        r.channels.push_back(c);
+    }
+    r.applied = s->is_glitch_filter_applied();
+    r.regions = s->glitch_filter_region_count();
+    return r;
+}
+
+uint64_t glitch_apply(const rust::Vec<GlitchChannelRaw> &channels)
+{
+    require_idle();
+    pv::SigSession *s = core().session.get();
+    pv::data::LogicSnapshot *snap = nullptr;
+    switch (glitch_block(&snap)) {
+    case 1: fail(ErrorCode::NoData, "there is no logic data to filter");
+    case 2: fail(ErrorCode::CaptureInProgress, "a capture is running");
+    case 3: fail(ErrorCode::InvalidState, "the filter is unavailable for loop captures");
+    case 4: fail(ErrorCode::InvalidState, "the glitch filter is a logic analyzer function");
+    default: break;
+    }
+    const int total = glitch_channels();
+    pv::data::GlitchFilterConfig cfg;
+    for (const GlitchChannelRaw &c : channels) {
+        if (c.index < 0 || c.index >= total)
+            fail(ErrorCode::InvalidRequest, "the filter names a channel the device does not have");
+        if (c.threshold < 1 || c.threshold > 9999)
+            fail(ErrorCode::InvalidRequest, "the glitch width is 1 to 9999 samples");
+        if (c.mode < 0 || c.mode > 2)
+            fail(ErrorCode::InvalidRequest, "unknown glitch filter mode");
+        cfg.enabled[c.index] = c.enabled;
+        cfg.invert[c.index] = c.invert;
+        cfg.threshold[c.index] = c.threshold;
+        cfg.mode[c.index] = static_cast<pv::data::FilterMode>(c.mode);
+    }
+    if (!cfg.any_enabled()) {
+        // PXTOOL: nothing selected with a filter applied is "undo only".
+        if (!s->is_glitch_filter_applied())
+            fail(ErrorCode::InvalidRequest, "no channels selected");
+        s->apply_glitch_filter_undo();
+        s->clear_glitch_filter();
+        return 0;
+    }
+    // Undo the previous filter so the run starts on the captured data.
+    s->apply_glitch_filter_undo();
+    std::vector<pv::data::FlippedRegion> log;
+    s->set_filter_in_progress(true);
+    try {
+        log = pv::data::GlitchFilter::apply(snap, cfg, total);
+    } catch (...) {
+        s->set_filter_in_progress(false);
+        throw;
+    }
+    s->set_filter_in_progress(false);
+    const uint64_t regions = log.size();
+    s->finalize_glitch_filter(cfg, std::move(log));
+    return regions;
+}
+
+void glitch_clear()
+{
+    require_idle();
+    core().session->clear_glitch_filter();
+}
+
 // ---- search ----
 namespace {
 struct SearchSpec {
