@@ -158,6 +158,13 @@ public:
      */
     void prepare_frame();
     QString get_measure(enum DSO_MEASURE_TYPE type);
+    /**
+     * The number get_measure() formats: voltages in V, times in s,
+     * frequency in Hz, duty and overshoot in %, the pulse count as is.
+     * Returns false where get_measure() gives "--" (or for a type outside
+     * DSO_MS_BEGIN..DSO_MS_END).
+     */
+    bool measure_value(enum DSO_MEASURE_TYPE type, double &out);
 
     /**
      * Sub-sample offset of the trigger crossing before `trig_index`, used to

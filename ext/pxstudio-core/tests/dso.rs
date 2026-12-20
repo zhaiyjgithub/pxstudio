@@ -5,7 +5,7 @@ use futures_executor::block_on;
 use pxstudio_core::{
     api,
     error::PxErrorCode,
-    model::{CaptureState, ChannelConfig, ChannelConfigPatch, Coupling, DsoTrigger, TraceKind, TracePatch, WorkMode},
+    model::{CaptureState, ChannelConfig, ChannelConfigPatch, Coupling, DsoMeasurementKind, DsoTrigger, TraceKind, TracePatch, WorkMode},
 };
 const TIMEOUT: u64 = 60_000;
 /// The time the ten divisions span, in seconds.
@@ -105,6 +105,7 @@ fn demo_dso_timebase_and_zoom() {
         }
         api::wait_for_capture(TIMEOUT).await.expect("instant capture ends");
         channel_config_checks().await;
+        measurement_checks().await;
         trigger_level_checks().await;
         analog_channel_checks().await;
         // analog_channel_checks ends in logic mode.
@@ -228,6 +229,7 @@ async fn analog_channel_checks() {
     assert_eq!(error.code, PxErrorCode::InvalidState);
     let error = api::dso_auto_set(0).await.unwrap_err();
     assert_eq!(error.code, PxErrorCode::InvalidState, "auto set is an oscilloscope function");
+    assert!(api::dso_measurements().await.unwrap().is_empty(), "logic mode has no DSO measurements");
 }
 
 async fn dso_trigger() -> DsoTrigger {
@@ -332,4 +334,44 @@ async fn trigger_level_checks() {
     let demo = devices.iter().find(|d| d.name == "Demo Device").expect("demo device");
     api::open_device(demo.id.clone()).await.expect("back to the demo");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The automatic measurements of a running scope.
+async fn measurement_checks() {
+    api::set_channel_config(0, ChannelConfigPatch { vdiv_mv: Some(1000.0), factor: Some(1.0), ..patch() })
+        .await
+        .expect("1 V/div, 1x");
+    api::start_capture(false).await.expect("dso capture");
+    wait_for_data().await;
+    let mut measurements = Vec::new();
+    for _ in 0..100 {
+        measurements = api::dso_measurements().await.unwrap();
+        if measurements.iter().any(|m| m.channel == 0 && m.value.is_some()) {
+            break;
+        }
+        pxstudio_core::core::delay(100).await;
+    }
+    api::stop_capture().await.expect("stop");
+    api::wait_for_capture(TIMEOUT).await.expect("dso capture ends");
+    let value = |channel: i32, kind: DsoMeasurementKind| {
+        let found: Vec<_> = measurements.iter().filter(|m| m.channel == channel && m.kind == kind).collect();
+        assert_eq!(found.len(), 1, "{kind:?} on channel {channel}: {found:?}");
+        found[0].value
+    };
+    // One entry per enabled channel and kind.
+    assert_eq!(measurements.len(), 2 * 20, "{measurements:?}");
+    let with_value: Vec<_> = measurements.iter().filter(|m| m.channel == 0 && m.value.is_some()).map(|m| m.kind).collect();
+    println!("channel 0 has values for {with_value:?}");
+    assert!(measurements.iter().filter_map(|m| m.value).all(f64::is_finite));
+    let (vp2p, vmax, vmin) = (
+        value(0, DsoMeasurementKind::PeakToPeak).expect("peak to peak"),
+        value(0, DsoMeasurementKind::Maximum).expect("maximum"),
+        value(0, DsoMeasurementKind::Minimum).expect("minimum"),
+    );
+    assert!(vp2p > 0.0 && vmax > vmin, "{vp2p} {vmax} {vmin}");
+    assert!((vp2p - (vmax - vmin)).abs() <= vp2p.abs() * 1e-6 + 1e-9, "{vp2p} vs {vmax} - {vmin}");
+    // A frequency comes with its period.
+    if let (Some(f), Some(p)) = (value(0, DsoMeasurementKind::Frequency), value(0, DsoMeasurementKind::Period)) {
+        assert!((f * p - 1.0).abs() < 1e-6, "{f} Hz, {p} s");
+    }
 }

@@ -1176,6 +1176,33 @@ void set_channel_config(int32_t index, bool has_vdiv, uint64_t vdiv, bool has_of
     push(EventKind::ProbesChanged);
 }
 
+/* The device's automatic measurements of each enabled oscilloscope channel
+ * (DsoSignal::update_measure, once per frame): every type between
+ * DSO_MS_BEGIN and DSO_MS_END, `valid` false where PXTOOL shows "--". */
+rust::Vec<DsoMeasurementRaw> dso_measurements()
+{
+    rust::Vec<DsoMeasurementRaw> out;
+    pv::SigSession *session = core().session.get();
+    DeviceAgent *dev = session->get_device();
+    if (!dev->have_instance() || dev->get_work_mode() != DSO)
+        return out;
+    for (auto *s : session->get_signals()) {
+        auto *dso = as_dso(s);
+        if (!dso || !dso->enabled())
+            continue;
+        for (int t = DSO_MS_BEGIN + 1; t < DSO_MS_END; t++) {
+            double value = 0;
+            DsoMeasurementRaw m;
+            m.channel = s->get_index();
+            m.kind = t;
+            m.valid = dso->measure_value(static_cast<DSO_MEASURE_TYPE>(t), value) && std::isfinite(value);
+            m.value = m.valid ? value : 0;
+            out.push_back(m);
+        }
+    }
+    return out;
+}
+
 /* PXTOOL's "Auto" button: while the scope runs, steps the volts per division, the time per division and the
  * trigger level toward a steady display (DsoSignal::auto_step, after each frame, until it settles or 10 s). */
 void dso_auto_set(int32_t channel)

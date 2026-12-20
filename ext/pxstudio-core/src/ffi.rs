@@ -177,6 +177,17 @@ pub mod ffi {
         auto_set: bool,
     }
 
+    /// One automatic measurement of an oscilloscope channel.
+    #[derive(Debug, Clone)]
+    struct DsoMeasurementRaw {
+        channel: i32,
+        /// `DSO_MEASURE_TYPE` (1 to 20).
+        kind: i32,
+        valid: bool,
+        /// Volts, seconds, hertz, percent or a count.
+        value: f64,
+    }
+
     #[derive(Debug, Clone)]
     struct TraceRaw {
         index: i32,
@@ -497,6 +508,7 @@ pub mod ffi {
             factor: u64,
         ) -> Result<()>;
         fn dso_auto_set(channel: i32) -> Result<()>;
+        fn dso_measurements() -> Vec<DsoMeasurementRaw>;
 
         // ---- view state ----
         fn view_state() -> ViewRaw;

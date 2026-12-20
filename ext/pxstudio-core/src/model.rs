@@ -425,6 +425,100 @@ impl From<ffi::ChannelConfigRaw> for ChannelConfig {
     }
 }
 
+/// What an oscilloscope measures of a channel on its own.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum)]
+pub enum DsoMeasurementKind {
+    /// Hz.
+    #[default]
+    Frequency,
+    /// Seconds.
+    Period,
+    /// Percent of the period spent high.
+    PositiveDuty,
+    /// Percent of the period spent low.
+    NegativeDuty,
+    /// A count.
+    PulseCount,
+    /// Seconds.
+    RiseTime,
+    /// Seconds.
+    FallTime,
+    /// Seconds.
+    PositiveWidth,
+    /// Seconds.
+    NegativeWidth,
+    /// Seconds.
+    BurstWidth,
+    /// Volts: high level minus low level.
+    Amplitude,
+    /// Volts.
+    HighLevel,
+    /// Volts.
+    LowLevel,
+    /// Volts.
+    Rms,
+    /// Volts.
+    Mean,
+    /// Volts: highest minus lowest.
+    PeakToPeak,
+    /// Volts.
+    Maximum,
+    /// Volts.
+    Minimum,
+    /// Percent of the amplitude below the low level.
+    PositiveOvershoot,
+    /// Percent of the amplitude above the high level.
+    NegativeOvershoot,
+}
+
+impl DsoMeasurementKind {
+    /// From `DSO_MEASURE_TYPE` (`DSO_MS_FREQ` is 1).
+    fn from_raw(kind: i32) -> Option<Self> {
+        use DsoMeasurementKind::*;
+        const ALL: [DsoMeasurementKind; 20] = [
+            Frequency,
+            Period,
+            PositiveDuty,
+            NegativeDuty,
+            PulseCount,
+            RiseTime,
+            FallTime,
+            PositiveWidth,
+            NegativeWidth,
+            BurstWidth,
+            Amplitude,
+            HighLevel,
+            LowLevel,
+            Rms,
+            Mean,
+            PeakToPeak,
+            Maximum,
+            Minimum,
+            PositiveOvershoot,
+            NegativeOvershoot,
+        ];
+        usize::try_from(kind - 1).ok().and_then(|i| ALL.get(i).copied())
+    }
+}
+
+/// One automatic measurement of an oscilloscope channel.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct DsoMeasurement {
+    /// The channel's index.
+    pub channel: i32,
+    pub kind: DsoMeasurementKind,
+    /// In the unit of `kind`: volts, seconds, hertz, percent or a count;
+    /// `null` where the scope has no value (PXTOOL shows `--`).
+    pub value: Option<f64>,
+}
+
+impl DsoMeasurement {
+    /// `None` for a type this version does not know.
+    pub(crate) fn from_raw(m: ffi::DsoMeasurementRaw) -> Option<Self> {
+        Some(Self { channel: m.channel, kind: DsoMeasurementKind::from_raw(m.kind)?, value: m.valid.then_some(m.value) })
+    }
+}
+
 /// Changes to a channel's vertical settings; what is left out stays.
 #[derive(Debug, Clone, Default, PartialEq, JsObject)]
 pub struct ChannelConfigPatch {

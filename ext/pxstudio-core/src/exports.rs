@@ -72,6 +72,7 @@ const DEVICE_CHANGE: Dirty = Dirty {
     trigger: true,
     options: true,
     probes: true,
+    measures: true,
     high_rate: false,
 };
 
@@ -86,14 +87,15 @@ const TRIGGER_ONLY: Dirty = Dirty {
     trigger: true,
     options: false,
     probes: false,
+    measures: false,
     high_rate: false,
 };
 
 /// A channel's vertical settings changed; its trace data scale follows.
-const PROBES_ONLY: Dirty = Dirty { probes: true, view: true, ..only(false, false, false, false, false) };
+const PROBES_ONLY: Dirty = Dirty { probes: true, measures: true, view: true, ..only(false, false, false, false, false) };
 
 const fn only(capture: bool, config: bool, traces: bool, view: bool, decoders: bool) -> Dirty {
-    Dirty { capture, config, traces, view, decoders, device: false, devices: false, trigger: false, options: false, probes: false, high_rate: false }
+    Dirty { capture, config, traces, view, decoders, device: false, devices: false, trigger: false, options: false, probes: false, measures: false, high_rate: false }
 }
 
 /// The results of the last decoder restore (`openFile`, `loadDecoders`).
@@ -250,6 +252,17 @@ impl Session {
         let _ = this;
         pump::ensure();
         global::<Vec<ChannelConfig>>()
+    }
+
+    /// The oscilloscope's automatic measurements of each enabled channel
+    /// (frequency, period, duty, levels, rise and fall time, ...): one entry
+    /// per channel and `DsoMeasurementKind`, with `value` `null` where the
+    /// scope has none. Updates with each frame; empty outside oscilloscope
+    /// mode.
+    pub async fn dso_measurements(this: Instance<Self>) -> Signal<Vec<DsoMeasurement>> {
+        let _ = this;
+        pump::ensure();
+        global::<Vec<DsoMeasurement>>()
     }
 
     // ---- capture ----

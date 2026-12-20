@@ -44,6 +44,7 @@ struct CaptureRaw;
 struct SampleConfigRaw;
 struct TraceRaw;
 struct ChannelConfigRaw;
+struct DsoMeasurementRaw;
 struct ViewRaw;
 struct MeasurementRaw;
 struct DecoderDescRaw;
@@ -103,6 +104,7 @@ rust::Vec<ChannelConfigRaw> channel_configs();
 void set_channel_config(int32_t index, bool has_vdiv, uint64_t vdiv, bool has_offset, int32_t offset,
                         bool has_coupling, int32_t coupling, bool has_factor, uint64_t factor);
 void dso_auto_set(int32_t channel);
+rust::Vec<DsoMeasurementRaw> dso_measurements();
 
 // ---- view state ----
 ViewRaw view_state();

@@ -692,6 +692,115 @@ QString DsoSignal::get_measure(enum DSO_MEASURE_TYPE type)
     return mString;
 }
 
+bool DsoSignal::measure_value(enum DSO_MEASURE_TYPE type, double &out)
+{
+    if (_data->empty() || !_mValid)
+        return false;
+
+    const int hw_offset = get_hw_offset();
+    const int index = get_index();
+    // A raw-sample delta as volts: what get_voltage(v, p) formats as mV.
+    const uint64_t k = _data->get_measure_voltage_factor(index);
+    const float data_scale = _data->get_data_scale(index);
+    auto volts = [&](double delta) {
+        return delta * data_scale * k * _vDial->get_factor() * DS_CONF_DSO_VDIVS / 1000.0;
+    };
+    auto seconds = [](double ns) { return ns / 1e9; };
+
+    switch (type) {
+    case DSO_MS_AMPT:
+        if (!_level_valid)
+            return false;
+        out = volts(_high - _low);
+        return true;
+    case DSO_MS_VHIG:
+        if (!_level_valid)
+            return false;
+        out = volts(hw_offset - _low);
+        return true;
+    case DSO_MS_VLOW:
+        if (!_level_valid)
+            return false;
+        out = volts(hw_offset - _high);
+        return true;
+    case DSO_MS_VP2P:
+        out = volts(_max - _min);
+        return true;
+    case DSO_MS_VMAX:
+        out = volts(hw_offset - _min);
+        return true;
+    case DSO_MS_VMIN:
+        out = volts(hw_offset - _max);
+        return true;
+    case DSO_MS_PERD:
+        out = seconds(_period);
+        return true;
+    case DSO_MS_FREQ:
+        if (_period == 0)
+            return false;
+        out = 1e9 / _period;
+        return true;
+    case DSO_MS_VRMS:
+        out = volts(_rms);
+        return true;
+    case DSO_MS_VMEA:
+        out = volts(_mean);
+        return true;
+    case DSO_MS_NOVR:
+        if (!_level_valid || _high - _low == 0)
+            return false;
+        out = (_max - _high) * 100.0 / (_high - _low);
+        return true;
+    case DSO_MS_POVR:
+        if (!_level_valid || _high - _low == 0)
+            return false;
+        out = (_low - _min) * 100.0 / (_high - _low);
+        return true;
+    case DSO_MS_PDUT:
+        if (!_level_valid || _period == 0)
+            return false;
+        out = _high_time / _period * 100;
+        return true;
+    case DSO_MS_NDUT:
+        if (!_level_valid || _period == 0)
+            return false;
+        out = 100 - _high_time / _period * 100;
+        return true;
+    case DSO_MS_PWDT:
+        if (!_level_valid)
+            return false;
+        out = seconds(_high_time);
+        return true;
+    case DSO_MS_NWDT:
+        if (!_level_valid)
+            return false;
+        out = seconds(_period - _high_time);
+        return true;
+    case DSO_MS_RISE:
+        if (!_level_valid)
+            return false;
+        out = seconds(_rise_time);
+        return true;
+    case DSO_MS_FALL:
+        if (!_level_valid)
+            return false;
+        out = seconds(_fall_time);
+        return true;
+    case DSO_MS_BRST:
+        if (!_level_valid)
+            return false;
+        out = seconds(_burst_time);
+        return true;
+    case DSO_MS_PCNT:
+        if (!_level_valid)
+            return false;
+        out = (double)_pcount;
+        return true;
+    default:
+        return false;
+    }
+}
+
 double DsoSignal::trig_hoff(int64_t trig_index)
 {
     if (_data->empty() || !_data->has_data(get_index()))

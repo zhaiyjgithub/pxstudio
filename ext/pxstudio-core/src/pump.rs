@@ -47,6 +47,8 @@ pub struct Dirty {
     pub options: bool,
     /// The oscilloscope and analog channels' vertical settings.
     pub probes: bool,
+    /// The oscilloscope's automatic measurements.
+    pub measures: bool,
     /// The batch has high-frequency events: hold it open for a frame.
     pub high_rate: bool,
 }
@@ -65,12 +67,13 @@ impl Dirty {
             trigger: true,
             options: true,
             probes: true,
+            measures: true,
             high_rate: false,
         }
     }
 
     pub fn any(&self) -> bool {
-        self.capture || self.config || self.traces || self.view || self.decoders || self.device || self.devices || self.trigger || self.options || self.probes
+        self.capture || self.config || self.traces || self.view || self.decoders || self.device || self.devices || self.trigger || self.options || self.probes || self.measures
     }
 
     /// Folds `event` in.
@@ -100,12 +103,14 @@ impl Dirty {
                         self.trigger = true;
                         self.options = true;
                         self.probes = true;
+                        self.measures = true;
                     }
                 }
             }
             EventKind::DataUpdated | EventKind::ReceivedLength => {
                 self.capture = true;
                 self.decoders = true;
+                self.measures = true;
                 self.high_rate = true;
             }
             EventKind::TriggerReceived
@@ -118,6 +123,7 @@ impl Dirty {
                 if event.kind == EventKind::FrameEnded {
                     self.probes = true;
                     self.trigger = true;
+                    self.measures = true;
                 }
             }
             EventKind::SignalsChanged => {
@@ -126,6 +132,7 @@ impl Dirty {
                 self.trigger = true;
                 self.options = true;
                 self.probes = true;
+                self.measures = true;
             }
             EventKind::SessionError => self.capture = true,
             EventKind::DecodeDone => {
@@ -223,6 +230,7 @@ struct Snapshot {
     trigger: Option<TriggerState>,
     options: Option<Vec<DeviceOption>>,
     probes: Option<Vec<ChannelConfig>>,
+    measures: Option<Vec<DsoMeasurement>>,
 }
 
 /// Reads what `dirty` names from the core and writes the changed signals.
@@ -243,6 +251,7 @@ pub async fn refresh(dirty: Dirty) -> Result<(), PxError> {
             trigger: d.trigger.then(crate::api::read_trigger_state),
             options: d.options.then(|| ffi::list_device_options().into_iter().map(Into::into).collect()),
             probes: d.probes.then(|| ffi::channel_configs().into_iter().map(Into::into).collect()),
+            measures: d.measures.then(crate::api::read_dso_measurements),
         }
     })
     .await?;
@@ -256,6 +265,7 @@ pub async fn refresh(dirty: Dirty) -> Result<(), PxError> {
     put(snapshot.trigger);
     put(snapshot.options);
     put(snapshot.probes);
+    put(snapshot.measures);
     Ok(())
 }
 

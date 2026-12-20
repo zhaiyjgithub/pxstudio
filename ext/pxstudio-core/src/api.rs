@@ -140,6 +140,16 @@ pub async fn set_channel_config(index: i32, patch: ChannelConfigPatch) -> Result
     .await
 }
 
+/// The oscilloscope's automatic measurements; on the core thread.
+pub fn read_dso_measurements() -> Vec<DsoMeasurement> {
+    ffi::dso_measurements().into_iter().filter_map(DsoMeasurement::from_raw).collect()
+}
+
+/// The oscilloscope's automatic measurements of each enabled channel; empty outside oscilloscope mode.
+pub async fn dso_measurements() -> Result<Vec<DsoMeasurement>, PxError> {
+    core::call(read_dso_measurements).await
+}
+
 /// Starts the oscilloscope's auto set on `channel`.
 pub async fn dso_auto_set(channel: i32) -> Result<(), PxError> {
     core::try_call(move || cxx(ffi::dso_auto_set(channel))).await
