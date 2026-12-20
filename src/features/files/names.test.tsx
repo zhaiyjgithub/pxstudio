@@ -56,8 +56,11 @@ test("extensions are found, added and replaced", () => {
 test("default names carry the device, mode and time", () => {
   const now = new Date(2024, 0, 2, 3, 4, 5);
   expect(stamp(now)).toBe("240102-030405");
-  expect(defaultName({ name: "Demo Device", workMode: "logic" }, now, "dsl")).toBe("Demo-Device-LA-240102-030405.dsl");
+  expect(defaultName({ name: "Demo Device", workMode: "logic" }, now, "dsl")).toBe("Demo-Device-la-240102-030405.dsl");
   expect(defaultName({ name: " ", workMode: "unknown" }, now, "csv")).toBe("capture-240102-030405.csv");
+  // PXTOOL's lower-case mode acronyms (parity decision B4).
+  expect(defaultName({ name: "DSCope", workMode: "dso" }, now, "csv")).toBe("DSCope-osc-240102-030405.csv");
+  expect(defaultName({ name: "DSCope", workMode: "analog" }, now, "csv")).toBe("DSCope-daq-240102-030405.csv");
   expect(defaultName(null, now, "csv")).toBe("capture-240102-030405.csv");
 });
 

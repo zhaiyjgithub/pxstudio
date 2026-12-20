@@ -11,7 +11,7 @@ import { fixtureHome } from "./testing/constants";
 
 const run = Date.now().toString(36);
 const tmp = (name: string) => `/tmp/pxstudio-files-${run}-${name}`;
-const stamped = (ext: string) => `${fixtureHome}/Demo-Device-LA-240102-030405.${ext}`;
+const stamped = (ext: string) => `${fixtureHome}/Demo-Device-la-240102-030405.${ext}`;
 
 interface Asked {
   title?: string | null;
@@ -230,7 +230,7 @@ test("Browse takes the native save dialog's path and asks for the format's files
   expect(asked).toHaveLength(1);
   expect(asked[0].title).toBe("Export Data");
   expect(asked[0].buttonLabel).toBe("Export");
-  expect(asked[0].fileName).toBe("Demo-Device-LA-240102-030405.csv");
+  expect(asked[0].fileName).toBe("Demo-Device-la-240102-030405.csv");
   expect(asked[0].directory).toBe(fixtureHome);
   expect(asked[0].filters).toEqual([{ name: csv.description, extensions: csv.extensions }]);
   // The native dialog confirmed any replace, so the next press writes.

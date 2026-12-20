@@ -197,12 +197,19 @@ export function createFiles(core: Core, deps: FilesDeps): Files {
   // (an instant capture can start and stop between two of the core's updates).
   // The data there before the controller came is not counted.
   let seen: { running: boolean; data: boolean; samples: number } | null = null;
+  // When the data was captured, for default file names (PXTOOL's session time: the
+  // capture's start; PXTOOL uses the trigger's time when there is one, which the
+  // bridge does not report). Data opened from a file, or there before the
+  // controller came, has none: the names use the time of the dialog.
+  let capturedAt: Date | null = null;
   effect(() => {
     const status = core.capture();
     if (!status) return;
     const running = status.state === "starting" || status.state === "recording" || status.state === "stopping";
     const data = status.haveData && status.state === "stopped";
     const fresh = seen !== null && data && (seen.running || !seen.data || seen.samples !== status.samples);
+    if (running && !seen?.running) capturedAt = deps.now();
+    if (core.device()?.isFile === true) capturedAt = null;
     seen = { running, data, samples: status.samples };
     // Written after the run: a reaction to the capture's end, not a value that follows it.
     if (fresh && core.device()?.isFile !== true) setTimeout(() => unsaved.set(true), 0);
@@ -223,13 +230,13 @@ export function createFiles(core: Core, deps: FilesDeps): Files {
   const defaultDraft = (kind: TaskKind): Draft => {
     const device = core.device();
     if (kind === "save") {
-      return { ...emptyDraft, path: joinPath(startDir("export"), defaultName(device, deps.now(), dslExtension)) };
+      return { ...emptyDraft, path: joinPath(startDir("export"), defaultName(device, capturedAt ?? deps.now(), dslExtension)) };
     }
     const format = initialFormat(formats(), lastFormat());
     return {
       ...emptyDraft,
       formatId: format?.id ?? "",
-      path: joinPath(startDir("export"), defaultName(device, deps.now(), extensionOfFormat(format) || "csv")),
+      path: joinPath(startDir("export"), defaultName(device, capturedAt ?? deps.now(), extensionOfFormat(format) || "csv")),
     };
   };
 

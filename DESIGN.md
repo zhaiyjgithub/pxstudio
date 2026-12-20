@@ -75,6 +75,13 @@ when its screen is built.
 | `MsgBox` "No Sample data!" | The panel's empty state: "Capture or open data to search it" with the controls disabled | The reason is visible before the user tries |
 | `zoom_to_search_pos`: zoom to about 5 samples per pixel when the view is zoomed far out, keep the zoom when it is already close, put the hit in the middle | The same rule, in the panel through `Session.setScaleOffset` (the shell reads `viewState`) | Behaviour kept |
 | A search cursor line and a hit marker drawn in the waveform | Not drawn (see open points) | Needs the waveform renderer to draw a marker; the view is centered on the hit instead |
+| Open dialog that is the system file chooser itself | The Open dialog keeps its path field and recent files; `Browse…` (outline `Button`, icon `folder-open`) next to the field asks the system's open dialog for the path and fills the field. Same layout as Save and Export. | The field stays the one place that shows what will open, and the flow matches Save and Export. |
+| Sample depth list is a 1-2-5 series of durations (`1 ms`, `10 ms`, ...) that is rebuilt whenever the sample rate changes | The list is a 1-2-5 series of sample counts (`1 K`, `2 K`, `5 K`, ...), the same for every rate. | The setting the core stores is a count. A count list does not change under the user when the rate changes, and needs no refresh on a rate event. The duration is still `count / rate`. |
+| A modal "Device Options" dialog with a form built from the driver's keys, opened from the toolbar | An "Options" group in the Device panel, always visible beside the channels. | Options are settings the user returns to while capturing and checking channels; a modal hides the traces and the panel. The core returns one plain list with a `kind` per option, so the UI renders a `Switch`, `Select` or `NumberInput` without knowing driver keys. |
+| Each key has its own widget class chosen by `SR_CONF_*` | One list of typed data (`Bool`, `Choice`, `Number`) with ranges, units and choices; the UI knows no keys. | New drivers or keys need no UI change. |
+| Options apply on a dialog Apply, and a failed set is silent | Each change is applied at once and a refusal shows as a toast through `act`. | Same behaviour as the sampling bar controls. |
+| `session.trigger` written by `TriggerDock::get_session`: an object shaped like the dock's widgets (`advTriggerMode`, `triggerPos`, `stageTriggerValue0<i>`, `serialTrigger*`) | The core writes its own `pxstudioTrigger` object under the same `session` entry: `{version: 1, logic: {enabled, position, mode, simple, stages[], serialStart, serialStop, serialClock, serialData, serialChannel, serialBits}}` or `{version: 1, dso: {position, source, slope, channel, margin, holdoff}}`, for the current work mode only | One shape (`LogicTriggerRaw` / `DsoTriggerRaw`) for the bridge, the model and the file. A different key means PXTOOL never misreads it, and PXStudio ignores PXTOOL's object. |
+| A file's trigger panel said "A file has no trigger." | "The trigger saved with this file, read-only." | A file now carries a trigger; the form shows it locked. |
 
 ## Design system (P3)
 
@@ -300,8 +307,8 @@ The window root sets `bg-background text-foreground`.
 
 ### Open points
 
-- The core does not list a device's sample depths. The depth Select offers 10 K, 100 K, 1 M, 10 M plus the device's current depth. When `SampleConfig` gets the device's own list (`SR_CONF_LIMIT_SAMPLES` choices), the presets go.
-- Device options from the driver's SR_CONF description (threshold, filters, clock edge, RLE, and so on) are not exposed by the core yet. They go in the Device panel when it is; that is a core change first.
+- Done (core gaps): the depth Select lists `SampleConfig.sampleDepths`, the device's own depths (see Core gaps below).
+- Done (core gaps): the Device panel's Options group edits the driver's SR_CONF options (`Session.deviceOptions`, `setDeviceOption`).
 - Channel colour is shown but not editable; the colour picker comes with the waveform lane headers.
 - A sample depth change emits no core event, so another JS realm (the test runner) sees it only after its next settled call. The app has one realm, so the UI is unaffected; the tests read the value back through a settled call.
 
@@ -454,13 +461,13 @@ PXTOOL reference: `pv/toolbars/filebar.cpp`, `mainwindow.cpp` (`on_load_file`, `
 | PXTOOL function | PXStudio status | Note |
 | --- | --- | --- |
 | File > Import > Import DSL Data (open `.dsl`) | done, redesigned | Open dialog and `App.openFile`; the file opens as a device. Decoders are restored by the core; `loadResults` is read and a toast names decoders that did not restore. |
-| Open dialog filter `*.dsl`, remembered folder | redesigned | Path field plus recent files; no native browse (needs core, request 1). |
+| Open dialog filter `*.dsl`, remembered folder | redesigned | Path field, recent files and a Browse button (`App.pickOpenPath`, core gaps). |
 | Open from the command line, double click, Finder "Open With" | done (system open) | `Application.on("openFiles")`. A file association needs a bundle setting in `nsh.json` (request 3). Command-line arguments of a first launch are not read. |
 | "Save captured data?" before opening a file after a hardware capture | done | Tracked in the UI: a capture started from the commands, or new data from elsewhere, until a save or an open. Asked only for hardware data, as PXTOOL. |
 | File > Export > Export DSL Data (save session) | done, redesigned | Save Data: native save dialog or typed path, `Session.save` with progress. Name: `<device>-<yymmdd-hhmmss>.dsl`. |
 | Save As (Ctrl+Shift+S) | redesigned | Same command as Save; there is no existing "current file" to overwrite. |
 | File > Export > Export Other Formats, per-format menu items | done, redesigned | Export dialog with a format select (formats the open device's work mode can write, from `App.exportFormats`), `Session.export`. |
-| Export default name `<device>-<mode>-<time>.<ext>`, last folder, last format | done | Name uses the work mode's short name; the last folder and last format are kept in `Storage`. Default format CSV. |
+| Export default name `<device>-<mode>-<time>.<ext>`, last folder, last format | done | Name uses libsigrok's acronym (`la`, `osc`, `daq`) and the capture's start time (parity decision B4); the last folder and last format are kept in `Storage`. Default format CSV. |
 | Overwrite confirmation | done | The native dialog confirms in Browse; a typed existing path asks for a second press ("Replace"). |
 | Save captured data before a capture starts or the app quits | not done | PXTOOL asks on quit and device switch too; only the open is covered here (quit needs `Application.on("quitRequest")` in the shell). |
 | Store progress dialog with percent and error message | redesigned | Progress card (bar and percent), error in the card and a toast. |
@@ -479,7 +486,7 @@ PXTOOL reference: `pv/toolbars/filebar.cpp`, `mainwindow.cpp` (`on_load_file`, `
 
 ### Open requests
 
-1. **A native Open dialog that returns a path.** `Picker.pickFiles` returns bytes. The Rust core
+1. Done (core gaps): `App.pickOpenPath`; the Open dialog has a Browse button. **A native Open dialog that returns a path.** `Picker.pickFiles` returns bytes. The Rust core
    (`ext/pxstudio-core`) can show one with `nsh_core::file_dialog::OpenDialog` or the platform's own; expose
    `App.pickOpenPath(filters)`. When it exists, the Open dialog gets a Browse button (the path logic in
    `names.ts` and `files.ts` is already independent of how the path is found).
@@ -592,7 +599,7 @@ The Trigger sidebar panel (`trigger` in `src/shell/panels.tsx`, icon `flag-trian
 - Core race (not fixed here, outside the bridge): on the demo, a Stop pressed right after a DSO Start (before the first frame) can leave libsigrok's collect thread running, and the capture never ends. It is not caused by the trigger; `tests/trigger.rs` and `Trigger.test.tsx` wait for the first frame before stopping. Worth a core issue: `SigSession::stop_capture` against a collect thread that is still starting.
 - Debug warnings: nsh-shadcn 0.1.3 `Tabs` logs "a signal was written in a component body" twice when it mounts (a window with only `<Tabs value="a">…</Tabs>` repeats it; `Slider` and the panel's own code log none). Same class as the known nsh/base Toolbar/DockArea/MenuBar warnings; worth adding to DESIGN.md's known issues.
 - Not seen in a real window: `nsh run` in this worktree fails to build (`nsh-testing 0.10.0` against `nsh-dev 0.10.1`, E0004 `TestStep::PressButton`, as in the Measure step). Light and dark look, and the Tabs/Slider motion, are to be checked in the main checkout after the merge; everything else is covered headless (`Trigger.test.tsx`).
-- Trigger settings are not part of the session file yet (parity row "needs core"). A bridge change: write `LogicTrigger`/`DsoTrigger` into the session JSON on save and apply it on open.
+- Done (core gaps): trigger settings are saved in the `.dsl` session entry and restored on open; a file's saved trigger shows read-only.
 
 ## Search (P5, step 7)
 
@@ -650,15 +657,155 @@ No number here changes at the sample rate; hit times are shown as text and never
 - Mixed patterns (an edge and a level together) search backwards with the level checked one sample before the edge's sample, as PXTOOL's core does; forwards it is checked at the edge's sample. The panel does not hide this; it matters only for patterns that mix both kinds.
 - Search runs for as long as one pass over the capture takes and cannot be cancelled (a large capture with a pattern that never matches). A cancel needs an interruptible `pattern_search`.
 
+## Core gaps (P5, step 8)
+
+Bridge additions: `App.pickOpenPath(options)`; `SampleConfig.sampleDepths` and `hardwareDepth` (RLE set on `setSampleLimit` past the hardware depth); `Session.deviceOptions` and `setDeviceOption(id, value)` (one plain list from `SR_CONF_DEVICE_OPTIONS`, a `kind` per option); trigger settings in the `.dsl` session entry.
+
+### Native Open dialog (item 1)
+
+### Item 1: native Open dialog that returns a path
+
+#### Motion inventory
+
+None. The `Browse…` button only changes the text of the path field. It adds no
+overlay, transition or animation, and reduced motion is unaffected.
+
+#### Redesigns
+
+| PXTOOL UI | Redesign | Reason |
+| --- | --- | --- |
+| Open dialog that is the system file chooser itself | The Open dialog keeps its path field and recent files; `Browse…` (outline `Button`, icon `folder-open`) next to the field asks the system's open dialog for the path and fills the field. Same layout as Save and Export. | The field stays the one place that shows what will open, and the flow matches Save and Export. |
+
+#### Parity
+
+| PXTOOL function | Status | Note |
+| --- | --- | --- |
+| Browse for a `.dsl` file to open | done | `App.pickOpenPath`, filter "PXStudio data" (`.dsl`), starts in the folder of the field or the last open folder. |
+| DESIGN.md Files "Open requests" 1 (core returns a path) | done | Rust only (`nsh_core pick_paths`), no C++. |
+
+#### Open points
+
+- The native dialog needs a window and a file chooser. Headless tests stub it through `FilesDeps.pickOpenPath` (the fixture answers from Storage `fake.open`). The real dialog was not shown in this run. On Linux without a file chooser portal it fails and the Open dialog shows the error in the field (`invalidState`).
+- Awaiting `pick_paths` inside a `#[module]` async fn compiles; whether it runs correctly in the real app needs a look in `nsh run`.
+
+#### Hardware
+
+None.
+
+### Sample depths and device options (items 2 and 3)
+
+### Item 2: the device's own sample depths
+#### Motion inventory
+None. The sample depth `Select` only changes its list of items; it adds no overlay, transition or animation beyond the existing `Select` popup.
+#### Redesigns
+| PXTOOL UI | Redesign | Reason |
+| --- | --- | --- |
+| Sample depth list is a 1-2-5 series of durations (`1 ms`, `10 ms`, ...) that is rebuilt whenever the sample rate changes | The list is a 1-2-5 series of sample counts (`1 K`, `2 K`, `5 K`, ...), the same for every rate. | The setting the core stores is a count. A count list does not change under the user when the rate changes, and needs no refresh on a rate event. The duration is still `count / rate`. |
+#### Parity
+| PXTOOL function | Status | Note |
+| --- | --- | --- |
+| Largest depth is `SR_CONF_HW_DEPTH`, else the current limit | done | `SampleConfig.hardwareDepth` (0 when the device does not say). The demo's protocol pattern reports none, so its list tops out at the current limit. |
+| 1-2-5 ladder, each aligned up to 1024 samples, stops below 1 K | done | `sample_depth_list` in `bridge.cpp`; ascending, no duplicates. |
+| Logic with RLE support: largest is `min(hw_depth * 1024, sw_depth)` | done, needs hardware | `SR_CONF_RLE_SUPPORT` is only on DSLogic devices. `sw_depth` is PXTOOL's 64-bit value (16 G samples logic, 100 M analog). |
+| `SR_CONF_RLE` set when the limit is past the hardware depth | done, needs hardware | `set_sample_limit` sets it only when the device supports RLE; other devices skip it. |
+| Stream mode: depth from the disk cache size | not done, needs hardware | Needs the disk cache settings and `SR_CONF_STREAM_BUFF`; the list uses the hardware depth. |
+| Oscilloscope "depth" is a timebase | not in this step | DSO lists `SR_CONF_MAX_DSO_SAMPLELIMITS` as the largest count. The time-per-division list belongs to the oscilloscope step. |
+| Depth not in the list (a loaded file) | done | `depthItems` adds the current limit so the `Select` shows the real value. |
+#### Open points
+- The RLE flag and stream-mode depth could not be exercised: the demo device has neither.
+### Item 3: device options from the driver's SR_CONF description
+#### Motion inventory
+None. The Options group lists rows in place (no overlay, transition or animation). Choice options use the existing `Select` popup; the number and bool rows change in place. Reduced motion changes nothing.
+#### Redesigns
+| PXTOOL UI | Redesign | Reason |
+| --- | --- | --- |
+| A modal "Device Options" dialog with a form built from the driver's keys, opened from the toolbar | An "Options" group in the Device panel, always visible beside the channels. | Options are settings the user returns to while capturing and checking channels; a modal hides the traces and the panel. The core returns one plain list with a `kind` per option, so the UI renders a `Switch`, `Select` or `NumberInput` without knowing driver keys. |
+| Each key has its own widget class chosen by `SR_CONF_*` | One list of typed data (`Bool`, `Choice`, `Number`) with ranges, units and choices; the UI knows no keys. | New drivers or keys need no UI change. |
+| Options apply on a dialog Apply, and a failed set is silent | Each change is applied at once and a refusal shows as a toast through `act`. | Same behaviour as the sampling bar controls. |
+#### Parity
+| PXTOOL function (`DeviceOptions` binding) | Status | Note |
+| --- | --- | --- |
+| `SR_CONF_VTH` (double, 0 to 5 V, step 0.1) | done | Demo has it (test affordance). |
+| `SR_CONF_CLOCK_EDGE`, `RLE`, `RLE_SUPPORT`, `CLOCK_TYPE`, `TRIGGER_OUT`, `INSTANT`, `PWM0_EN`, `PWM1_EN` (bool) | done | Demo has `CLOCK_EDGE` (test affordance); others need hardware. |
+| `SR_CONF_MAX_HEIGHT`, `MAX_HEIGHT_VALUE`, `BUFFERSIZE`, `ZERO`, `STREAM`, `TEST`, `STATUS` (choice from a GVariant list) | done | Demo has `MAX_HEIGHT`; others need hardware. A choice's id is the string itself, or the number in decimal. |
+| `OPERATION_MODE`, `BUFFER_OPTIONS`, `THRESHOLD`, `FILTER`, `EX_TRIGGER_MATCH` (choice from an `sr_list_item` list) | done, needs hardware | Ids are the item id as a decimal string. The code path has no demo coverage. |
+| `BANDWIDTH_LIMIT` (only while `SR_CONF_BANDWIDTH` is on) | done, needs hardware | |
+| `PWM0/1_FREQ` (0 to 1 MHz), `PWM0/1_DUTY` (0 to 100 %), `STREAM_BUFF` (1 to 128 GB), `CAPTURE_RATIO` (int, 0 to 100 %) | done, needs hardware | `CAPTURE_RATIO` is written in the device's own integer type. |
+| `SAMPLERATE`, `TIMEBASE`, `PROBE_*`, `TRIGGER_SOURCE` | not listed here | The sampling bar, the oscilloscope step and the trigger panel own them. |
+| `PATTERN_MODE` | not listed here | The Device panel keeps its "Demo pattern" Select. |
+| Option labels translated through `LangResource` | not done | Labels are the driver's English names; the i18n step can map them. |
+#### Open points
+- Option ids come from a table in `bridge.cpp` (`kOptSpecs`), because `sr_config_info` has no id string. Keys not in the table are skipped, not an error.
+- Choices from GVariant lists use the printed value as id and label; a list of tuples (such as timebase) would need its own label, which is why those keys stay with their owners.
+- An option is `locked` when the device is a file.
+
+### Trigger in session files (item 4)
+
+### Motion inventory
+
+None. A file's trigger fills the existing form in place; the lock message text changes, nothing animates.
+
+### Redesigns
+
+| PXTOOL UI | Redesign | Reason |
+| --- | --- | --- |
+| `session.trigger` written by `TriggerDock::get_session`: an object shaped like the dock's widgets (`advTriggerMode`, `triggerPos`, `stageTriggerValue0<i>`, `serialTrigger*`) | The core writes its own `pxstudioTrigger` object under the same `session` entry: `{version: 1, logic: {enabled, position, mode, simple, stages[], serialStart, serialStop, serialClock, serialData, serialChannel, serialBits}}` or `{version: 1, dso: {position, source, slope, channel, margin, holdoff}}`, for the current work mode only | One shape (`LogicTriggerRaw` / `DsoTriggerRaw`) for the bridge, the model and the file. A different key means PXTOOL never misreads it, and PXStudio ignores PXTOOL's object. |
+| A file's trigger panel said "A file has no trigger." | "The trigger saved with this file, read-only." | A file now carries a trigger; the form shows it locked. |
+
+### Parity
+
+| PXTOOL function | Status | Note |
+| --- | --- | --- |
+| Trigger settings saved with the file (`gen_config_json`) | done | `genSessionData` writes `pxstudioTrigger` (logic or DSO of the current mode). A file opened without a trigger writes none. A file opened with one writes it back. |
+| Trigger settings restored on open (`set_session`) | done | `open_file` reads the `session` entry and fills the bridge's copy. The same checks as `apply_logic_trigger` (position, symbols `01XRFC`, 1 to 16 stages, serial 1 to 16 bits); an invalid or missing object keeps the defaults without an error. Nothing is armed (a file has no trigger hardware). |
+| Reading a PXTOOL-written trigger | not done | PXTOOL's object is a different shape; a `.dsl` from PXTOOL opens with default trigger. |
+| Opening a device after a file | done | A file-loaded trigger is dropped; the device's trigger starts at the defaults again. |
+
+### Open points
+
+- DSO restore is covered by the code path, not by a test: the demo's DSO mode has no saved file in the tests. For a DSO file `Session.trigger()` still reads the values the device reports where it reports them, so those win over the saved ones.
+- PXTOOL files do not carry `pxstudioTrigger`, so they show the defaults.
+- Hardware: none needed.
+
+### Integration
+
+Cross-item notes for the p5-core-gaps branch (items 1 to 4 have their own
+NOTES.md in `src/features/files`, `src/features/capture` and
+`src/features/trigger`).
+
+### Known flaky test (not this branch's)
+
+`src/shell/Shell.test.tsx` "the application menu's shortcut starts a capture
+(Mod+R)" loses the first Mod+R pressed right after `setWorkMode("dso")`
+resolves: `toggleCapture` never runs although Start Capture shows enabled; a
+press about 50 ms later starts the capture. "the zoom actions drive the view"
+fails as its knock-on, because the demo is left in oscilloscope mode.
+
+- It also fails with every `src/` file at base 5a9aa64 (current Rust): the full
+  Shell file failed in 1 of 2 runs, and the Mod+R test failed run alone.
+- Likely cause, not confirmed in the nsh-testing source: the headless runner
+  picks the shortcut from an application menu the app has just replaced.
+- `src/shell/**` is outside this branch. Request to the orchestrator: fix the
+  test on nsh-build after the merge (wait for the mode to show, plus a frame,
+  before Mod+R), and check whether a real user can lose the same shortcut right
+  after a mode switch.
+
+### Integration run (iteration 1)
+
+`nsh check` clean; `nsh build` no warnings; `cmake --build core/build` ok;
+`ctest --test-dir core/build` 8/8; `cargo test` (ext/pxstudio-core) all
+binaries pass; `nsh test` 156 tests: 153 passed, 2 failed (the two above),
+1 skipped. No seam between the items was found.
+
 ## Parity decisions (P5)
 
 The full PXTOOL → PXStudio parity matrix (147 rows, behaviour differences B1–B11, gap classes and a suggested order) is `docs/parity-matrix.md`, rebuilt from both code bases at 5a9aa64. Decisions taken with the user on its behaviour differences:
 
 | Item | PXTOOL | Decision | Status |
 |---|---|---|---|
-| B4 file names | `<device>-<la/osc/daq>-<yyMMdd-hhmmss>` from libsigrok's lower-case acronyms and the capture's time (`storesession.cpp:2023-2100`) | Follow PXTOOL: lower-case `la`, `osc`, `daq`, and the capture's time, so existing files sort the same | To do (`src/features/files/names.ts`) |
+| B4 file names | `<device>-<la/osc/daq>-<yyMMdd-hhmmss>` from libsigrok's lower-case acronyms and the capture's time (`storesession.cpp:2023-2100`) | Follow PXTOOL: lower-case `la`, `osc`, `daq`, and the capture's time, so existing files sort the same | Done (`names.ts`; the time is the capture's start, as the bridge reports no trigger time) |
 | B5 shortcuts | F1 start, F2 stop, F3/F4 previous/next cursor, F5/F6 previous/next tab, F7 jump to zero, F8/F9/F10 zoom in/out/fit, Ctrl+H add cursor, Ctrl+G measure, Ctrl+F search, Delete removes the active cursor (`appconfig.h:149-168`) | Keep PXTOOL's meaning of F1–F10 and its other keys. Find Next / Find Previous move from F3 / Shift+F3 to ⌘G / ⇧⌘G (Ctrl elsewhere), the platform's find keys. PXStudio's own keys (⌘R, ⌘+/−/0, ⌘B, ⌘J, ⌥⌘1…5) stay as extra keys | To do, with the waveform-interaction batch |
-| B6 collect mode names | Single, Repetitive, Loop | Single, Repeat, Loop ("Rolling" described something else) | To do (`src/features/capture/options.ts`) |
+| B6 collect mode names | Single, Repetitive, Loop | Single, Repeat, Loop ("Rolling" described something else) | Done (`options.ts`) |
 | B3 repeat interval | 0.1 s on the demo device and in stream mode; asked otherwise | Match PXTOOL | To do, next bridge batch |
 | B7 time text | `+1.250us` | Keep PXStudio's `1.25 µs` (four significant digits, unit with a space): a deliberate redesign; copied numbers differ | Recorded |
 | B8 trackpad zoom | Each event zooms a full 1.5× step | Keep PXStudio's proportional zoom (one step per three lines or 100 points): smoother on a trackpad, the same per mouse notch | Recorded |
@@ -680,7 +827,7 @@ directions have their data ready:
 - Measurements are numbers with a kind (`Session.measurements`); cursors and the viewport are
   `ViewState` with methods (`zoom`, `showRegion`, `setScaleOffset`, cursor calls).
 
-Added in P5: `Session.setCollectMode`; `Session.updateDecoder`, `DecoderState.channels` and `.options`; `Session.trigger`, `setLogicTrigger`, `setDsoTrigger`, `CaptureStatus.triggerPhase` and the `TriggerChanged` event; `Session.search` and `searchAll`. Each is described in its feature's section above.
+Added in P5: `Session.setCollectMode`; `App.pickOpenPath`; `SampleConfig.sampleDepths`, `hardwareDepth`; `Session.deviceOptions`, `setDeviceOption`; `Session.updateDecoder`, `DecoderState.channels` and `.options`; `Session.trigger`, `setLogicTrigger`, `setDsoTrigger`, `CaptureStatus.triggerPhase` and the `TriggerChanged` event; `Session.search` and `searchAll`. Each is described in its feature's section above.
 
 ## Waveform (P4)
 

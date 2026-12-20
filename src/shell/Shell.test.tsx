@@ -54,12 +54,22 @@ test("the application menu's shortcut starts a capture (Mod+R)", async () => {
   await new Promise((r) => setTimeout(r, 500));
   // The oscilloscope demo keeps capturing until it is stopped, so the shortcut's effect can be seen.
   await session.setWorkMode("dso");
-  await app.keyboard.press("mod+r");
-  await app.waitUntil(() => status().state === "recording", { timeout: 20000 });
-  await app.waitFor("label:Stop Capture");
-  await app.keyboard.press("mod+r");
-  await app.waitUntil(() => status().state === "stopped", { timeout: 20000 });
-  await session.setWorkMode(mode);
+  try {
+    // The app hears the mode change through the core's events, after this realm does: a
+    // shortcut pressed before then starts a logic capture, which ends before "recording"
+    // can be seen. Wait until the app's own mode control says Oscilloscope.
+    await app.waitFor("Oscilloscope", { timeout: 10000 });
+    await app.waitUntil(() => app.accessibility("label:Start Capture")?.disabled === false, { timeout: 10000 });
+    await app.keyboard.press("mod+r");
+    await app.waitUntil(() => status().state === "recording", { timeout: 20000 });
+    await app.waitFor("label:Stop Capture");
+    await app.keyboard.press("mod+r");
+    await app.waitUntil(() => status().state === "stopped", { timeout: 20000 });
+  } finally {
+    // A failure must not leave the demo in oscilloscope mode for the next tests.
+    if (status().state === "recording") await session.stop();
+    await session.setWorkMode(mode);
+  }
 }, 180000);
 test("the zoom actions drive the view", async () => {
   const app = await shell();

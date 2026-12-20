@@ -54,9 +54,11 @@ export function stamp(d: Date): string {
   return `${two(d.getFullYear() % 100)}${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}`;
 }
 
-const modeNames: Record<WorkMode, string> = { logic: "LA", dso: "DSO", analog: "DAQ", unknown: "" };
+// libsigrok's mode acronyms, as PXTOOL writes them in file names (DESIGN.md, parity decision B4).
+const modeNames: Record<WorkMode, string> = { logic: "la", dso: "osc", analog: "daq", unknown: "" };
 
-/** `<device>-<mode>-<time>.<ext>`: the device's name with its spaces as dashes. */
+/** `<device>-<mode>-<time>.<ext>`: the device's name with its spaces as dashes, the mode's
+ * acronym (`la`, `osc`, `daq`) and the capture's time (the dialog's when there is none). */
 export function defaultName(device: Pick<CurrentDevice, "name" | "workMode"> | null | undefined, now: Date, ext: string): string {
   const name = (device?.name ?? "").trim().replace(/\s+/g, "-");
   const parts = [name || "capture", modeNames[device?.workMode ?? "unknown"], stamp(now)].filter(Boolean);

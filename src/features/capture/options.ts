@@ -32,7 +32,7 @@ export function modeItems(config: SampleConfig | undefined): SelectItem[] {
 export const collectTitles: Record<CollectMode, string> = {
   single: "Single",
   repeat: "Repeat",
-  loop: "Rolling",
+  loop: "Loop",
 };
 export const collectItems: SelectItem[] = (Object.keys(collectTitles) as CollectMode[]).map((m) => ({
   value: m,
