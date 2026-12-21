@@ -20,17 +20,18 @@ import {
   Progress,
   ScrollArea,
 } from "../../ui";
+import { t } from "../../i18n";
 import { act } from "../../store/act";
 import type { Core } from "../../store/core";
 import { DecoderEditor } from "./DecoderEditor";
 import { listedDecoder } from "./selection";
 import { type Draft, draftOf, initialDraft, missingRequired, plain, toSpec, total } from "./spec";
 function stateBadge(d: DecoderState) {
-  if (d.error) return { label: "Error", variant: "destructive" as const };
-  if (d.missingChannels) return { label: "Needs channel", variant: "outline" as const };
-  if (d.running) return { label: `Decoding ${Math.round(d.progress * 100)}%`, variant: "secondary" as const };
+  if (d.error) return { label: t("decoder.error"), variant: "destructive" as const };
+  if (d.missingChannels) return { label: t("decoder.needsChannel"), variant: "outline" as const };
+  if (d.running) return { label: t("decoder.decodingPercent", { percent: Math.round(d.progress * 100) }), variant: "secondary" as const };
   const n = total(d.rows);
-  return { label: `${n} annotation${n === 1 ? "" : "s"}`, variant: "secondary" as const };
+  return { label: t(n === 1 ? "decoder.annotationOne" : "decoder.annotationMany", { count: n }), variant: "secondary" as const };
 }
 function DecoderCard(props: { core: Core; state: DecoderState; info: DecoderInfo | undefined }) {
   const core = props.core;
@@ -72,15 +73,15 @@ function DecoderCard(props: { core: Core; state: DecoderState; info: DecoderInfo
         <Badge testID={`${scope()}:state`} label={stateBadge(props.state).label} variant={stateBadge(props.state).variant} />
         <IconButton
           icon="sliders-horizontal"
-          label={`Settings of ${plain(props.state.name)}`}
+          label={t("decoder.settingsOf", { name: plain(props.state.name) })}
           size="sm"
           disabled={!props.info}
           onPress={toggle}
         />
-        <IconButton icon="trash-2" label={`Remove ${plain(props.state.name)}`} size="sm" onPress={remove} />
+        <IconButton icon="trash-2" label={t("decoder.remove", { name: plain(props.state.name) })} size="sm" onPress={remove} />
       </View>
       <If when={props.state.running}>
-        <Progress value={props.state.progress * 100} accessibilityLabel={`Decoding ${plain(props.state.name)}`} />
+        <Progress value={props.state.progress * 100} accessibilityLabel={t("decoder.decoding", { name: plain(props.state.name) })} />
       </If>
       <If when={props.state.error}>
         {(error) => (
@@ -91,9 +92,7 @@ function DecoderCard(props: { core: Core; state: DecoderState; info: DecoderInfo
         )}
       </If>
       <If when={props.state.missingChannels && !open()}>
-        <Text class="text-xs text-warning" testID={`${scope()}:missing`}>
-          A required channel is not assigned, so it does not decode.
-        </Text>
+        <Text class="text-xs text-warning" testID={`${scope()}:missing`}>{t("decoder.missing")}</Text>
       </If>
       <If when={editing() ? props.info : undefined}>
         {(info) => (
@@ -111,7 +110,7 @@ function DecoderCard(props: { core: Core; state: DecoderState; info: DecoderInfo
             <View class="flex-row justify-end gap-2">
               <If when={open()}>
                 <Button
-                  label="Cancel"
+                  label={t("common.cancel")}
                   variant="ghost"
                   onPress={() => {
                     draft.set(null);
@@ -120,7 +119,7 @@ function DecoderCard(props: { core: Core; state: DecoderState; info: DecoderInfo
                 />
               </If>
               <Button
-                label="Apply"
+                label={t("decoder.apply")}
                 testID={`${scope()}:apply`}
                 disabled={missingRequired(info(), current()!).length > 0}
                 onPress={apply}
@@ -143,16 +142,16 @@ function NewDecoder(props: { core: Core; info: DecoderInfo; onDone: () => void }
     props.onDone();
   };
   return (
-    <View class="gap-3 rounded-md border border-ring p-2" testID="decoder:new" accessibilityLabel={`New ${props.info.name} decoder`}>
+    <View class="gap-3 rounded-md border border-ring p-2" testID="decoder:new" accessibilityLabel={t("decoder.newOf", { name: props.info.name })}>
       <View class="h-7 flex-row items-center">
         <Text class="text-sm font-medium">{plain(props.info.name)}</Text>
         <Text class="flex-1 text-xs text-muted-foreground line-clamp-1">{plain(props.info.longName)}</Text>
       </View>
       <DecoderEditor info={props.info} traces={core.traces()} scope="decoder:new" draft={draft()} onChange={draft.set} />
       <View class="flex-row justify-end gap-2">
-        <Button label="Cancel" variant="ghost" testID="decoder:new:cancel" onPress={props.onDone} />
+        <Button label={t("common.cancel")} variant="ghost" testID="decoder:new:cancel" onPress={props.onDone} />
         <Button
-          label="Add"
+          label={t("decoder.add")}
           testID="decoder:new:add"
           disabled={missingRequired(props.info, draft()).length > 0}
           onPress={add}
@@ -182,22 +181,22 @@ export function DecodersPanel(props: { core: Core }) {
             <DropdownMenuTrigger
               variant="outline"
               size="sm"
-              accessibilityLabel="Add decoder"
+              accessibilityLabel={t("decoder.addDecoder")}
               testID="decoder:add"
               role="button"
               class="h-7 px-2.5"
             >
               <Icon name="plus" size="sm" />
-              <Text class="text-sm">Add decoder</Text>
+              <Text class="text-sm">{t("decoder.addDecoder")}</Text>
             </DropdownMenuTrigger>
           }
         >
           <PopoverContent class="w-72 p-0">
             <Command
               autoFocus
-              accessibilityLabel="Decoder list"
-              placeholder="Search decoders"
-              empty="No decoder matches"
+              accessibilityLabel={t("decoder.list")}
+              placeholder={t("decoder.search")}
+              empty={t("decoder.noMatch")}
               items={items()}
               onSelect={({ id }) => {
                 popup.set(false);
@@ -207,7 +206,7 @@ export function DecodersPanel(props: { core: Core }) {
           </PopoverContent>
         </Popover>
         <Text class="flex-1 text-right text-xs tabular-nums text-muted-foreground">
-          {`${core.decoders().length} added`}
+          {t("decoder.added", { count: core.decoders().length })}
         </Text>
       </View>
       <ScrollArea class="flex-1">
@@ -221,8 +220,8 @@ export function DecodersPanel(props: { core: Core }) {
           <If when={core.decoders().length === 0 && !drafting()}>
             <Empty>
               <EmptyHeader>
-                <EmptyTitle title="No decoders" />
-                <EmptyDescription description="Add a decoder to read protocol data from the channels." />
+                <EmptyTitle title={t("decoder.none")} />
+                <EmptyDescription description={t("decoder.noneHelp")} />
               </EmptyHeader>
             </Empty>
           </If>

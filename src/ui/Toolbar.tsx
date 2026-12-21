@@ -17,6 +17,7 @@ import {
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "nsh-shadcn";
+import { t } from "../i18n";
 import { type ControlSize, controlHeight, controlIcon } from "./density";
 import { Icon } from "./Icon";
 import type { IconName } from "./icons";
@@ -180,7 +181,7 @@ export function Toolbar(props: ToolbarProps) {
               <DropdownMenuTrigger
                 variant="ghost"
                 size={size() === "sm" ? "icon-xs" : "icon-sm"}
-                accessibilityLabel="More"
+                accessibilityLabel={t("ui.more")}
                 // nsh-shadcn's trigger has no role of its own (see DESIGN.md).
                 role="button"
                 class={SQUARE[size()]}

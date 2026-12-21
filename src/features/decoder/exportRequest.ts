@@ -3,6 +3,7 @@
 // step. The popover registers while it is shown; a request made before then
 // (the command shows the panel first) waits for it.
 import type { DecoderState } from "pxstudio-core";
+import { t } from "../../i18n";
 import type { Core } from "../../store/core";
 import { filesOf } from "../files/files";
 import { listedDecoder } from "./selection";
@@ -31,9 +32,9 @@ export const listedOf = (core: Core): DecoderState | undefined =>
 /** Why the listed decoder's protocol list cannot be exported now, or `null` when it can. */
 export function exportBlockedReason(core: Core): string | null {
   const d = listedOf(core);
-  if (!d) return "No decoder";
-  if (d.running) return "The decoder is still decoding";
-  if (!d.rows.some((r) => r.count > 0)) return "No data to export";
-  if (filesOf(core).busy()) return "A file is being written";
+  if (!d) return t("protocol.noDecoder");
+  if (d.running) return t("protocol.stillDecoding");
+  if (!d.rows.some((r) => r.count > 0)) return t("protocol.noData");
+  if (filesOf(core).busy()) return t("protocol.fileBusy");
   return null;
 }

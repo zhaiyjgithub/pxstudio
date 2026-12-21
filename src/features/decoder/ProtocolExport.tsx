@@ -5,14 +5,15 @@
 import { cleanup, signal, Text, View } from "nsh";
 import type { DecoderState, ProtocolExportFormat } from "pxstudio-core";
 import { Button, Checkbox, DropdownMenuTrigger, Icon, Popover, PopoverContent, Select } from "../../ui";
+import { t } from "../../i18n";
 import type { Core } from "../../store/core";
 import { filesOf } from "../files/files";
 import { stamp } from "../files/names";
 import { registerExportOpen } from "./exportRequest";
 import { plain } from "./spec";
-const formats: { value: ProtocolExportFormat; title: string; extension: string; name: string }[] = [
-  { value: "csv", title: "Comma-separated values (.csv)", extension: "csv", name: "Comma-separated values" },
-  { value: "txt", title: "Text (.txt)", extension: "txt", name: "Text files" },
+const formats = (): { value: ProtocolExportFormat; title: string; extension: string; name: string }[] => [
+  { value: "csv", title: t("protocol.csvTitle"), extension: "csv", name: t("protocol.csvName") },
+  { value: "txt", title: t("protocol.txtTitle"), extension: "txt", name: t("protocol.txtName") },
 ];
 /** The rows to start with: `preferred` when it has annotations, else every row that has. */
 export function defaultRows(decoder: DecoderState, preferred: number | null): number[] {
@@ -36,7 +37,7 @@ export function ProtocolExport(props: { core: Core; decoder: DecoderState; prefe
   const listed = () => props.decoder.rows.filter((r) => r.count > 0);
   const off = () => props.decoder.running || listed().length === 0 || files.busy();
   const why = () =>
-    props.decoder.running ? "The decoder is still decoding" : listed().length === 0 ? "No data to export" : "A file is being written";
+    props.decoder.running ? t("protocol.stillDecoding") : listed().length === 0 ? t("protocol.noData") : t("protocol.fileBusy");
   const toggle = (index: number, on: boolean) => {
     const now = rows();
     const next = on ? [...now, index] : now.filter((r) => r !== index);
@@ -45,12 +46,12 @@ export function ProtocolExport(props: { core: Core; decoder: DecoderState; prefe
   const run = () => {
     const session = core.session();
     if (!session) return;
-    const f = formats.find((x) => x.value === format())!;
+    const f = formats().find((x) => x.value === format())!;
     const instanceId = props.decoder.instanceId;
     const list = rows();
     open.set(false);
     void files.writeExternal({
-      title: "Export Protocol List",
+      title: t("protocol.exportTitle"),
       name: protocolFileName(files.capturedAt(), f.extension),
       filter: { name: f.name, extension: f.extension },
       dir: "protocol",
@@ -62,12 +63,12 @@ export function ProtocolExport(props: { core: Core; decoder: DecoderState; prefe
       when={!off()}
       else={
         <Button
-          label="Export"
+          label={t("protocol.export")}
           icon="download"
           variant="outline"
           size="sm"
           disabled
-          accessibilityLabel={`Export protocol list: ${why()}`}
+          accessibilityLabel={t("protocol.exportWhy", { reason: why() })}
           testID="protocol:export"
         />
       }
@@ -80,24 +81,24 @@ export function ProtocolExport(props: { core: Core; decoder: DecoderState; prefe
           <DropdownMenuTrigger
             variant="outline"
             size="sm"
-            accessibilityLabel="Export protocol list"
+            accessibilityLabel={t("protocol.exportList")}
             testID="protocol:export"
             role="button"
             class="h-7 px-2.5"
           >
             <Icon name="download" size="sm" />
-            <Text class="text-sm">Export</Text>
+            <Text class="text-sm">{t("protocol.export")}</Text>
           </DropdownMenuTrigger>
         }
       >
         <PopoverContent class="w-80 gap-3">
-          <Text class="text-sm font-medium">Export protocol list</Text>
+          <Text class="text-sm font-medium">{t("protocol.exportList")}</Text>
           <View class="gap-1" testID="protocol:export-rows">
             <Each of={listed()} key={(r) => r.index}>
               {(r) => (
                 <View class="h-7 flex-row items-center gap-2">
                   <Checkbox
-                    accessibilityLabel={`Export row ${plain(r().title)}`}
+                    accessibilityLabel={t("protocol.exportRow", { name: plain(r().title) })}
                     checked={rows().includes(r().index)}
                     onCheckedChange={({ checked }) => toggle(r().index, checked)}
                   />
@@ -108,17 +109,17 @@ export function ProtocolExport(props: { core: Core; decoder: DecoderState; prefe
             </Each>
           </View>
           <Select
-            accessibilityLabel="Protocol export format"
+            accessibilityLabel={t("protocol.exportFormat")}
             testID="protocol:export-format"
             class="w-full"
-            items={formats.map((f) => ({ value: f.value, title: f.title }))}
+            items={formats().map((f) => ({ value: f.value, title: f.title }))}
             value={format()}
             onValueChange={({ value }) => value && format.set(value as ProtocolExportFormat)}
           />
           <View class="flex-row justify-end gap-2">
-            <Button label="Cancel" variant="outline" size="sm" onPress={() => open.set(false)} />
+            <Button label={t("common.cancel")} variant="outline" size="sm" onPress={() => open.set(false)} />
             <Button
-              label="Export…"
+              label={t("protocol.exportEllipsis")}
               icon="download"
               size="sm"
               testID="protocol:export-run"

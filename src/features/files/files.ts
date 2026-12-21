@@ -10,6 +10,7 @@ import { Application, pickSavePath, type PickSavePathOptions } from "nsh/desktop
 import { exists } from "fs/promises";
 import { homedir } from "os";
 import { App, type CurrentDevice, type ExportFormat, type ExportOption, type PickOpenPathOptions } from "pxstudio-core";
+import { t } from "../../i18n";
 import { act, messageOf } from "../../store/act";
 import type { Core } from "../../store/core";
 import { toast } from "../../ui";
@@ -372,7 +373,7 @@ export function createFiles(core: Core, deps: FilesDeps): Files {
       try {
         picked = await deps.pickSavePath({
           title: request.title,
-          buttonLabel: "Export",
+          buttonLabel: t("files.export"),
           fileName: request.name,
           directory: startDir(request.dir) || undefined,
           filters: [{ name: request.filter.name, extensions: [request.filter.extension] }],
@@ -393,10 +394,10 @@ export function createFiles(core: Core, deps: FilesDeps): Files {
     browseOpen: async () => {
       try {
         const picked = await deps.pickOpenPath({
-          title: "Open File",
-          buttonLabel: "Open",
+          title: t("files.openTitle"),
+          buttonLabel: t("files.open"),
           directory: dirName(openText()) || startDir("open") || undefined,
-          filters: [{ name: "PXStudio data", extensions: [dslExtension] }],
+          filters: [{ name: t("files.dataFilter"), extensions: [dslExtension] }],
         });
         if (picked) {
           openText.set(picked);
@@ -412,12 +413,12 @@ export function createFiles(core: Core, deps: FilesDeps): Files {
       const format = formats().find((f) => f.id === d.formatId);
       try {
         const picked = await deps.pickSavePath({
-          title: save ? "Save Data" : "Export Data",
-          buttonLabel: save ? "Save" : "Export",
+          title: save ? t("files.saveTitle") : t("files.exportTitle"),
+          buttonLabel: save ? t("files.save") : t("files.export"),
           fileName: baseName(d.path) || undefined,
           directory: dirName(d.path) || startDir("export") || undefined,
           filters: save
-            ? [{ name: "PXStudio data", extensions: [dslExtension] }]
+            ? [{ name: t("files.dataFilter"), extensions: [dslExtension] }]
             : format
               ? [{ name: format.description, extensions: format.extensions }]
               : undefined,
@@ -436,7 +437,7 @@ export function createFiles(core: Core, deps: FilesDeps): Files {
       if (!session) return false;
       let path = d.path.trim();
       if (!path || path.endsWith("/") || path.endsWith("\\")) {
-        draft.set({ ...d, error: "Choose where to write the file." });
+        draft.set({ ...d, error: t("files.chooseWhere") });
         return false;
       }
       let format: ExportFormat | undefined;
@@ -445,7 +446,7 @@ export function createFiles(core: Core, deps: FilesDeps): Files {
       } else {
         format = formats().find((f) => f.id === d.formatId);
         if (!format) {
-          draft.set({ ...d, error: "Choose a format." });
+          draft.set({ ...d, error: t("files.chooseFormat") });
           return false;
         }
         path = withExtension(path, extensionOfFormat(format));
@@ -518,15 +519,15 @@ export function createFiles(core: Core, deps: FilesDeps): Files {
       const results = await session.loadResults();
       const skipped = results.filter((r) => r.instanceId == null || r.error);
       if (skipped.length > 0) {
-        toast.warning(`Opened ${baseName(path)}; ${skipped.length} of ${results.length} decoders were not restored`, {
-          description: skipped.map((r) => `${r.savedId}: ${r.error ?? "skipped"}`).join(", "),
+        toast.warning(t("files.openedPartly", { name: baseName(path), skipped: skipped.length, total: results.length }), {
+          description: skipped.map((r) => `${r.savedId}: ${r.error ?? t("files.skipped")}`).join(", "),
         });
       } else {
-        toast.success(`Opened ${baseName(path)}`);
+        toast.success(t("files.opened", { name: baseName(path) }));
       }
       return true;
     } catch (e) {
-      return fail(`Could not open ${baseName(path)}: ${messageOf(e)}`);
+      return fail(t("files.openFailed", { name: baseName(path), reason: messageOf(e) }));
     } finally {
       opening.set(false);
     }
@@ -544,7 +545,7 @@ export function createFiles(core: Core, deps: FilesDeps): Files {
         if (t?.state === "running") task.set({ ...t, progress });
       });
       task.set({ kind, path, name, progress: 1, state: "done", error: null });
-      toast.success(kind === "save" ? `Saved ${name}` : `Exported ${name}`);
+      toast.success(kind === "save" ? t("files.saved", { name }) : t("files.exported", { name }));
       // A success clears itself; a failure stays until it is dismissed.
       hide = setTimeout(() => {
         if (task()?.state === "done") task.set(null);
@@ -554,12 +555,12 @@ export function createFiles(core: Core, deps: FilesDeps): Files {
       // A stop the user asked for is not a failure: no error card, a plain note.
       if ((e as { code?: string } | null)?.code === "cancelled") {
         task.set(null);
-        toast.info(kind === "save" ? "Save cancelled" : "Export cancelled");
+        toast.info(kind === "save" ? t("files.saveCancelled") : t("files.exportCancelled"));
         return false;
       }
       const error = messageOf(e);
       task.set({ kind, path, name, progress: task()?.progress ?? 0, state: "failed", error });
-      toast.error(`${kind === "save" ? "Could not save" : "Could not export"} ${name}`, { description: error });
+      toast.error(kind === "save" ? t("files.saveFailed", { name }) : t("files.exportFailed", { name }), { description: error });
       return false;
     }
   }

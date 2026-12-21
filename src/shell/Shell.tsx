@@ -17,6 +17,7 @@ import {
   toast,
   type ToolbarAction,
 } from "../ui";
+import { t } from "../i18n";
 import { CaptureControls } from "../features/capture/CaptureControls";
 import { FilesHost } from "../features/files/FilesHost";
 import { AboutHost } from "../features/about/AboutHost";
@@ -140,21 +141,21 @@ function ShellBody(props: { core: Core; prefs: Prefs }) {
     <View class="flex-1">
       <ShellTitleBar core={core} commands={commands} />
       <Toolbar
-        label="Capture"
+        label={t("toolbar.capture")}
         class="h-10 shrink-0 border-b border-border px-2"
         groups={[
-          { id: "capture", label: "Capture", priority: 3, actions: [toolbarAction(commands["capture.toggle"])] },
-          { id: "sampling", label: "Sampling", content: () => <CaptureControls core={core} /> },
+          { id: "capture", label: t("toolbar.capture"), priority: 3, actions: [toolbarAction(commands["capture.toggle"])] },
+          { id: "sampling", label: t("toolbar.sampling"), content: () => <CaptureControls core={core} /> },
           {
             // PXTOOL's FileBar; the first group to collapse into More.
             id: "file",
-            label: "File",
+            label: t("menu.file"),
             priority: 0,
             actions: ["file.open", "file.save", "file.export"].map((id) => toolbarAction(commands[id])),
           },
           {
             id: "view",
-            label: "View",
+            label: t("menu.view"),
             priority: 1,
             actions: ["view.zoomOut", "view.zoomIn", "view.fit"].map((id) => toolbarAction(commands[id])),
           },
@@ -163,7 +164,7 @@ function ShellBody(props: { core: Core; prefs: Prefs }) {
       <View class="flex-1 flex-row">
         <Split
           class="flex-1"
-          handleLabel="Resize sidebar"
+          handleLabel={t("shell.resizeSidebar")}
           onResize={(e) => {
             // The sidebar is the last visible panel.
             const w = e.sizes[e.sizes.length - 1];
@@ -208,7 +209,7 @@ function ShellBody(props: { core: Core; prefs: Prefs }) {
           </SplitPanel>
         </Split>
         <ActivityBar
-          label="Sidebar panels"
+          label={t("shell.sidebarPanels")}
           testID="activity-bar"
           items={sidebarSpecs.map((p) => ({
             id: p.id,

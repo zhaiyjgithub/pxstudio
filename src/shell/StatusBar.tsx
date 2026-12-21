@@ -1,6 +1,7 @@
 // The status bar: what the capture is doing, how much data there is, and
 // the device. Numbers that change while capturing are never animated.
 import { Text, View } from "nsh";
+import { t } from "../i18n";
 import type { Core } from "../store/core";
 import { MeasureReadout } from "../features/measure/MeasureReadout";
 import { phaseLabel } from "../features/trigger/TriggerPanel";
@@ -13,7 +14,7 @@ export function StatusBar(props: { core: Core }) {
   return (
     <View
       testID="status-bar"
-      accessibilityLabel="Status"
+      accessibilityLabel={t("status.label")}
       class="h-6 shrink-0 flex-row items-center gap-4 border-t border-border bg-background px-3"
     >
       <View class="flex-row items-center gap-1.5">
@@ -41,7 +42,7 @@ export function StatusBar(props: { core: Core }) {
         </If>
       </View>
       <Text class="text-xs tabular-nums text-muted-foreground">
-        {`${formatCount(status()?.samples ?? 0)} samples`}
+        {t("status.samples", { count: formatCount(status()?.samples ?? 0) })}
       </Text>
       <If when={(status()?.sampleRate ?? 0) > 0}>
         <Text class="text-xs tabular-nums text-muted-foreground">{formatRate(status()?.sampleRate ?? 0)}</Text>
@@ -49,8 +50,8 @@ export function StatusBar(props: { core: Core }) {
       {/* Cursor delta and pulse measurements, readable with the Measure panel closed. */}
       <MeasureReadout core={core} />
       <View class="flex-1" />
-      <Text class="text-xs text-muted-foreground">{`${enabled()} channels`}</Text>
-      <Text class="text-xs text-muted-foreground">{core.device()?.name ?? "No device"}</Text>
+      <Text class="text-xs text-muted-foreground">{t("status.channels", { count: enabled() })}</Text>
+      <Text class="text-xs text-muted-foreground">{core.device()?.name ?? t("status.noDevice")}</Text>
     </View>
   );
 }

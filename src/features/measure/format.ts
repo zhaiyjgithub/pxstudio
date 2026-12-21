@@ -1,6 +1,7 @@
 // Times, frequencies and measurements as the Measure panel and the readout
 // show them, from the core's numbers (seconds, Hz, %).
 import type { Cursor, Measurement, MeasurementKind } from "pxstudio-core";
+import { t } from "../../i18n";
 import { formatRate } from "../../shell/format";
 /** What a value is shown as when it could not be measured. */
 export const none = "—";
@@ -22,7 +23,7 @@ export function formatTime(seconds: number): string {
 }
 /** A time at `sample`, or the sample count when the capture has no rate. */
 export function formatAt(sample: number, rate: number): string {
-  return rate > 0 ? formatTime(sample / rate) : `${Math.round(sample)} samples`;
+  return rate > 0 ? formatTime(sample / rate) : t("measure.samples", { count: Math.round(sample) });
 }
 /** A measurement with its unit; "—" when it could not be measured. */
 export function formatMeasurement(m: Measurement): string {
@@ -39,10 +40,18 @@ export function formatMeasurement(m: Measurement): string {
   }
 }
 export const measurementLabel: Partial<Record<MeasurementKind, string>> = {
-  width: "Width",
-  period: "Period",
-  frequency: "Frequency",
-  duty: "Duty",
+  get width() {
+    return t("measure.width");
+  },
+  get period() {
+    return t("measure.period");
+  },
+  get frequency() {
+    return t("measure.frequency");
+  },
+  get duty() {
+    return t("measure.duty");
+  },
 };
 /** The four pulse measurements in reading order; a missing one is invalid. */
 export function pulseRows(ms: readonly Measurement[]): { kind: MeasurementKind; label: string; text: string }[] {
@@ -88,7 +97,7 @@ export function cursorDeltas(cursors: readonly Cursor[], rate: number): CursorDe
 /** `Δ 80 µs` and `12.5 kHz`, or the sample distance without a rate. */
 export function deltaText(d: CursorDelta): { time: string; frequency: string } {
   return {
-    time: d.seconds === null ? `${Math.round(d.samples)} samples` : formatTime(d.seconds),
+    time: d.seconds === null ? t("measure.samples", { count: Math.round(d.samples) }) : formatTime(d.seconds),
     frequency: d.hz === null ? none : formatRate(d.hz),
   };
 }

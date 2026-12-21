@@ -6,6 +6,7 @@
 import { signal, Text, View } from "nsh";
 import type { CollectMode, WorkMode } from "pxstudio-core";
 import { Select } from "../../ui";
+import { t } from "../../i18n";
 import { act } from "../../store/act";
 import type { Core } from "../../store/core";
 import { formatRate } from "../../shell/format";
@@ -45,7 +46,7 @@ export function CaptureControls(props: { core: Core }) {
     <View class="flex-row items-center gap-1">
       <If when={modes().length > 1}>
         <Select
-          accessibilityLabel="Work mode"
+          accessibilityLabel={t("capture.workMode")}
           testID="capture:mode"
           class="w-36"
           items={modes()}
@@ -58,7 +59,7 @@ export function CaptureControls(props: { core: Core }) {
         when={dso()}
         else={
         <Select
-          accessibilityLabel="Sample rate"
+          accessibilityLabel={t("capture.sampleRate")}
           testID="capture:rate"
           class="w-24"
           items={rateItems(core.sampleConfig())}
@@ -69,7 +70,7 @@ export function CaptureControls(props: { core: Core }) {
         }
       >
         <Select
-          accessibilityLabel="Time per division"
+          accessibilityLabel={t("capture.timePerDivision")}
           testID="capture:timebase"
           class="w-28"
           items={timebaseItems(core.sampleConfig())}
@@ -82,7 +83,7 @@ export function CaptureControls(props: { core: Core }) {
         </Text>
       </If>
       <Select
-        accessibilityLabel="Sample depth"
+        accessibilityLabel={t("capture.sampleDepth")}
         testID="capture:depth"
         class="w-24"
         items={depthItems(core.sampleConfig())}
@@ -91,10 +92,10 @@ export function CaptureControls(props: { core: Core }) {
         onValueChange={({ value }) => value && act(core.session()?.setSampleLimit(Number(value)))}
       />
       <Select
-        accessibilityLabel="Capture mode"
+        accessibilityLabel={t("capture.mode")}
         testID="capture:collect"
         class="w-24"
-        items={collectItems}
+        items={collectItems()}
         value={core.sampleConfig()?.collectMode}
         disabled={locked()}
         onValueChange={({ value }) => value && chooseCollect(value as CollectMode)}

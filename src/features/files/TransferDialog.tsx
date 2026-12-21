@@ -20,6 +20,7 @@ import {
 import { View } from "nsh";
 import type { Core } from "../../store/core";
 import { ExportOptionsFields } from "./ExportOptionsFields";
+import { t } from "../../i18n";
 import type { Files } from "./files";
 
 export function TransferDialog(props: { core: Core; files: Files; kind: "save" | "export" }) {
@@ -35,20 +36,20 @@ export function TransferDialog(props: { core: Core; files: Files; kind: "save" |
     >
       <DialogContent>
         <DialogHeader>
-          <DialogTitle text={save ? "Save Data" : "Export Data"} />
+          <DialogTitle text={save ? t("files.saveTitle") : t("files.exportTitle")} />
           <DialogDescription
             text={
               save
-                ? "Saves the capture and its decoders as a PXStudio data file (.dsl)."
-                : "Writes the captured data in a format other tools read."
+                ? t("files.saveDescription")
+                : t("files.exportDescription")
             }
           />
         </DialogHeader>
         <If when={!save}>
           <Field>
-            <FieldLabel label="Format" />
+            <FieldLabel label={t("files.format")} />
             <Select
-              accessibilityLabel="Export format"
+              accessibilityLabel={t("files.exportFormat")}
               testID="files:format"
               class="w-full"
               items={files.formats().map((f) => ({ value: f.id, title: `${f.description} (${f.extensions.join(", ")})` }))}
@@ -61,28 +62,28 @@ export function TransferDialog(props: { core: Core; files: Files; kind: "save" |
           <ExportOptionsFields core={props.core} files={files} format={files.formats().find((f) => f.id === draft().formatId)} />
         </If>
         <Field invalid={draft().error !== null}>
-          <FieldLabel label="Save to" />
+          <FieldLabel label={t("files.saveTo")} />
           <View class="flex-row items-center gap-2">
             <Input
               class="flex-1"
-              accessibilityLabel="Destination path"
+              accessibilityLabel={t("files.destination")}
               testID="files:path"
               value={draft().path}
               invalid={draft().error !== null}
               onChange={({ value }) => files.setPath(value)}
               onSubmit={() => void files.submit()}
             />
-            <Button variant="outline" icon="folder-open" label="Browse…" onPress={() => void files.browse()} />
+            <Button variant="outline" icon="folder-open" label={t("files.browse")} onPress={() => void files.browse()} />
           </View>
           <If when={draft().error}>{(message) => <FieldError errors={[message()]} />}</If>
           <If when={draft().error === null}>
-            <FieldDescription label="Pick a folder and name with Browse, or type the path." />
+            <FieldDescription label={t("files.browseHelp")} />
           </If>
         </Field>
         <DialogFooter>
-          <Button variant="outline" label="Cancel" onPress={files.closeDialog} />
+          <Button variant="outline" label={t("common.cancel")} onPress={files.closeDialog} />
           <Button
-            label={draft().replace && draft().error !== null ? "Replace" : save ? "Save" : "Export"}
+            label={draft().replace && draft().error !== null ? t("files.replace") : save ? t("files.save") : t("files.export")}
             icon={save ? "save" : "download"}
             disabled={draft().path.trim() === "" || (!save && (draft().formatId === "" || files.exportError() !== null))}
             onPress={() => void files.submit()}

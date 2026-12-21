@@ -14,6 +14,7 @@ import {
   FieldDescription,
   Separator,
 } from "../../ui";
+import { t } from "../../i18n";
 import type { About } from "./about";
 import { copying } from "./copying";
 export const links = {
@@ -38,7 +39,7 @@ function Link(props: { about: About; url: string; label?: string }) {
       size="sm"
       class="h-auto px-0"
       label={props.label ?? props.url}
-      accessibilityLabel={`Open ${props.label ?? props.url}`}
+      accessibilityLabel={t("about.open", { name: props.label ?? props.url })}
       onPress={() => props.about.deps.openLink(props.url)}
     />
   );
@@ -55,59 +56,52 @@ export function AboutDialog(props: { about: About }) {
     >
       <DialogContent>
         <DialogHeader>
-          <DialogTitle text={`About ${info().name}`} />
-          <DialogDescription text="Logic analyzer and oscilloscope software." />
+          <DialogTitle text={t("about.title", { name: info().name })} />
+          <DialogDescription text={t("about.tagline")} />
         </DialogHeader>
         <Scroll class="h-72" contentClass="gap-3 pr-3">
-            <Row name="Version">
+            <Row name={t("about.version")}>
               <Text class="text-sm">{info().version}</Text>
               <If when={info().build !== ""}>
-                <Text class="pl-1 text-sm text-muted-foreground">{`(build ${info().build})`}</Text>
+                <Text class="pl-1 text-sm text-muted-foreground">{t("about.build", { build: info().build })}</Text>
               </If>
               <If when={info().development}>
-                <Badge label="Development" variant="secondary" class="ml-2" />
+                <Badge label={t("about.development")} variant="secondary" class="ml-2" />
               </If>
             </Row>
-            <Row name="System">
+            <Row name={t("about.system")}>
               <Text class="text-sm">{about.deps.system()}</Text>
             </Row>
-            <Row name="Website">
+            <Row name={t("about.website")}>
               <Link about={about} url={links.website} />
             </Row>
             <Row name="GitHub">
               <Link about={about} url={links.github} />
             </Row>
-            <Row name="Copyright">
-              <Text class="flex-1 text-sm">© DreamSourceLab. All rights reserved.</Text>
+            <Row name={t("about.copyright")}>
+              <Text class="flex-1 text-sm">{t("about.rights")}</Text>
             </Row>
             <Separator />
-            <Text class="text-sm font-medium">Special thanks</Text>
+            <Text class="text-sm font-medium">{t("about.thanks")}</Text>
             <View class="items-start">
-              <Link about={about} url={links.kickstarter} label="All backers on Kickstarter" />
-              <Link about={about} url={links.sigrok} label="All members of the sigrok project" />
-              <Text class="text-sm">All contributors of all open-source projects</Text>
+              <Link about={about} url={links.kickstarter} label={t("about.backers")} />
+              <Link about={about} url={links.sigrok} label={t("about.sigrok")} />
+              <Text class="text-sm">{t("about.contributors")}</Text>
             </View>
             <Separator />
-            <Text class="text-sm font-medium">License</Text>
-            <Text class="text-sm">
-              PXStudio is free software: you can redistribute it and modify it under the terms of the GNU General
-              Public License as published by the Free Software Foundation, either version 3 of the License, or (at
-              your option) any later version.
-            </Text>
-            <Text class="text-sm">
-              It is distributed in the hope that it will be useful, but without any warranty; without even the
-              implied warranty of merchantability or fitness for a particular purpose. The full text follows.
-            </Text>
+            <Text class="text-sm font-medium">{t("about.license")}</Text>
+            <Text class="text-sm">{t("about.licenseNotice")}</Text>
+            <Text class="text-sm">{t("about.warranty")}</Text>
             <View class="items-start">
-              <Link about={about} url={links.gpl} label="GNU General Public License, version 3" />
+              <Link about={about} url={links.gpl} label={t("about.gpl")} />
             </View>
-            <Scroll class="h-48 rounded-md border border-border p-2" contentClass="pr-2" accessibilityLabel="License text">
+            <Scroll class="h-48 rounded-md border border-border p-2" contentClass="pr-2" accessibilityLabel={t("about.licenseText")}>
               <Text class="text-xs">{copying}</Text>
             </Scroll>
-            <FieldDescription label="Built on libsigrok and libsigrokdecode (GPL), NSH, nsh-shadcn (MIT) and Lucide icons (ISC)." />
+            <FieldDescription label={t("about.builtOn")} />
         </Scroll>
         <DialogFooter>
-          <Button label="Done" onPress={about.close} />
+          <Button label={t("common.done")} onPress={about.close} />
         </DialogFooter>
       </DialogContent>
     </Dialog>

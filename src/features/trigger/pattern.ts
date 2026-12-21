@@ -1,16 +1,17 @@
 // Trigger patterns as the core takes them: one symbol per channel, channel 0
 // first. `0` low, `1` high, `X` any, `R` rising, `F` falling, `C` either edge.
 
+import { t } from "../../i18n";
 export type Condition = "X" | "0" | "1" | "R" | "F" | "C";
 
 /** The conditions, in the order the channel list offers them. */
-export const conditions: { value: Condition; title: string }[] = [
-  { value: "X", title: "Any" },
-  { value: "0", title: "Low" },
-  { value: "1", title: "High" },
-  { value: "R", title: "Rising" },
-  { value: "F", title: "Falling" },
-  { value: "C", title: "Either edge" },
+export const conditions = (): { value: Condition; title: string }[] => [
+  { value: "X", title: t("trigger.any") },
+  { value: "0", title: t("trigger.low") },
+  { value: "1", title: t("trigger.high") },
+  { value: "R", title: t("trigger.rising") },
+  { value: "F", title: t("trigger.falling") },
+  { value: "C", title: t("trigger.either") },
 ];
 
 /** A pattern of `n` channels with no condition. */
@@ -41,8 +42,8 @@ const pad = (pattern: string, n: number) => (pattern.toUpperCase() + anyPattern(
  */
 export function parsePattern(text: string, n: number): { pattern: string } | { error: string } {
   const symbols = text.replace(/\s+/g, "").toUpperCase();
-  if (!/^[01XRFC]*$/.test(symbols)) return { error: "Use 0, 1, X, R, F or C, one per channel." };
-  if (symbols.length > n) return { error: `At most ${n} symbols, one per channel.` };
+  if (!/^[01XRFC]*$/.test(symbols)) return { error: t("trigger.badSymbols") };
+  if (symbols.length > n) return { error: t("trigger.tooLong", { count: n }) };
   return { pattern: pad(symbols, n) };
 }
 

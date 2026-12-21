@@ -2,6 +2,7 @@
 // The field keeps what the user typed; a valid pattern (shorter ones padded
 // with `X`) is applied at once, an invalid one shows why and is not applied.
 import { linkedSignal, Text, View } from "nsh";
+import { t } from "../../i18n";
 import { Field, FieldError, FieldLabel, Input } from "../../ui";
 import { parsePattern, showPattern } from "./pattern";
 
@@ -62,8 +63,8 @@ export function PatternField(props: PatternFieldProps) {
 export function PatternLegend() {
   return (
     <View class="gap-0.5">
-      <Text class="text-xs text-muted-foreground">Channel 0 first, one symbol per channel.</Text>
-      <Text class="text-xs text-muted-foreground">0 low · 1 high · X any · R rising · F falling · C either edge</Text>
+      <Text class="text-xs text-muted-foreground">{t("trigger.legendOrder")}</Text>
+      <Text class="text-xs text-muted-foreground">{t("trigger.legendSymbols")}</Text>
     </View>
   );
 }

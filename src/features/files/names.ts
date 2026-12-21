@@ -1,5 +1,6 @@
 // File names and paths: the pure part of the files feature. Nothing here
 // touches the core or the disk, so the tests drive it directly.
+import { t } from "../../i18n";
 import type { CurrentDevice, ExportFormat, WorkMode } from "pxstudio-core";
 
 /** The `.dsl` extension the core's own data files carry. */
@@ -88,8 +89,8 @@ export function initialFormat(formats: ExportFormat[], last: string | null): Exp
 
 /** What the open dialog accepts: a data file. */
 export function checkOpenPath(path: string): string | null {
-  if (!path.trim()) return "Enter the path of a .dsl file.";
-  if (extensionOf(path.trim()) !== dslExtension) return "Only .dsl data files open here.";
+  if (!path.trim()) return t("files.enterPath");
+  if (extensionOf(path.trim()) !== dslExtension) return t("files.onlyDsl");
   return null;
 }
 

@@ -4,6 +4,7 @@
 // One controller per core (`settingsOf`), made by whichever of the commands
 // and the host asks first.
 import { keymap, platform, signal, Storage, type Accessor } from "nsh";
+import { t } from "../../i18n";
 import type { Core } from "../../store/core";
 export const storageKey = "pxstudio.settings.v1";
 /** A command's keys the user set; `""` is "no shortcut". Absent: the default. */
@@ -42,13 +43,13 @@ export function checkShortcut(text: string, taken: string[], os: string = platfo
   try {
     keymap.label(keys);
   } catch {
-    return { error: `"${text.trim()}" is not a keystroke. Write it like mod+shift+k, f5 or alt+enter.` };
+    return { error: t("settings.notKeystroke", { text: text.trim() }) };
   }
   const same = (a: string) => sorted(normalizeKeystroke(a)) === sorted(keys);
   if ((reserved[os === "macos" ? "macos" : "other"] ?? []).some(same)) {
-    return { error: `${keymap.label(keys)} is kept by the system.` };
+    return { error: t("settings.reserved", { keys: keymap.label(keys) }) };
   }
-  if (taken.some(same)) return { error: `${keymap.label(keys)} is already used by another command.` };
+  if (taken.some(same)) return { error: t("settings.taken", { keys: keymap.label(keys) }) };
   return { keys };
 }
 /** The saved overrides; bad data is none. */

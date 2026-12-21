@@ -21,3 +21,5 @@
 ## Open points
 
 - The task text asked for Fit to say it changes the time per division. The core's fit keeps it, so the hint states what fit does.
+## i18n
+- Command labels are the texts `command.<id>` (a getter on `Command.label`, set after the definitions in `createCommands`), panel titles are `panel.<id>` (a getter on `PanelSpec.title`), so the menu, the toolbar, the activity bar and the dock tabs follow the language when it changes. The application menu is rebuilt by its effect because `t` is read in it. Details: `src/i18n/NOTES.md`.

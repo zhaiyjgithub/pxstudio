@@ -4,6 +4,7 @@
 import { Text, View } from "nsh";
 import type { DeviceOption, DeviceOptionValue } from "pxstudio-core";
 import { Button, Checkbox, Field, FieldLabel, Input, NumberInput, ScrollArea, Select, Switch } from "../../ui";
+import { t } from "../../i18n";
 import { act } from "../../store/act";
 import type { Core } from "../../store/core";
 function OptionRow(props: { core: Core; option: DeviceOption }) {
@@ -78,9 +79,9 @@ export function DevicePanel(props: { core: Core }) {
         <If when={core.sampleConfig()?.pattern}>
           {(pattern) => (
             <Field>
-              <FieldLabel label="Demo pattern" />
+              <FieldLabel label={t("device.pattern")} />
               <Select
-                accessibilityLabel="Demo pattern"
+                accessibilityLabel={t("device.pattern")}
                 testID="device:pattern"
                 class="w-full"
                 items={(core.sampleConfig()?.patterns ?? []).map((p) => ({ value: p, title: p }))}
@@ -93,7 +94,7 @@ export function DevicePanel(props: { core: Core }) {
         </If>
         <If when={core.deviceOptions().length > 0}>
           <View class="gap-2" testID="device:options">
-            <Text class="h-7 text-sm font-medium">Options</Text>
+            <Text class="h-7 text-sm font-medium">{t("device.options")}</Text>
             <Each of={core.deviceOptions()} key={(o) => o.id}>
               {(o) => <OptionRow core={core} option={o()} />}
             </Each>
@@ -101,30 +102,30 @@ export function DevicePanel(props: { core: Core }) {
         </If>
         <View class="gap-1">
           <View class="h-7 flex-row items-center gap-2">
-            <Text class="flex-1 text-sm font-medium">Channels</Text>
-            <Text class="text-xs tabular-nums text-muted-foreground">{`${enabled()} of ${core.traces().length}`}</Text>
-            <Button label="All" size="sm" variant="ghost" disabled={locked()} onPress={() => setAll(true)} />
-            <Button label="None" size="sm" variant="ghost" disabled={locked()} onPress={() => setAll(false)} />
+            <Text class="flex-1 text-sm font-medium">{t("device.channels")}</Text>
+            <Text class="text-xs tabular-nums text-muted-foreground">{t("device.enabledOf", { on: enabled(), total: core.traces().length })}</Text>
+            <Button label={t("common.all")} size="sm" variant="ghost" disabled={locked()} onPress={() => setAll(true)} />
+            <Button label={t("common.none")} size="sm" variant="ghost" disabled={locked()} onPress={() => setAll(false)} />
           </View>
-          <Each of={core.traces()} key={(t) => t.index}>
-            {(t) => (
-              <View class="h-7 flex-row items-center gap-2" testID={`channel:${t().index}`}>
+          <Each of={core.traces()} key={(ch) => ch.index}>
+            {(ch) => (
+              <View class="h-7 flex-row items-center gap-2" testID={`channel:${ch().index}`}>
                 <Checkbox
-                  accessibilityLabel={`Capture channel ${t().index}`}
-                  checked={t().enabled}
+                  accessibilityLabel={t("device.captureChannel", { index: ch().index })}
+                  checked={ch().enabled}
                   disabled={locked()}
-                  onCheckedChange={({ checked }) => act(core.session()?.setTrace(t().index, { enabled: checked }))}
+                  onCheckedChange={({ checked }) => act(core.session()?.setTrace(ch().index, { enabled: checked }))}
                 />
                 {/* The channel's own color is user data (the trace model), not a theme token. */}
-                <View class="size-2.5 rounded-full" style={{ backgroundColor: t().color || undefined }} />
-                <Text class="w-6 text-xs tabular-nums text-muted-foreground">{String(t().index)}</Text>
+                <View class="size-2.5 rounded-full" style={{ backgroundColor: ch().color || undefined }} />
+                <Text class="w-6 text-xs tabular-nums text-muted-foreground">{String(ch().index)}</Text>
                 <Input
                   size="sm"
-                  accessibilityLabel={`Name of channel ${t().index}`}
+                  accessibilityLabel={t("device.channelName", { index: ch().index })}
                   class="min-w-0 flex-1"
-                  defaultValue={t().name}
+                  defaultValue={ch().name}
                   disabled={locked()}
-                  onChange={({ value }) => act(core.session()?.setTrace(t().index, { name: value }))}
+                  onChange={({ value }) => act(core.session()?.setTrace(ch().index, { name: value }))}
                 />
               </View>
             )}
