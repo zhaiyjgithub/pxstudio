@@ -293,6 +293,10 @@ export const zhCN: Record<keyof typeof en, string> = {
   "log.messages": "日志消息",
   "log.empty": "暂无消息",
   "log.noMatch": "没有符合条件的消息",
+  "log.exact": "精确匹配",
+  "log.prev": "上一个匹配",
+  "log.next": "下一个匹配",
+  "log.position": "%{current} / %{total}",
 
   // MCP
   "mcp.status": "状态",

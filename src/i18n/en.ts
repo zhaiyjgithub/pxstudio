@@ -293,6 +293,10 @@ export const en = {
   "log.messages": "Log messages",
   "log.empty": "No messages",
   "log.noMatch": "No messages match",
+  "log.exact": "Exact",
+  "log.prev": "Previous match",
+  "log.next": "Next match",
+  "log.position": "%{current} of %{total}",
 
   // MCP
   "mcp.status": "Status",

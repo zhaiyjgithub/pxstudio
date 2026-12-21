@@ -1,7 +1,7 @@
 // The bottom Log panel: what the core reported, newest last, narrowed by a
 // level and a search, in a virtualized table.
-import { View } from "nsh";
-import { Button, DataTable, type DataTableColumn, Input, Select } from "../../ui";
+import { Text, View } from "nsh";
+import { Button, Checkbox, DataTable, type DataTableColumn, IconButton, Input, Label, Select } from "../../ui";
 import type { Core } from "../../store/core";
 import { t } from "../../i18n";
 import { type LogLevel, logOf } from "./log";
@@ -24,6 +24,9 @@ const items = () => [
 export function LogPanel(props: { core: Core }) {
   const log = logOf(props.core);
   const rows = (): Row[] => log.shown().map((e) => ({ time: e.time, level: titles()[e.level], text: e.text }));
+  // Only a search has matches; without one every row is shown and none is "a match".
+  const matches = () => (log.query().trim() === "" ? 0 : log.shown().length);
+  const position = () => (matches() === 0 ? "" : t("log.position", { current: log.current() + 1, total: matches() }));
   return (
     <View class="flex-1 gap-2 p-3">
       <View class="flex-row items-center gap-2">
@@ -44,7 +47,34 @@ export function LogPanel(props: { core: Core }) {
           class="flex-1"
           value={log.query()}
           onChange={({ value }) => log.setQuery(value)}
+          onSubmit={() => log.next()}
         />
+        <View class="h-7 flex-row items-center gap-2">
+          <Checkbox
+            accessibilityLabel={t("log.exact")}
+            testID="log:exact"
+            checked={log.exact()}
+            onCheckedChange={({ checked }) => log.setExact(checked)}
+          />
+          <Label text={t("log.exact")} onPress={() => log.setExact(!log.exact())} />
+        </View>
+        <IconButton
+          icon="chevron-up"
+          label={t("log.prev")}
+          testID="log:prev"
+          disabled={matches() === 0}
+          onPress={log.prev}
+        />
+        <IconButton
+          icon="chevron-down"
+          label={t("log.next")}
+          testID="log:next"
+          disabled={matches() === 0}
+          onPress={log.next}
+        />
+        <Text class="w-16 text-sm text-muted-foreground tabular-nums" testID="log:position">
+          {position()}
+        </Text>
         <Button
           variant="outline"
           icon="trash-2"
@@ -61,6 +91,8 @@ export function LogPanel(props: { core: Core }) {
         data={rows()}
         rowCount={rows().length}
         columnSelectable={false}
+        selection={log.current() >= 0 ? { row: log.current() } : null}
+        onSelectionChange={({ selection }) => log.select(selection?.row ?? -1)}
         emptyText={log.entries().length === 0 ? t("log.empty") : t("log.noMatch")}
       />
     </View>

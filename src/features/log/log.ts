@@ -30,6 +30,26 @@ export interface Log {
   query: Accessor<string>;
   setQuery: (query: string) => void;
   clear: () => void;
+  /** Match case and whole words only. */
+  exact: Accessor<boolean>;
+  setExact: (exact: boolean) => void;
+  /** The selected match: an index into `shown()`, -1 for none. */
+  current: Accessor<number>;
+  /** Selects a row of `shown()` (a press on it). */
+  select: (index: number) => void;
+  /** Moves the selection to the next (previous) match, around the ends. */
+  next: () => void;
+  prev: () => void;
+}
+/** Whether `text` has `q` (lower-case when not exact) as a whole word. */
+function hasWord(text: string, q: string): boolean {
+  const word = /[\p{L}\p{N}_]/u;
+  for (let i = text.indexOf(q); i >= 0; i = text.indexOf(q, i + 1)) {
+    const before = i > 0 && word.test(text[i - 1]);
+    const after = i + q.length < text.length && word.test(text[i + q.length]);
+    if (!before && !after) return true;
+  }
+  return false;
 }
 const pad = (n: number) => String(n).padStart(2, "0");
 export const timeOf = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
@@ -50,6 +70,8 @@ export function createLog(core: Core, now: () => Date = () => new Date()): Log {
   let kept: LogEntry[] = [];
   const level = signal<LogLevel>("info");
   const query = signal("");
+  const exact = signal(false);
+  const current = signal(-1);
   // Ids are the core's, increasing; a cleared entry is not brought back.
   let seen = 0;
   const entries = linkedSignal(() => {
@@ -70,8 +92,16 @@ export function createLog(core: Core, now: () => Date = () => new Date()): Log {
   });
   const shown = () => {
     const max = rank(level());
-    const q = query().trim().toLowerCase();
-    return entries().filter((e) => rank(e.level) <= max && (q === "" || e.text.toLowerCase().includes(q)));
+    const raw = query().trim();
+    const q = exact() ? raw : raw.toLowerCase();
+    const hit = (text: string) => (exact() ? hasWord(text, q) : text.toLowerCase().includes(q));
+    return entries().filter((e) => rank(e.level) <= max && (q === "" || hit(e.text)));
+  };
+  const step = (by: number) => {
+    const n = shown().length;
+    if (n === 0) return;
+    const c = current();
+    current.set(c < 0 || c >= n ? (by > 0 ? 0 : n - 1) : (c + by + n) % n);
   };
   return {
     entries,
@@ -83,8 +113,21 @@ export function createLog(core: Core, now: () => Date = () => new Date()): Log {
       void Storage.setItem(storageKey, JSON.stringify({ level: l }));
     },
     query,
-    setQuery: (q) => query.set(q),
+    setQuery: (q) => {
+      query.set(q);
+      current.set(-1);
+    },
+    exact,
+    setExact: (e) => {
+      exact.set(e);
+      current.set(-1);
+    },
+    current,
+    select: (i) => current.set(i),
+    next: () => step(1),
+    prev: () => step(-1),
     clear: () => {
+      current.set(-1);
       kept = [];
       entries.set(kept);
     },

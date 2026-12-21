@@ -49,6 +49,58 @@ test("the search narrows the list", async () => {
   await app.type("label:Search log", "nothing like it");
   await app.waitFor("No messages match");
 }, 180000);
+test("Next and Previous move through the matches, around the ends", async () => {
+  const app = await fixture();
+  await app.waitFor("label:Search log", { timeout: 150000 });
+  await send(app);
+  expect(app.accessibility("label:Next match")?.disabled).toBe(true);
+  await app.type("label:Search log", "e");
+  await app.waitFor("label:Next match");
+  expect(app.accessibility("label:Next match")?.disabled).toBe(false);
+  await app.press("label:Next match");
+  await app.waitFor("1 of 3");
+  await app.press("label:Next match");
+  await app.waitFor("2 of 3");
+  await app.press("label:Next match");
+  await app.press("label:Next match");
+  await app.waitFor("1 of 3");
+  await app.press("label:Previous match");
+  await app.waitFor("3 of 3");
+  // A new query starts over.
+  await app.type("label:Search log", "d");
+  expect(app.texts()).not.toContain("3 of 3");
+}, 180000);
+test("Enter in the search field goes to the next match", async () => {
+  const app = await fixture();
+  await app.waitFor("label:Search log", { timeout: 150000 });
+  await send(app);
+  await app.type("label:Search log", "e");
+  await app.keyboard.press("enter");
+  await app.waitFor("1 of 3");
+}, 180000);
+test("Exact matches case and whole words only", async () => {
+  const app = await fixture();
+  await app.waitFor("label:Search log", { timeout: 150000 });
+  await send(app);
+  await app.type("label:Search log", "ample");
+  await app.waitFor("Sample rate lowered");
+  await app.press("label:Exact");
+  await app.waitFor("No messages match");
+  await app.clear("label:Search log");
+  await app.type("label:Search log", "lost");
+  await app.waitFor("Device lost");
+  await app.clear("label:Search log");
+  await app.type("label:Search log", "Lost");
+  await app.waitFor("No messages match");
+  await app.press("label:Exact");
+  await app.waitFor("Device lost");
+}, 180000);
+test("the match controls are named in Chinese", async () => {
+  const app = await fixture({ "pxstudio.language.v1": "zh-CN" });
+  await app.waitFor("label:上一个匹配", { timeout: 150000 });
+  await app.waitFor("label:下一个匹配");
+  await app.waitFor("label:精确匹配");
+}, 180000);
 test("Clear empties the list", async () => {
   const app = await fixture();
   await app.waitFor("label:Clear log", { timeout: 150000 });
