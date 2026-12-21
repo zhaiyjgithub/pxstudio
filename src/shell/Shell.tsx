@@ -33,7 +33,7 @@ import {
   saveSidebar,
   type Prefs,
 } from "../store/prefs";
-import { bindCommandKeys, type Command, createCommands, type ShellActions, shortcutLabel } from "./commands";
+import { bindCommandKeys, type Command, createCommands, describe, type ShellActions, shortcutLabel } from "./commands";
 import { buildMenu } from "./menu";
 import {
   defaultLayout,
@@ -50,6 +50,7 @@ import { ShellTitleBar } from "./TitleBar";
 const toolbarAction = (c: Command): ToolbarAction => ({
   id: c.id,
   label: c.label,
+  hint: c.hint ? describe(c) : undefined,
   icon: c.icon!,
   shortcut: shortcutLabel(c.shortcut),
   disabled: !(c.enabled?.() ?? true),

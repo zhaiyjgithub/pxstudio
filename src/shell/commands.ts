@@ -28,6 +28,8 @@ export interface Command {
   /** What `shortcut` is until the user changes it. */
   readonly defaultShortcut?: string;
   icon?: IconName;
+  /** What it does in the current mode, when `label` alone is not enough (the oscilloscope's zoom steps the time per division). The menu and the toolbar hint show it after the label. */
+  readonly hint?: string;
   enabled?: () => boolean;
   /** Set for a command that is on or off. */
   checked?: () => boolean;
@@ -52,6 +54,8 @@ export interface ShellActions {
   appearance: () => Appearance;
   setAppearance: (a: Appearance) => void;
 }
+/** The label with its hint: `Zoom In: shorter time per division`. */
+export const describe = (c: Command) => (c.hint ? `${c.label}: ${c.hint}` : c.label);
 /** The bare key that shows each sidebar panel (PXTOOL's T, D, M, R, O). */
 const sidebarLetters: Record<string, string> = { device: "o", trigger: "t", measure: "m", decoders: "d", search: "r" };
 /** Whether the user can give the command other keys: all but the recent-file slots. */
@@ -121,6 +125,8 @@ export function createCommands(core: Core, shell: ShellActions): Record<string, 
     const next = steps[at + dir];
     if (next !== undefined) act(core.session()?.setChannelConfig(c.index, { vdivMv: next }));
   };
+  // The oscilloscope's zoom steps the time per division and fit shows its ten divisions.
+  const dso = () => core.sampleConfig()?.workMode === "dso";
   const defs: Command[] = [
     { id: "file.open", label: "Open…", shortcut: "mod+o", icon: "folder-open", enabled: files.canOpen, run: files.showOpen },
     { id: "file.save", label: "Save Data…", shortcut: "mod+s", icon: "save", enabled: files.canWrite, run: files.showSave },
@@ -292,6 +298,9 @@ export function createCommands(core: Core, shell: ShellActions): Record<string, 
     {
       id: "view.zoomIn",
       label: "Zoom In",
+      get hint() {
+        return dso() ? "shorter time per division" : undefined;
+      },
       shortcut: "f8",
       extraShortcuts: ["mod+plus", "left"],
       icon: "zoom-in",
@@ -301,6 +310,9 @@ export function createCommands(core: Core, shell: ShellActions): Record<string, 
     {
       id: "view.zoomOut",
       label: "Zoom Out",
+      get hint() {
+        return dso() ? "longer time per division" : undefined;
+      },
       shortcut: "f9",
       extraShortcuts: ["mod+minus", "right"],
       icon: "zoom-out",
@@ -310,6 +322,9 @@ export function createCommands(core: Core, shell: ShellActions): Record<string, 
     {
       id: "view.fit",
       label: "Zoom to Fit",
+      get hint() {
+        return dso() ? "fits 10 divisions at the current time per division" : undefined;
+      },
       shortcut: "f10",
       extraShortcuts: ["mod+0"],
       icon: "maximize-2",

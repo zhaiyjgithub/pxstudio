@@ -3,11 +3,11 @@
 // Windows and Linux draw it in the title bar (`AppMenuBar`).
 import { platform } from "nsh";
 import type { MenuItem } from "nsh/desktop";
-import { type Command, menuKeyOf, recentSlots, type ShellActions } from "./commands";
+import { type Command, describe, menuKeyOf, recentSlots, type ShellActions } from "./commands";
 import { panelSpecs, sidebarSpecs } from "./panels";
 import type { Appearance } from "../store/prefs";
 const item = (c: Command): MenuItem => ({
-  label: c.label,
+  label: describe(c),
   shortcut: menuKeyOf(c),
   disabled: !(c.enabled?.() ?? true),
   ...(c.checked ? { checked: c.checked() } : {}),
