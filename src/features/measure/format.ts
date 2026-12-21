@@ -102,6 +102,10 @@ export function deltaText(d: CursorDelta): { time: string; frequency: string } {
   };
 }
 
+/** `(1000 samples)` next to the time, or `null` when the time is already the sample count (no rate). */
+export function deltaSamplesText(d: CursorDelta): string | null {
+  return d.seconds === null ? null : `(${t("measure.samples", { count: Math.round(d.samples) })})`;
+}
 const timeUnits: Record<string, number> = { s: 1, ms: 1e-3, us: 1e-6, "µs": 1e-6, "μs": 1e-6, ns: 1e-9, ps: 1e-12 };
 /**
  * The sample a typed cursor time means: `40 µs`, `1.5ms`, `2e-5 s` or a bare number in the unit

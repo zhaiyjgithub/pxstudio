@@ -3,7 +3,7 @@
 // what they change (the trigger, the work mode, the collect mode).
 import { expect, open, test } from "nsh/test";
 import { App, type LogicTrigger } from "pxstudio-core";
-import { clampPosition } from "./pattern";
+import { clampPosition, parseHex, showHex } from "./pattern";
 
 type Session = Awaited<ReturnType<typeof App.session>>;
 type Shell = Awaited<ReturnType<typeof open>>;
@@ -312,6 +312,39 @@ test("the serial trigger: stop flag and data value reach the core", async () => 
   await app.clear("label:Data value");
   await app.type("label:Data value", "10");
   await app.waitUntil(() => trigger().logic.serial.data.startsWith("10"), { timeout: 5000 });
+  await reset(session);
+}, 180000);
+test("hex converts to and from a data pattern, channel 0 the highest bit", () => {
+  expect(parseHex("A5", 16)).toEqual({ pattern: "0000000010100101" });
+  expect(parseHex("0xa5 ", 16)).toEqual({ pattern: "0000000010100101" });
+  expect(parseHex("8000", 16)).toEqual({ pattern: "1000000000000000" });
+  expect(parseHex("5", 4)).toEqual({ pattern: "0101" });
+  expect("error" in parseHex("F", 3)).toBe(true);
+  expect(parseHex("7", 3)).toEqual({ pattern: "111" });
+  expect("error" in parseHex("12345", 16)).toBe(true);
+  expect("error" in parseHex("xyz", 16)).toBe(true);
+  expect(showHex("0000000010100101")).toBe("00A5");
+  expect(showHex("111")).toBe("7");
+  expect(showHex("10X1")).toBe("");
+  expect(showHex("")).toBe("");
+});
+test("the serial trigger's data value can be typed as hex", async () => {
+  const app = await shell();
+  const { session, trigger } = await ready(app);
+  await openTrigger(app);
+  await app.press("role:tab[Serial]");
+  await app.waitUntil(() => trigger().logic.mode === "serial", { timeout: 5000 });
+  await app.type("label:Data hex", "A5");
+  await app.waitUntil(() => trigger().logic.serial.data.endsWith("10100101"), { timeout: 5000 });
+  // A hex that does not fit says why and changes nothing.
+  await app.clear("label:Data hex");
+  await app.type("label:Data hex", "zz");
+  await app.waitFor("Use hex digits 0-9 and A-F.");
+  expect(trigger().logic.serial.data.endsWith("10100101")).toBe(true);
+  // A pattern typed in the Data value field is still taken.
+  await app.clear("label:Data value");
+  await app.type("label:Data value", "1X");
+  await app.waitUntil(() => trigger().logic.serial.data.startsWith("1X"), { timeout: 5000 });
   await reset(session);
 }, 180000);
 test("the oscilloscope's channel, noise sensitivity and hold-off unit", async () => {

@@ -3,6 +3,7 @@
 // settings live in the core (`Session.channelConfigs()`); the panel only
 // calls `setChannelConfig`.
 import { View } from "nsh";
+import { t } from "../../i18n";
 import type { Core } from "../../store/core";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle, ScrollArea } from "../../ui";
 import { ChannelCards } from "./ChannelCard";
@@ -17,8 +18,8 @@ export function ScopePanel(props: { core: Core }) {
       else={
         <Empty>
           <EmptyHeader>
-            <EmptyTitle title="No scope channels" />
-            <EmptyDescription description="Switch to oscilloscope mode to set volts per division and measure." />
+            <EmptyTitle title={t("scope.noChannels")} />
+            <EmptyDescription description={t("scope.noChannelsHelp")} />
           </EmptyHeader>
         </Empty>
       }

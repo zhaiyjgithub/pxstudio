@@ -394,6 +394,30 @@ fn hover_line_follows_the_prop() {
 }
 
 #[test]
+fn search_marker_line_lands_on_its_column_and_is_absent_when_null() {
+    let g = gpu_or_skip!();
+    let mut r = renderer(&g, fake(100.0, 1.0), json!([]), 24.0);
+    r.set_prop("marker", Some(&json!(50)));
+    let img = render(&g, &mut r, 100, 60, 1.0);
+    // A tint of the cursor color (green) in the one column, below the ruler.
+    let tint = |x: u32, y: u32| {
+        let p = img.at(x, y);
+        p[0] == 0 && p[2] == 0 && p[1] > 120 && p[1] < 180
+    };
+    let lit: Vec<u32> = (0..100).filter(|&x| tint(x, 40)).collect();
+    assert_eq!(lit, vec![50]);
+    // The triangle in the ruler: full cursor color, widest at the top, its point on the line.
+    let green = |x: u32, y: u32| img.at(x, y) == GREEN;
+    assert!((45..=55).all(|x| green(x, 18)), "base");
+    assert!(!green(44, 18) && !green(56, 18));
+    assert!(green(50, 23) && !green(49, 23) && !green(51, 23), "apex");
+    // A null marker draws nothing.
+    r.set_prop("marker", Some(&json!(null)));
+    let img = render(&g, &mut r, 100, 60, 1.0);
+    assert!((0..100).all(|x| img.at(x, 40) == BG || img.at(x, 40) == GRID));
+    assert!((0..100).all(|x| img.at(x, 23) != GREEN));
+}
+#[test]
 fn decode_boxes_use_the_decode_colors() {
     let g = gpu_or_skip!();
     let mut src = fake(200.0, 1.0);
@@ -451,6 +475,37 @@ fn analog_lanes_draw_their_envelope() {
     let img = render(&g, &mut r, 200, 100, 1.0);
     let lit: Vec<u32> = (0..100).filter(|&y| img.at(2, y) == RED).collect();
     assert_eq!(lit, (66..=73).collect::<Vec<_>>());
+}
+#[test]
+fn analog_lane_value_axis_and_out_of_range_label() {
+    let g = gpu_or_skip!();
+    // A 100-point lane: 0 is at y 89 and 1 at y 10; an axis of -2.5..2.5 V puts
+    // 0 V in the middle (y 50), the only tick at a 5 V step.
+    let plain = json!([{ "kind": "analog", "y": 0, "height": 100, "channel": 9, "color": "#ff0000ff" }]);
+    let axis = json!([{ "kind": "analog", "y": 0, "height": 100, "channel": 9, "color": "#ff0000ff", "axis": { "min": -2.5, "max": 2.5 } }]);
+    let ink = |img: &Image, xs: std::ops::Range<u32>, ys: std::ops::Range<u32>| {
+        xs.flat_map(|x| ys.clone().map(move |y| (x, y))).filter(|&(x, y)| {
+            let p = img.at(x, y);
+            p != BG && p != GRID && p != RED
+        }).count()
+    };
+    let mut r = renderer(&g, fake(200.0, 1.0), plain, 0.0);
+    let bare = render(&g, &mut r, 200, 100, 1.0);
+    assert_eq!(ink(&bare, 0..40, 40..60), 0, "no axis without the prop");
+    let mut r = renderer(&g, fake(200.0, 1.0), axis, 0.0);
+    let img = render(&g, &mut r, 200, 100, 1.0);
+    // The tick mark at the left edge, and the label "0 V" beside it.
+    assert_ne!(img.at(1, 50), BG);
+    assert!(ink(&img, 6..30, 42..58) > 8, "the 0 V label");
+    // Out of range needs its text; the ramp reaches both ends of the range.
+    assert_eq!(ink(&img, 100..200, 0..16), 0, "no label without the text");
+    r.set_prop("outOfRange", Some(&json!("Out of range")));
+    let img = render(&g, &mut r, 200, 100, 1.0);
+    let magenta = (100..200).flat_map(|x| (0..16).map(move |y| (x, y))).filter(|&(x, y)| {
+        let p = img.at(x, y);
+        p[0] > 100 && p[2] > 100 && p[1] < 80
+    }).count();
+    assert!(magenta > 20, "the out-of-range label at the lane's top right");
 }
 #[test]
 fn math_lane_draws_its_envelope_and_a_dotted_zero_line() {

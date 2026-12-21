@@ -186,6 +186,15 @@ pub struct Lane {
     /// The trace's color (from the trace data, not the theme); `None`:
     /// the palette's foreground.
     pub color: Option<Color>,
+    /// The values at the lane's bottom and top (volts), for the value axis
+    /// of an analog lane; `None`: no axis.
+    pub axis: Option<(f64, f64)>,
+}
+
+#[derive(Deserialize)]
+struct AxisJson {
+    min: f64,
+    max: f64,
 }
 
 #[derive(Deserialize)]
@@ -198,10 +207,11 @@ struct LaneJson {
     decoder: Option<String>,
     row: Option<i32>,
     color: Option<String>,
+    axis: Option<AxisJson>,
 }
 
 /// From the `layout` prop: `[{ kind: "logic" | "decode" | "analog" |
-/// "dso" | "math", y, height, channel?, decoder?, row?, color? }]`. Entries that do
+/// "dso" | "math", y, height, channel?, decoder?, row?, color?, axis?: { min, max } }]`. Entries that do
 /// not parse are left out.
 pub fn lanes_from_json(value: Option<&JsonValue>) -> Vec<Lane> {
     let Some(JsonValue::Array(items)) = value else {
@@ -222,7 +232,8 @@ pub fn lanes_from_json(value: Option<&JsonValue>) -> Vec<Lane> {
                 "math" => LaneKind::Math,
                 _ => return None,
             };
-            Some(Lane { kind, y: l.y, height: l.height, color: l.color.as_deref().and_then(Color::parse) })
+            let axis = l.axis.filter(|a| a.min.is_finite() && a.max.is_finite() && a.max > a.min).map(|a| (a.min, a.max));
+            Some(Lane { kind, y: l.y, height: l.height, color: l.color.as_deref().and_then(Color::parse), axis })
         })
         .collect()
 }
@@ -246,10 +257,14 @@ mod tests {
             { "kind": "decode", "y": 60, "height": 20, "decoder": "7", "row": 1 },
             { "kind": "logic", "y": 0, "height": 0, "channel": 1 },
             { "kind": "nope", "y": 0, "height": 10 },
-            { "kind": "math", "y": 90, "height": 40, "color": "#ff0000ff" }
+            { "kind": "math", "y": 90, "height": 40, "color": "#ff0000ff" },
+            { "kind": "dso", "y": 0, "height": 10, "channel": 0, "axis": { "min": -2.5, "max": 2.5 } },
+            { "kind": "dso", "y": 0, "height": 10, "channel": 1, "axis": { "min": 1, "max": 1 } }
         ]);
         let lanes = lanes_from_json(Some(&layout));
-        assert_eq!(lanes.len(), 3);
+        assert_eq!(lanes.len(), 5);
+        assert_eq!(lanes[3].axis, Some((-2.5, 2.5)));
+        assert_eq!(lanes[4].axis, None);
         assert_eq!(View::parse(Some(&serde_json::json!("spectrum"))), View::Spectrum);
         assert_eq!(View::parse(Some(&serde_json::json!("xy"))), View::Xy);
         assert_eq!(View::parse(Some(&serde_json::json!("time"))), View::Time);

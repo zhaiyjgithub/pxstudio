@@ -5,6 +5,14 @@
 import { resource, signal, Text, View } from "nsh";
 import { type DecoderInfo, Decoders, type DecoderState } from "pxstudio-core";
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
   Badge,
   Button,
   Command,
@@ -165,6 +173,13 @@ export function DecodersPanel(props: { core: Core }) {
   const list = resource(async () => Decoders.list());
   const popup = signal(false);
   const drafting = signal<DecoderInfo | null>(null);
+  const confirmAll = signal(false);
+  const removeAll = () => {
+    const session = core.session();
+    const ids = core.decoders().map((d) => d.instanceId);
+    listedDecoder.set(null);
+    act(Promise.all(ids.map((id) => session?.removeDecoder(id))));
+  };
   const items = () =>
     (list() ?? [])
       .map((d) => ({ id: d.id, label: plain(d.name), keywords: [plain(d.longName), d.id] }))
@@ -208,6 +223,26 @@ export function DecodersPanel(props: { core: Core }) {
         <Text class="flex-1 text-right text-xs tabular-nums text-muted-foreground">
           {t("decoder.added", { count: core.decoders().length })}
         </Text>
+        <IconButton
+          icon="trash-2"
+          label={t("decoder.removeAll")}
+          size="sm"
+          testID="decoder:remove-all"
+          disabled={core.decoders().length === 0}
+          onPress={() => confirmAll.set(true)}
+        />
+        <AlertDialog open={confirmAll()} onOpenChange={({ open }) => confirmAll.set(open)}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle text={t("decoder.removeAllTitle")} />
+              <AlertDialogDescription text={t("decoder.removeAllDescription", { count: core.decoders().length })} />
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel label={t("common.cancel")} />
+              <AlertDialogAction label={t("decoder.removeAll")} variant="destructive" onPress={removeAll} />
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </View>
       <ScrollArea class="flex-1">
         <View class="gap-2 p-3">

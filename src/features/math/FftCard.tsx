@@ -1,6 +1,7 @@
 // The FFT's controls. Each change goes to the core at once (`Session.setFft`).
 import { Text, View } from "nsh";
 import type { FftPatch, FftWindow, FftYMode } from "pxstudio-core";
+import { t } from "../../i18n";
 import { act } from "../../store/act";
 import type { Core } from "../../store/core";
 import { Button, Card, CardContent, CardHeader, CardTitle, Field, FieldLabel, Select, Switch } from "../../ui";
@@ -19,14 +20,14 @@ export function FftCard(props: { core: Core }) {
   return (
     <Card testID="function:fft:card">
       <CardHeader>
-        <CardTitle title="FFT" />
+        <CardTitle title={t("fn.fft")} />
       </CardHeader>
       <CardContent class="gap-3">
         <View class="h-7 flex-row items-center gap-2">
-          <Text class="min-w-0 flex-1 text-sm">Enable</Text>
+          <Text class="min-w-0 flex-1 text-sm">{t("fn.enable")}</Text>
           <Switch
             size="sm"
-            accessibilityLabel="Enable FFT"
+            accessibilityLabel={t("fn.enableFft")}
             testID="function:fft:enable"
             checked={f().enabled}
             disabled={!f().available}
@@ -35,13 +36,13 @@ export function FftCard(props: { core: Core }) {
         </View>
         <If when={!f().available}>
           <Text class="text-xs text-muted-foreground" testID="function:fft:unavailable">
-            The FFT needs an enabled oscilloscope channel.
+            {t("fn.fftUnavailable")}
           </Text>
         </If>
         <Field disabled={off()}>
-          <FieldLabel label="Source" />
+          <FieldLabel label={t("fn.source")} />
           <Select
-            accessibilityLabel="FFT source"
+            accessibilityLabel={t("fn.fftSource")}
             testID="function:fft:source"
             class="w-full"
             items={f().sources.map((i) => ({ value: String(i), title: channelName(core.traces(), i) }))}
@@ -51,9 +52,9 @@ export function FftCard(props: { core: Core }) {
           />
         </Field>
         <Field disabled={off()}>
-          <FieldLabel label="Length" />
+          <FieldLabel label={t("fn.length")} />
           <Select
-            accessibilityLabel="FFT length"
+            accessibilityLabel={t("fn.fftLength")}
             testID="function:fft:length"
             class="w-full"
             items={f().lengths.map((n) => ({ value: String(n), title: formatCount(n) }))}
@@ -63,9 +64,9 @@ export function FftCard(props: { core: Core }) {
           />
         </Field>
         <Field disabled={off()}>
-          <FieldLabel label="Sample interval" />
+          <FieldLabel label={t("fn.interval")} />
           <Select
-            accessibilityLabel="FFT sample interval"
+            accessibilityLabel={t("fn.fftInterval")}
             testID="function:fft:interval"
             class="w-full"
             items={f().intervals.map((n) => ({ value: String(n), title: formatCount(n) }))}
@@ -75,9 +76,9 @@ export function FftCard(props: { core: Core }) {
           />
         </Field>
         <Field disabled={off()}>
-          <FieldLabel label="Window" />
+          <FieldLabel label={t("fn.window")} />
           <Select
-            accessibilityLabel="FFT window"
+            accessibilityLabel={t("fn.fftWindow")}
             testID="function:fft:window"
             class="w-full"
             items={windows.map((w) => ({ value: w, title: windowTitles[w] }))}
@@ -87,10 +88,10 @@ export function FftCard(props: { core: Core }) {
           />
         </Field>
         <View class="h-7 flex-row items-center gap-2">
-          <Text class="min-w-0 flex-1 text-sm">DC ignored</Text>
+          <Text class="min-w-0 flex-1 text-sm">{t("fn.dcIgnored")}</Text>
           <Switch
             size="sm"
-            accessibilityLabel="FFT DC ignored"
+            accessibilityLabel={t("fn.fftDc")}
             testID="function:fft:dc"
             checked={f().dcIgnored}
             disabled={off()}
@@ -98,9 +99,9 @@ export function FftCard(props: { core: Core }) {
           />
         </View>
         <Field disabled={off()}>
-          <FieldLabel label="Y axis" />
+          <FieldLabel label={t("fn.yAxis")} />
           <Select
-            accessibilityLabel="FFT Y axis"
+            accessibilityLabel={t("fn.fftYAxis")}
             testID="function:fft:ymode"
             class="w-full"
             items={yModes.map((m) => ({ value: m, title: yModeTitles[m] }))}
@@ -110,9 +111,9 @@ export function FftCard(props: { core: Core }) {
           />
         </Field>
         <Field disabled={off() || f().yMode !== "dbv"}>
-          <FieldLabel label="dBV range" />
+          <FieldLabel label={t("fn.dbvRange")} />
           <Select
-            accessibilityLabel="FFT dBV range"
+            accessibilityLabel={t("fn.fftDbvRange")}
             testID="function:fft:dbvrange"
             class="w-full"
             items={f().dbvRanges.map((n) => ({ value: String(n), title: formatDbv(n) }))}
@@ -124,8 +125,8 @@ export function FftCard(props: { core: Core }) {
         <Button
           variant="outline"
           size="sm"
-          label="Reset zoom"
-          accessibilityLabel="Reset FFT zoom"
+          label={t("fn.resetZoom")}
+          accessibilityLabel={t("fn.fftReset")}
           testID="function:fft:reset"
           disabled={off() || (f().scale >= 1 && f().offset <= 0)}
           onPress={() => act(core.session()?.fftZoomFit())}

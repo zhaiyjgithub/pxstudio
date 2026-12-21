@@ -2,6 +2,7 @@
 // The settings live in the core (`Session.functions()`); the panel only calls
 // `setMath`, `setFft`, `setXy` and `fftZoomFit`.
 import { View } from "nsh";
+import { t } from "../../i18n";
 import type { Core } from "../../store/core";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle, ScrollArea } from "../../ui";
 import { FftCard } from "./FftCard";
@@ -16,8 +17,8 @@ export function FunctionPanel(props: { core: Core }) {
       else={
         <Empty>
           <EmptyHeader>
-            <EmptyTitle title="Function needs oscilloscope mode" />
-            <EmptyDescription description="Switch to oscilloscope mode to use math, FFT and the XY plot." />
+            <EmptyTitle title={t("fn.needsDso")} />
+            <EmptyDescription description={t("fn.needsDsoHelp")} />
           </EmptyHeader>
         </Empty>
       }

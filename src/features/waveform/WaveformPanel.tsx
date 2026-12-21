@@ -4,7 +4,9 @@ import { Menu } from "nsh/desktop";
 import { signal, View } from "nsh";
 import { act } from "../../store/act";
 import type { Core } from "../../store/core";
-import { activeCursor } from "../measure/cursors";
+import { t } from "../../i18n";
+import { activeCursor, cursorRegion, zoomRegion } from "../measure/cursors";
+import { createSearchState } from "../search/state";
 import { defaultLaneSizes, layoutLanes } from "../../waveform/lanes";
 import { channelHeights, rowHeights } from "../../waveform/rows";
 import { TraceHeaders } from "../../waveform/TraceHeaders";
@@ -24,7 +26,15 @@ export function WaveformPanel(props: { core: Core }) {
     const fn = core.functions();
     const mathLane = !!fn?.math.enabled && !fn.xy.enabled;
     const heights = channelHeights(traces, decoders, rowHeights.choices(), viewHeight(), defaultLaneSizes, mathLane);
-    return layoutLanes(traces, decoders, defaultLaneSizes, heights, fn);
+    return layoutLanes(traces, decoders, defaultLaneSizes, heights, fn, core.channelConfigs());
+  };
+  const search = createSearchState(core);
+  // The search hit to mark. The Search panel's own state is not reactive to
+  // others (see NOTES.md), so this reads `kept` anew when a search ends or the
+  // device and capture change.
+  const marker = () => {
+    search.busy();
+    return createSearchState(core).answers().current;
   };
   const ruler = defaultLaneSizes.top;
   // The lanes' end, and how far they scroll: nothing while they fit.
@@ -44,11 +54,12 @@ export function WaveformPanel(props: { core: Core }) {
     if (!s) return;
     void Menu.popup(
       [
-        { label: "Add Cursor Here", onSelect: () => void s.addCursor(e.sample) },
-        e.cursor !== null && { label: "Remove Cursor", onSelect: () => void s.removeCursor(e.cursor!) },
-        !!core.viewState()?.measurePoint && { label: "Clear Measure Point", onSelect: () => act(s.clearMeasurePoint()) },
+        { label: t("wave.addCursorHere"), onSelect: () => void s.addCursor(e.sample) },
+        e.cursor !== null && { label: t("wave.removeCursor"), onSelect: () => void s.removeCursor(e.cursor!) },
+        !!core.viewState()?.measurePoint && { label: t("wave.clearMeasurePoint"), onSelect: () => act(s.clearMeasurePoint()) },
         { type: "separator" },
-        { label: "Zoom to Fit", onSelect: () => void s.zoomFit() },
+        { label: t("wave.zoomRegion"), disabled: cursorRegion(core) === null, onSelect: () => zoomRegion(core) },
+        { label: t("wave.zoomFit"), onSelect: () => void s.zoomFit() },
       ],
       e.pagePosition,
     );
@@ -70,6 +81,7 @@ export function WaveformPanel(props: { core: Core }) {
                 lanes={lanes()}
                 palette={wavePalette()}
                 scrollY={scrollY()}
+                marker={marker()}
                 onScrollY={scrollBy}
                 onContextMenu={contextMenu}
                 onCursorPick={(key) => activeCursor.set(key)}
@@ -78,7 +90,7 @@ export function WaveformPanel(props: { core: Core }) {
                 <View style={{ height: ruler }} />
                 <WaveScrollBar
                   orientation="vertical"
-                  label="Lanes scroll bar"
+                  label={t("wave.lanesScrollBar")}
                   testID="lanes-scroll"
                   class="flex-1"
                   contentSize={Math.max(1, laneEnd() - ruler)}
@@ -94,7 +106,7 @@ export function WaveformPanel(props: { core: Core }) {
                 {(b) => (
                   <WaveScrollBar
                     orientation="horizontal"
-                    label="Waveform scroll bar"
+                    label={t("wave.waveScrollBar")}
                     testID="wave-scroll"
                     class="flex-1"
                     contentSize={b().content}
@@ -111,7 +123,7 @@ export function WaveformPanel(props: { core: Core }) {
                 <Waveform
                   class="flex-1"
                   testID="spectrum"
-                  accessibilityLabel="Spectrum"
+                  accessibilityLabel={t("wave.spectrum")}
                   view="spectrum"
                   session={s()}
                   lanes={[]}
@@ -122,7 +134,7 @@ export function WaveformPanel(props: { core: Core }) {
           </>
             }
           >
-            <Waveform class="flex-1" testID="xy" accessibilityLabel="XY plot" view="xy" session={s()} lanes={[]} palette={wavePalette()} />
+            <Waveform class="flex-1" testID="xy" accessibilityLabel={t("wave.xyPlot")} view="xy" session={s()} lanes={[]} palette={wavePalette()} />
           </If>
         )}
       </If>

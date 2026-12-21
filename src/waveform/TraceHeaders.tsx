@@ -12,6 +12,7 @@ import type { PressEvent } from "nsh";
 import { act } from "../store/act";
 import type { Core } from "../store/core";
 import { formatVdiv } from "../features/dso/format";
+import { t } from "../i18n";
 import { ColorPicker, Input } from "../ui";
 import type { WaveLane } from "./lanes";
 import { heightChoices, heightLabel, type RowHeights } from "./rows";
@@ -30,7 +31,7 @@ export interface TraceHeadersProps {
 export function TraceHeaders(props: TraceHeadersProps) {
   return (
     <View
-      accessibilityLabel="Trace headers"
+      accessibilityLabel={t("wave.traceHeaders")}
       role="group"
       class={`w-40 shrink-0 border-e border-border bg-background ${props.class ?? ""}`}
     >
@@ -63,7 +64,7 @@ function MathHeader(props: { core: Core; lane: WaveLane }) {
   return (
     <View
       style={{ height: props.lane.height }}
-      accessibilityLabel={`Trace header ${props.lane.label}`}
+      accessibilityLabel={t("wave.traceHeader", { name: props.lane.label })}
       testID="trace-header:math"
       class="flex-row items-center gap-2 border-b border-border px-2"
     >
@@ -77,7 +78,7 @@ function DecodeHeader(props: { lane: WaveLane }) {
   return (
     <View
       style={{ height: props.lane.height }}
-      accessibilityLabel={`Trace header ${props.lane.label}`}
+      accessibilityLabel={t("wave.traceHeader", { name: props.lane.label })}
       class="justify-center border-b border-border px-2"
     >
       <Text class="truncate text-xs text-muted-foreground">
@@ -109,18 +110,18 @@ function ChannelHeader(props: TraceHeadersProps & { lane: WaveLane }) {
     const current = props.heights.choiceOf(channel());
     void Menu.popup(
       [
-        { label: "Rename", onSelect: () => editing.set(true) },
+        { label: t("wave.rename"), onSelect: () => editing.set(true) },
         { type: "separator" },
         {
-          label: "Height",
+          label: t("wave.height"),
           submenu: heightChoices.map((c) => ({
             label: heightLabel(c),
             checked: current === c,
             onSelect: () => props.heights.set(channel(), c),
           })),
         },
-        { label: "Reset Height", onSelect: () => props.heights.reset(channel()) },
-        { label: "Reset All Heights", onSelect: () => props.heights.resetAll() },
+        { label: t("wave.resetHeight"), onSelect: () => props.heights.reset(channel()) },
+        { label: t("wave.resetAllHeights"), onSelect: () => props.heights.resetAll() },
       ],
       e.pagePosition,
     );
@@ -130,7 +131,7 @@ function ChannelHeader(props: TraceHeadersProps & { lane: WaveLane }) {
       style={{ height: props.lane.height }}
       role="button"
       focusable
-      accessibilityLabel={`Trace header ${name()}`}
+      accessibilityLabel={t("wave.traceHeader", { name: name() })}
       testID={`trace-header:${channel()}`}
       onPress={press}
       onKeyDown={(e) => {
@@ -141,7 +142,7 @@ function ChannelHeader(props: TraceHeadersProps & { lane: WaveLane }) {
       class="flex-row items-center gap-2 border-b border-border px-2 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
     >
       <ColorPicker
-        label={`Color of ${name()}`}
+        label={t("wave.colorOf", { name: name() })}
         value={props.lane.color ?? ""}
         onChange={(color) => apply({ color })}
       />
@@ -156,7 +157,7 @@ function ChannelHeader(props: TraceHeadersProps & { lane: WaveLane }) {
         <Input
           size="sm"
           class="min-w-0 flex-1"
-          accessibilityLabel={`Name of ${name()}`}
+          accessibilityLabel={t("wave.nameOf", { name: name() })}
           defaultValue={name()}
           inputRef={(node) => node.focus()}
           onSubmit={(e) => commit(e.value)}
@@ -166,7 +167,7 @@ function ChannelHeader(props: TraceHeadersProps & { lane: WaveLane }) {
       <If when={config()}>
         {(c) => (
           <Text class="truncate text-xs text-muted-foreground">
-            {`${formatVdiv(c().vdivMv)}/div`}
+            {t("wave.perDiv", { value: formatVdiv(c().vdivMv) })}
           </Text>
         )}
       </If>

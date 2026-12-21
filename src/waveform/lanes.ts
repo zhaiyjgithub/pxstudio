@@ -1,7 +1,8 @@
 // The waveform's lanes: what each horizontal band of the renderer shows,
 // laid out from the session's traces and decoders. The trace headers (P5)
 // use the same layout, so headers and lanes line up.
-import type { DecoderState, FunctionState, TraceInfo } from "pxstudio-core";
+import type { ChannelConfig, DecoderState, FunctionState, TraceInfo } from "pxstudio-core";
+import { t } from "../i18n";
 
 /** A lane as the `pxstudio/waveform` renderer takes it (points). */
 export interface WaveLane {
@@ -15,8 +16,24 @@ export interface WaveLane {
   row?: number;
   /** The trace's color, `#rrggbbaa`, from the trace data. */
   color?: string;
+  /** The values at the lane's bottom and top in volts (analog and dso lanes with a channel setting): the renderer draws a value axis from them. */
+  axis?: { min: number; max: number };
   /** What the header shows. */
   label: string;
+}
+
+/** Vertical divisions of an analog or oscilloscope channel's range. */
+export const verticalDivisions = 10;
+
+/** The volts at the bottom and top of a channel's lane: the range is ten
+ * divisions of `vdivMv`, and the zero line sits where `offset` is in the
+ * offset range (the middle of the range is the middle of the lane). */
+export function channelAxis(c: Pick<ChannelConfig, "vdivMv" | "offset" | "offsetMin" | "offsetMax">): { min: number; max: number } | undefined {
+  const span = (verticalDivisions * c.vdivMv) / 1000;
+  if (!(span > 0)) return undefined;
+  const room = c.offsetMax - c.offsetMin;
+  const zero = room > 0 ? Math.min(1, Math.max(0, (c.offset - c.offsetMin) / room)) : 0.5;
+  return { min: -zero * span, max: (1 - zero) * span };
 }
 
 export interface LaneSizes {
@@ -48,25 +65,28 @@ export function layoutLanes(
   sizes: LaneSizes = defaultLaneSizes,
   heights: ChannelHeights = {},
   functions?: Pick<FunctionState, "math" | "xy">,
+  configs: readonly ChannelConfig[] = [],
 ): WaveLane[] {
   const lanes: WaveLane[] = [];
   let y = sizes.top;
   for (const t of traces) {
     if (!t.enabled) continue;
     const height = heights[t.index] ?? (t.kind === "logic" ? sizes.logic : sizes.analog);
+    const config = t.kind === "logic" ? undefined : configs.find((c) => c.index === t.index && c.enabled);
     lanes.push({
       kind: t.kind,
       y,
       height,
       channel: t.index,
       color: t.color || undefined,
+      axis: config && channelAxis(config),
       label: t.name,
     });
     y += height;
   }
   // The math channel follows the traces; the XY plot shows no lanes at all.
   if (functions?.math.enabled && !functions.xy.enabled) {
-    lanes.push({ kind: "math", y, height: sizes.analog, label: "Math" });
+    lanes.push({ kind: "math", y, height: sizes.analog, label: t("fn.math") });
     y += sizes.analog;
   }
   for (const d of decoders) {

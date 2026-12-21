@@ -4,11 +4,13 @@
 import { mount, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import type { Message } from "pxstudio-core";
+import { loadLanguage } from "../../../i18n/language";
 import { type Core, createCore } from "../../../store/core";
 import { Button } from "../../../ui";
 import { logOf } from "../log";
 import { LogPanel } from "../LogPanel";
 function Fixture() {
+  void loadLanguage();
   const sent = signal<Message[]>([]);
   const core: Core = { ...createCore(), messages: sent };
   // The shell makes the log before the panel is shown.

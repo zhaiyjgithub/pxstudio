@@ -9,6 +9,7 @@
 //! glyphon ([`gpu`]). Between changes it draws nothing: the core wakes it
 //! when the data, the view or the decoders change.
 
+pub mod axis;
 pub mod gpu;
 pub mod props;
 pub mod renderer;

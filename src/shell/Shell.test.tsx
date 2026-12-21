@@ -285,6 +285,40 @@ test("F1 starts and F2 stops a capture", async () => {
     await session.setWorkMode(mode);
   }
 }, 180000);
+test("View > Zoom to Selection shows the region between the active cursor and the next one", async () => {
+  const app = await open("../../App.tsx", { platform: "windows", width: 1280, height: 800 });
+  await app.waitFor("id:status-bar", { timeout: 150000 });
+  const session = await App.session();
+  await app.waitUntil(() => app.texts().some((t) => /^[1-9]\d* channels$/.test(t)), { timeout: 150000 });
+  const capture = await session.capture();
+  if (capture().samples === 0 || capture().state !== "stopped") {
+    await app.press("label:Start Capture");
+    await app.waitUntil(() => capture().samples > 0 && capture().state === "stopped", { timeout: 30000 });
+  }
+  const view = await session.viewState();
+  await app.waitUntil(() => view().width > 100, { timeout: 10000 });
+  await session.clearCursors();
+  try {
+    // Fewer than two cursors: the item is disabled.
+    await session.addCursor(20000);
+    await app.waitUntil(() => view().cursors.length === 1, { timeout: 5000 });
+    await app.press("text:View");
+    await app.waitFor("role:menuitem[Zoom to Selection]");
+    expect(app.accessibility("role:menuitem[Zoom to Selection]")?.disabled).toBe(true);
+    await app.keyboard.press("escape");
+    await session.addCursor(30000);
+    await app.waitUntil(() => view().cursors.length === 2, { timeout: 5000 });
+    await session.showRegion(0, 8000);
+    await app.waitUntil(() => !inView(view(), 20000), { timeout: 5000 });
+    await app.press("text:View");
+    await app.press("role:menuitem[Zoom to Selection]");
+    await app.waitUntil(() => inView(view(), 20000) && inView(view(), 30000), { timeout: 5000 });
+    // It shows the region, not the whole capture.
+    expect(view().samplesPerPixel * view().width).toBeLessThan(capture().samples);
+  } finally {
+    await session.clearCursors();
+  }
+}, 180000);
 test("F3 and F4 move the view to the previous and next cursor, and Delete removes the active one", async () => {
   const { app, session, view } = await prepared();
   const a = await session.addCursor(12000);

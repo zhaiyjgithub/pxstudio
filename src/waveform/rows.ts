@@ -4,11 +4,12 @@
 // the session file needs core (DESIGN.md, Waveform interaction).
 import { signal, Storage, type Accessor } from "nsh";
 import type { DecoderState, TraceInfo } from "pxstudio-core";
+import { t } from "../i18n";
 import { type ChannelHeights, defaultLaneSizes, type LaneSizes, shownRows } from "./lanes";
 
 export type HeightChoice = "auto" | 1 | 2 | 4 | 8;
 export const heightChoices: readonly HeightChoice[] = ["auto", 1, 2, 4, 8];
-export const heightLabel = (c: HeightChoice) => (c === "auto" ? "Auto" : `${c}X`);
+export const heightLabel = (c: HeightChoice) => (c === "auto" ? t("wave.heightAuto") : `${c}X`);
 
 const storageKey = "waveform.rowHeights";
 

@@ -12,6 +12,7 @@ import type { Session } from "pxstudio-core";
 import type { WaveLane } from "./lanes";
 
 import type { WavePalette } from "../ui";
+import { t } from "../i18n";
 
 /** The renderer's colors: `wavePalette()` from `src/ui`, read from the theme tokens. */
 export type { WavePalette };
@@ -48,10 +49,12 @@ type RendererProps = {
   stats: boolean;
   view: WaveView;
   traceColor: string | null;
+  marker: number | null;
+  outOfRange: string;
 };
 
 const WaveRenderer = gpuView<RendererProps, { frame: WaveFrameStats }>("pxstudio/waveform", {
-  props: ["session", "layout", "palette", "hoverX", "ruler", "scrollY", "viewMix", "stats", "view", "traceColor"],
+  props: ["session", "layout", "palette", "hoverX", "ruler", "scrollY", "viewMix", "stats", "view", "traceColor", "marker", "outOfRange"],
   events: ["frame"],
 });
 
@@ -63,6 +66,8 @@ export interface WaveformProps {
   view?: WaveView;
   /** The spectrum's and the XY plot's color, `#rrggbbaa` (the palette's when left out). */
   traceColor?: string;
+  /** The search hit to mark (a sample): a line and a ruler triangle; none when `null` or left out. */
+  marker?: number | null;
   /** The ruler's height in points (24 when left out). */
   ruler?: number;
   /** How far the lanes are scrolled up, in points (0 when left out). */
@@ -153,7 +158,8 @@ export function Waveform(props: WaveformProps) {
     <View
       class={props.class}
       testID={props.testID}
-      accessibilityLabel={props.accessibilityLabel ?? "Waveform"}
+      accessibilityLabel={props.accessibilityLabel ?? t("panel.waveform")}
+      accessibilityValue={props.marker != null ? { text: t("wave.searchHit", { sample: props.marker }) } : undefined}
       onLayout={(e) => {
         const w = Math.max(1, Math.round(e.bounds.size.width));
         width.set(w);
@@ -179,6 +185,8 @@ export function Waveform(props: WaveformProps) {
         stats={props.stats ?? false}
         view={view()}
         traceColor={props.traceColor ?? null}
+        marker={view() === "time" ? (props.marker ?? null) : null}
+        outOfRange={t("wave.outOfRange")}
         onFrame={(s) => props.onFrame?.(s)}
       />
     </View>

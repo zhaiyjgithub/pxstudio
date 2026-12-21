@@ -60,6 +60,7 @@ export function buildMenu(commands: Record<string, Command>, shell: ShellActions
         item(c["view.zoomIn"]),
         item(c["view.zoomOut"]),
         item(c["view.fit"]),
+        item(c["view.zoomRegion"]),
         { type: "separator" },
         item(c["view.jumpZero"]),
         item(c["view.jumpTrigger"]),
@@ -99,6 +100,16 @@ export function buildMenu(commands: Record<string, Command>, shell: ShellActions
         },
       ],
     },
-    { label: t("menu.help"), submenu: [item(c["app.about"])] },
+    {
+      label: t("menu.help"),
+      submenu: [
+        item(c["app.manual"]),
+        item(c["app.bugReport"]),
+        item(c["app.update"]),
+        item(c["app.logOptions"]),
+        { type: "separator" },
+        item(c["app.about"]),
+      ],
+    },
   ];
 }

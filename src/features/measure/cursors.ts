@@ -65,3 +65,16 @@ export function page(core: Core, dir: -1 | 1) {
   const v = core.viewState();
   if (v) act(core.session()?.setScaleOffset(v.scale, Math.max(0, v.offset + dir * v.width)));
 }
+/** The samples between the active cursor and the next one (the one before it for the last), or `null` with fewer than two cursors. */
+export function cursorRegion(core: Core): { start: number; end: number } | null {
+  const sorted = [...(core.viewState()?.cursors ?? [])].sort((a, b) => a.sample - b.sample);
+  if (sorted.length < 2) return null;
+  const at = Math.max(0, sorted.findIndex((c) => c.key === activeCursor()));
+  const [a, b] = at + 1 < sorted.length ? [sorted[at], sorted[at + 1]] : [sorted[at - 1], sorted[at]];
+  return { start: a.sample, end: b.sample };
+}
+/** Shows the region between the active cursor and the next one. */
+export function zoomRegion(core: Core) {
+  const r = cursorRegion(core);
+  if (r) act(core.session()?.showRegion(r.start, r.end));
+}

@@ -2,6 +2,7 @@
 // (`Session.setXy`); the percent applies when the slider is released.
 import { signal, Text, View } from "nsh";
 import type { XyPatch } from "pxstudio-core";
+import { t } from "../../i18n";
 import { act } from "../../store/act";
 import type { Core } from "../../store/core";
 import { Card, CardContent, CardHeader, CardTitle, Field, FieldLabel, Select, Slider, Switch } from "../../ui";
@@ -18,14 +19,14 @@ export function XyCard(props: { core: Core }) {
   return (
     <Card testID="function:xy:card">
       <CardHeader>
-        <CardTitle title="Lissajous" />
+        <CardTitle title={t("fn.lissajous")} />
       </CardHeader>
       <CardContent class="gap-3">
         <View class="h-7 flex-row items-center gap-2">
-          <Text class="min-w-0 flex-1 text-sm">Enable</Text>
+          <Text class="min-w-0 flex-1 text-sm">{t("fn.enable")}</Text>
           <Switch
             size="sm"
-            accessibilityLabel="Enable Lissajous"
+            accessibilityLabel={t("fn.enableXy")}
             testID="function:xy:enable"
             checked={x().enabled}
             disabled={!x().available}
@@ -34,13 +35,13 @@ export function XyCard(props: { core: Core }) {
         </View>
         <If when={!x().available}>
           <Text class="text-xs text-muted-foreground" testID="function:xy:unavailable">
-            Lissajous needs two enabled oscilloscope channels.
+            {t("fn.xyUnavailable")}
           </Text>
         </If>
         <Field disabled={off()}>
-          <FieldLabel label="X channel" />
+          <FieldLabel label={t("fn.xChannel")} />
           <Select
-            accessibilityLabel="Lissajous X channel"
+            accessibilityLabel={t("fn.xyX")}
             testID="function:xy:x"
             class="w-full"
             items={items()}
@@ -50,9 +51,9 @@ export function XyCard(props: { core: Core }) {
           />
         </Field>
         <Field disabled={off()}>
-          <FieldLabel label="Y channel" />
+          <FieldLabel label={t("fn.yChannel")} />
           <Select
-            accessibilityLabel="Lissajous Y channel"
+            accessibilityLabel={t("fn.xyY")}
             testID="function:xy:y"
             class="w-full"
             items={items()}
@@ -62,9 +63,9 @@ export function XyCard(props: { core: Core }) {
           />
         </Field>
         <Field disabled={off()}>
-          <FieldLabel label={`Percent of the capture: ${percent()} %`} />
+          <FieldLabel label={t("fn.percent", { percent: percent() })} />
           <Slider
-            accessibilityLabel="Lissajous percent"
+            accessibilityLabel={t("fn.xyPercent")}
             testID="function:xy:percent"
             min={x().percentMin}
             max={100}
