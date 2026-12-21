@@ -35,6 +35,8 @@ export interface WaveContextMenu {
   cursor: number | null;
 }
 
+/** What the renderer draws: the lanes on the time axis, the FFT spectrum or the XY plot. */
+export type WaveView = "time" | "spectrum" | "xy";
 type RendererProps = {
   session: number;
   layout: WaveLane[];
@@ -44,10 +46,12 @@ type RendererProps = {
   scrollY: number;
   viewMix: number;
   stats: boolean;
+  view: WaveView;
+  traceColor: string | null;
 };
 
 const WaveRenderer = gpuView<RendererProps, { frame: WaveFrameStats }>("pxstudio/waveform", {
-  props: ["session", "layout", "palette", "hoverX", "ruler", "scrollY", "viewMix", "stats"],
+  props: ["session", "layout", "palette", "hoverX", "ruler", "scrollY", "viewMix", "stats", "view", "traceColor"],
   events: ["frame"],
 });
 
@@ -55,6 +59,10 @@ export interface WaveformProps {
   session: Session;
   lanes: WaveLane[];
   palette: WavePalette;
+  /** What to draw (`"time"` when left out). The spectrum zooms and pans through `fftZoom`/`fftPan`; the XY plot takes no pointer input. */
+  view?: WaveView;
+  /** The spectrum's and the XY plot's color, `#rrggbbaa` (the palette's when left out). */
+  traceColor?: string;
   /** The ruler's height in points (24 when left out). */
   ruler?: number;
   /** How far the lanes are scrolled up, in points (0 when left out). */
@@ -69,6 +77,8 @@ export interface WaveformProps {
   onCursorPick?: (key: number) => void;
   class?: string;
   testID?: string;
+  /** What screen readers call it ("Waveform" when left out). */
+  accessibilityLabel?: string;
 }
 
 /** The session's waveform: wheel zooms around the pointer (Shift pans,
@@ -76,19 +86,57 @@ export interface WaveformProps {
  * secondary click asks for a context menu. */
 export function Waveform(props: WaveformProps) {
   const hoverX = signal<number | null>(null);
+  const view = () => props.view ?? "time";
+  const width = signal(1);
+  // The spectrum's drag: the last dx, so each move pans by its own part.
+  let lastDx = 0;
   const viewMix = resource(() => props.session.viewMix());
 
   const responder = PanResponder.create({
-    onStartShouldSetPanResponder: () => true,
+    onStartShouldSetPanResponder: () => view() !== "xy",
     onPanResponderGrant: (e) => {
+      if (view() === "spectrum") {
+        lastDx = 0;
+        return;
+      }
       const hit = props.session.dragStart(e.locationX);
       if (hit.cursor !== undefined && hit.cursor !== null) props.onCursorPick?.(hit.cursor);
     },
-    onPanResponderMove: (_e, g) => props.session.dragMove(g.dx),
-    onPanResponderRelease: () => props.session.dragEnd(),
-    onPanResponderTerminate: () => props.session.dragEnd(),
+    onPanResponderMove: (_e, g) => {
+      if (view() === "spectrum") {
+        // Dragging right moves the picture right: the view moves left.
+        const d = g.dx - lastDx;
+        lastDx = g.dx;
+        if (d !== 0) void props.session.fftPan(-d / width()).catch(() => {});
+      } else props.session.dragMove(g.dx);
+    },
+    onPanResponderRelease: () => view() === "time" && props.session.dragEnd(),
+    onPanResponderTerminate: () => view() === "time" && props.session.dragEnd(),
   });
+  // The spectrum's wheel: one notch of a mouse wheel is one step, a trackpad
+  // sums to a step per 40 points; Shift pans by the points moved.
+  const spectrumWheel = (e: { position: { x: number }; delta: { x: number; y: number }; deltaMode?: string; modifiers: { shift: boolean } }) => {
+    const w = width();
+    if (e.modifiers.shift) {
+      const d = e.delta.x !== 0 ? e.delta.x : e.delta.y;
+      if (d !== 0) void props.session.fftPan(d / w).catch(() => {});
+      return;
+    }
+    const steps = e.deltaMode === "lines" ? -e.delta.y : -e.delta.y / 40;
+    if (steps !== 0) void props.session.fftZoom(steps, Math.min(1, Math.max(0, e.position.x / w))).catch(() => {});
+  };
 
+  const timeWheel = (e: Parameters<typeof spectrumWheel>[0] & { modifiers: { alt: boolean; control: boolean; platform: boolean } }) =>
+    e.modifiers.alt
+      ? props.onScrollY?.(e.delta.y)
+      : props.session.wheel({
+          x: e.position.x,
+          dx: e.delta.x,
+          dy: e.delta.y,
+          lines: e.deltaMode === "lines",
+          fine: e.modifiers.control || e.modifiers.platform,
+          pan: e.modifiers.shift,
+        });
   const contextMenu = (e: ContextMenuEvent) => {
     const hit = props.session.hitTest(e.position.x);
     props.onContextMenu?.({
@@ -105,23 +153,18 @@ export function Waveform(props: WaveformProps) {
     <View
       class={props.class}
       testID={props.testID}
-      accessibilityLabel="Waveform"
-      onLayout={(e) => void props.session.setViewWidth(Math.max(1, Math.round(e.bounds.size.width)))}
-      onWheel={(e) =>
-        e.modifiers.alt
-          ? props.onScrollY?.(e.delta.y)
-          : props.session.wheel({
-              x: e.position.x,
-              dx: e.delta.x,
-              dy: e.delta.y,
-              lines: e.deltaMode === "lines",
-              fine: e.modifiers.control || e.modifiers.platform,
-              pan: e.modifiers.shift,
-            })
-      }
+      accessibilityLabel={props.accessibilityLabel ?? "Waveform"}
+      onLayout={(e) => {
+        const w = Math.max(1, Math.round(e.bounds.size.width));
+        width.set(w);
+        // Only the time view sets the session's viewport width.
+        if (view() === "time") void props.session.setViewWidth(w);
+      }}
+      onPress={(e) => view() === "spectrum" && e.clickCount === 2 && void props.session.fftZoomFit().catch(() => {})}
+      onWheel={(e) => (view() === "time" ? timeWheel(e) : view() === "spectrum" ? spectrumWheel(e) : undefined)}
       onMouseMove={(e) => hoverX.set(e.position.x)}
       onMouseLeave={() => hoverX.set(null)}
-      onContextMenu={contextMenu}
+      onContextMenu={(e) => view() === "time" && contextMenu(e)}
       {...responder.panHandlers}
     >
       <WaveRenderer
@@ -134,6 +177,8 @@ export function Waveform(props: WaveformProps) {
         scrollY={props.scrollY ?? 0}
         viewMix={viewMix() ?? 1}
         stats={props.stats ?? false}
+        view={view()}
+        traceColor={props.traceColor ?? null}
         onFrame={(s) => props.onFrame?.(s)}
       />
     </View>

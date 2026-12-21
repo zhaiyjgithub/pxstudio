@@ -114,7 +114,7 @@ All rows confirmed against `src/features/trigger/*`, `bridge.cpp` and PXTOOL `tr
 | 47 | Zoom to selected region (region options) (`regionoptions.cpp`) | partial | `Session.showRegion` | UI | The cursor-pair region dialog is not built; `showRegion` is used by search and protocol rows. |
 | 48 | Search cursor line and hit marker (`view.cpp:580-610`) | not done | none | UI+renderer | DESIGN open point. |
 | 49 | Bare-key shortcuts S, I, T, D, M, R, O, Left/Right zoom, 0/1 + Up/Down V/div (`mainwindow.cpp:2993-3100`) | not done | none | UI | One command list already drives menu and toolbar. | **Update:** done (P5 waveform): bare keys via keymap, not while editing.
-| 50 | FFT view (second viewport with its own zoom) | needs core | none | core | See §3.8. |
+| 50 | FFT view (second viewport with its own zoom) | needs core | none | core | See §3.8. | **Update:** done (P5 math): spectrum view with its own frequency axis and zoom.
 
 ### 3.5 Cursors and measurements
 
@@ -220,9 +220,9 @@ DESIGN.md has the full table (24 rows). I confirmed the status of each against `
 
 | # | Function | Status | PXStudio | Gap | Note |
 | --- | --- | --- | --- | --- | --- |
-| 119 | FFT: enable, length, sample interval, source, window (Rectangle, Hann, Hamming, Blackman, Flat_top), DC ignored, Y mode, dBV range (`fftoptions.cpp`, `spectrumtrace.cpp`) | needs core | none | core + renderer | Service has `enable_spectrum(channel, enable)` only; the options are on `SpectrumTrace`. Needs a second viewport with its own zoom (`viewport.cpp` `FFT_VIEW`). |
-| 120 | Math channel: add, subtract, multiply, divide with two sources (`mathoptions.cpp`) | needs core | none | bridge + renderer | `enable_math(ch1, ch2, type)` exists. |
-| 121 | Lissajous: X and Y channel, percent (`lissajousoptions.cpp`) | needs core | none | bridge + renderer | `enable_lissajous` exists; needs an XY lane kind in the renderer. |
+| 119 | FFT: enable, length, sample interval, source, window (Rectangle, Hann, Hamming, Blackman, Flat_top), DC ignored, Y mode, dBV range (`fftoptions.cpp`, `spectrumtrace.cpp`) | needs core | none | core + renderer | Service has `enable_spectrum(channel, enable)` only; the options are on `SpectrumTrace`. Needs a second viewport with its own zoom (`viewport.cpp` `FFT_VIEW`). | **Update:** done (P5 math): FFT options in the Function panel.
+| 120 | Math channel: add, subtract, multiply, divide with two sources (`mathoptions.cpp`) | needs core | none | bridge + renderer | `enable_math(ch1, ch2, type)` exists. | **Update:** done (P5 math): math lane, four operations, two sources.
+| 121 | Lissajous: X and Y channel, percent (`lissajousoptions.cpp`) | needs core | none | bridge + renderer | `enable_lissajous` exists; needs an XY lane kind in the renderer. | **Update:** done (P5 math): XY view.
 
 ### 3.12 Analog / data acquisition mode
 

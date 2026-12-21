@@ -96,31 +96,45 @@ void SpectrumTrace::init_zoom()
     _offset = 0;
 }
 
-static double min_scale(data::SpectrumStack *stack)
+double spectrum_min_scale(uint64_t sample_num)
 {
-    const uint64_t n = stack->get_sample_num();
-    return n > 100 ? 100.0 / n : 1.0;
+    return sample_num > 100 ? 100.0 / sample_num : 1.0;
+}
+
+void spectrum_zoom(double &scale, double &offset, double steps, double anchor, uint64_t sample_num)
+{
+    const double pre_offset = offset + scale * anchor;
+    scale *= std::pow(3.0 / 2.0, -steps);
+    scale = max(min(scale, 1.0), spectrum_min_scale(sample_num));
+    offset = pre_offset - scale * anchor;
+    offset = max(min(offset, 1 - scale), 0.0);
+}
+
+void spectrum_pan(double scale, double &offset, double delta)
+{
+    offset = offset + delta * scale;
+    offset = max(min(offset, 1 - scale), 0.0);
+}
+
+void spectrum_set_scale(double &scale, double &offset, double value, uint64_t sample_num)
+{
+    scale = max(min(value, 1.0), spectrum_min_scale(sample_num));
+    offset = max(min(offset, 1 - scale), 0.0);
 }
 
 void SpectrumTrace::zoom(double steps, double anchor)
 {
-    const double pre_offset = _offset + _scale * anchor;
-    _scale *= std::pow(3.0 / 2.0, -steps);
-    _scale = max(min(_scale, 1.0), min_scale(_spectrum_stack));
-    _offset = pre_offset - _scale * anchor;
-    _offset = max(min(_offset, 1 - _scale), 0.0);
+    spectrum_zoom(_scale, _offset, steps, anchor, _spectrum_stack->get_sample_num());
 }
 
 void SpectrumTrace::pan(double delta)
 {
-    _offset = _offset + delta * _scale;
-    _offset = max(min(_offset, 1 - _scale), 0.0);
+    spectrum_pan(_scale, _offset, delta);
 }
 
 void SpectrumTrace::set_scale(double scale)
 {
-    _scale = max(min(scale, 1.0), min_scale(_spectrum_stack));
-    _offset = max(min(_offset, 1 - _scale), 0.0);
+    spectrum_set_scale(_scale, _offset, scale, _spectrum_stack->get_sample_num());
 }
 
 QString SpectrumTrace::format_freq(double freq, unsigned precision)

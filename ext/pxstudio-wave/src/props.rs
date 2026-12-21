@@ -141,6 +141,28 @@ impl Palette {
     }
 }
 
+/// What the whole view draws (`view` prop).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum View {
+    /// Lanes on the time axis.
+    #[default]
+    Time,
+    /// The FFT spectrum on a frequency axis.
+    Spectrum,
+    /// The Lissajous plot of two channels.
+    Xy,
+}
+impl View {
+    /// From the prop's text: `"time"`, `"spectrum"` or `"xy"`; anything else
+    /// is the time view.
+    pub fn parse(value: Option<&JsonValue>) -> Self {
+        match value.and_then(JsonValue::as_str) {
+            Some("spectrum") => View::Spectrum,
+            Some("xy") => View::Xy,
+            _ => View::Time,
+        }
+    }
+}
 /// What a lane of the waveform shows.
 #[derive(Debug, Clone, PartialEq)]
 pub enum LaneKind {
@@ -150,6 +172,8 @@ pub enum LaneKind {
     Decode { decoder: String, row: i32 },
     /// An analog (data acquisition) or oscilloscope channel.
     Analog { channel: i32, dso: bool },
+    /// The math channel (two oscilloscope channels combined) with its zero line.
+    Math,
 }
 
 /// One horizontal lane: where it is (points from the view's top) and what
@@ -177,7 +201,7 @@ struct LaneJson {
 }
 
 /// From the `layout` prop: `[{ kind: "logic" | "decode" | "analog" |
-/// "dso", y, height, channel?, decoder?, row?, color? }]`. Entries that do
+/// "dso" | "math", y, height, channel?, decoder?, row?, color? }]`. Entries that do
 /// not parse are left out.
 pub fn lanes_from_json(value: Option<&JsonValue>) -> Vec<Lane> {
     let Some(JsonValue::Array(items)) = value else {
@@ -195,6 +219,7 @@ pub fn lanes_from_json(value: Option<&JsonValue>) -> Vec<Lane> {
                 "decode" => LaneKind::Decode { decoder: l.decoder?, row: l.row.unwrap_or(0) },
                 "analog" => LaneKind::Analog { channel: l.channel?, dso: false },
                 "dso" => LaneKind::Analog { channel: l.channel?, dso: true },
+                "math" => LaneKind::Math,
                 _ => return None,
             };
             Some(Lane { kind, y: l.y, height: l.height, color: l.color.as_deref().and_then(Color::parse) })
@@ -220,10 +245,18 @@ mod tests {
             { "kind": "logic", "y": 24, "height": 30, "channel": 3, "color": "#00ff00ff" },
             { "kind": "decode", "y": 60, "height": 20, "decoder": "7", "row": 1 },
             { "kind": "logic", "y": 0, "height": 0, "channel": 1 },
-            { "kind": "nope", "y": 0, "height": 10 }
+            { "kind": "nope", "y": 0, "height": 10 },
+            { "kind": "math", "y": 90, "height": 40, "color": "#ff0000ff" }
         ]);
         let lanes = lanes_from_json(Some(&layout));
-        assert_eq!(lanes.len(), 2);
+        assert_eq!(lanes.len(), 3);
+        assert_eq!(View::parse(Some(&serde_json::json!("spectrum"))), View::Spectrum);
+        assert_eq!(View::parse(Some(&serde_json::json!("xy"))), View::Xy);
+        assert_eq!(View::parse(Some(&serde_json::json!("time"))), View::Time);
+        assert_eq!(View::parse(Some(&serde_json::json!(3))), View::Time);
+        assert_eq!(View::parse(None), View::Time);
+        assert_eq!(lanes[2].kind, LaneKind::Math);
+        assert_eq!((lanes[2].y, lanes[2].height), (90.0, 40.0));
         assert_eq!(lanes[0].kind, LaneKind::Logic { channel: 3 });
         assert_eq!(lanes[1].kind, LaneKind::Decode { decoder: "7".into(), row: 1 });
         let palette = Palette::from_json(Some(&serde_json::json!({ "waveBg": "#102030ff", "decode": ["#ff0000ff"] })));

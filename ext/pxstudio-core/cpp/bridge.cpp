@@ -64,10 +64,16 @@
 #include "pv/data/logicsnapshot.h"
 #include "pv/data/analogsnapshot.h"
 #include "pv/data/dsosnapshot.h"
+#include "pv/data/mathstack.h"
+#include "pv/data/spectrumstack.h"
 #include "pv/data/formatcapability.h"
 #include "pv/model/decodetrace.h"
 #include "pv/model/analogsignal.h"
+#include "pv/model/dial.h"
 #include "pv/model/dsosignal.h"
+#include "pv/model/lissajoustrace.h"
+#include "pv/model/mathtrace.h"
+#include "pv/model/spectrumtrace.h"
 #include "pv/model/signal.h"
 #include "pv/model/viewstate.h"
 
@@ -1021,6 +1027,26 @@ void set_trace_enabled(int32_t index, bool enabled)
 {
     require_idle();
     check(core().service->set_channel_enabled(static_cast<int16_t>(index), enabled));
+    // Math and the XY plot cannot run on a channel that is off: they go off with their source
+    // (a signal reload that rebuilds the channels removes it as well).
+    if (!enabled) {
+        pv::model::MathTrace *math = core().session->get_math_trace();
+        if (math && math->enabled() && (math->src1() == index || math->src2() == index)) {
+            math->set_enable(false);
+            push(EventKind::FunctionsChanged);
+        }
+        pv::model::LissajousTrace *xy = core().session->get_lissajous_trace();
+        if (xy && xy->enabled() && (xy->xIndex() == index || xy->yIndex() == index)) {
+            xy->set_enable(false);
+            push(EventKind::FunctionsChanged);
+        }
+        for (auto *fft : core().session->get_spectrum_traces()) {
+            if (fft->enabled() && fft->get_index() == index) {
+                fft->set_enable(false);
+                push(EventKind::FunctionsChanged);
+            }
+        }
+    }
     // SigSession::OnMessage reloads the signal list.
     core().session->broadcast_msg(DSV_MSG_DEVICE_OPTIONS_UPDATED);
     core().session->notify_signals_changed();
@@ -1198,6 +1224,512 @@ void set_channel_config(int32_t index, bool has_vdiv, uint64_t vdiv, bool has_of
             fail(ErrorCode::ConfigInvalid, "the device refused the probe factor");
     }
     push(EventKind::ProbesChanged);
+}
+
+// ===========================================================================
+// Functions: math, FFT and Lissajous (oscilloscope mode)
+// ===========================================================================
+namespace {
+
+/* Enabled oscilloscope channels, in signal order. */
+std::vector<pv::model::DsoSignal *> enabled_dso()
+{
+    std::vector<pv::model::DsoSignal *> out;
+    for (auto *s : core().session->get_signals())
+        if (auto *dso = as_dso(s))
+            if (dso->enabled())
+                out.push_back(dso);
+    return out;
+}
+
+pv::model::DsoSignal *dso_by_index(int32_t index)
+{
+    for (auto *s : core().session->get_signals())
+        if (s && s->get_index() == index)
+            return as_dso(s);
+    return nullptr;
+}
+
+/* The volts-per-division steps a math of `type` on two channels offers, as
+ * the dial would (value times the dial's factor, in thousandths of the
+ * unit), and the step it starts at. */
+struct MathDial
+{
+    std::vector<uint64_t> values;
+    uint64_t factor = 1;
+    uint64_t initial = 0;
+};
+
+MathDial math_dial(pv::model::DsoSignal *a, pv::model::DsoSignal *b, int type)
+{
+    MathDial out;
+    pv::data::MathStack stack(core().session.get(), a, b, static_cast<pv::data::MathStack::MathType>(type));
+    std::unique_ptr<pv::model::Dial> dial(stack.get_vDial());
+    out.factor = std::max<uint64_t>(1, stack.default_factor());
+    for (uint64_t i = 0; i < dial->get_count(); i++)
+        out.values.push_back(dial->get_value(i) * out.factor);
+    out.initial = stack.default_vDialValue() * out.factor;
+    return out;
+}
+
+/* The FFT's options as the dialog of PXTOOL lists them. */
+constexpr int kFftWindows = 5;
+
+/* SR_CONF_MAX_DSO_SAMPLELIMITS / 2, or 0 when the device has none. */
+uint64_t fft_sample_limit()
+{
+    DeviceAgent *dev = core().session->get_device();
+    uint64_t limit = 0;
+    // Like PXTOOL's dialog: ask the device, whether or not it lists the key.
+    if (!dev->get_config_uint64(SR_CONF_MAX_DSO_SAMPLELIMITS, limit))
+        return 0;
+    return limit / 2;
+}
+
+std::vector<uint64_t> fft_lengths(uint64_t limit)
+{
+    std::vector<uint64_t> out;
+    for (uint64_t l : pv::model::SpectrumTrace::get_length_support()) {
+        if (l >= limit)
+            break;
+        out.push_back(l);
+    }
+    return out;
+}
+
+/* The intervals a length allows: powers of two up to limit / length. */
+std::vector<int32_t> fft_intervals(uint64_t limit, uint64_t length)
+{
+    std::vector<int32_t> out;
+    if (length == 0)
+        return out;
+    const uint64_t max = limit / length;
+    for (uint64_t i = 1; i <= max && i <= (1u << 30); i *= 2)
+        out.push_back(static_cast<int32_t>(i));
+    return out;
+}
+
+pv::model::SpectrumTrace *fft_trace(int32_t index)
+{
+    for (auto *t : core().session->get_spectrum_traces())
+        if (t && t->get_index() == index)
+            return t;
+    return nullptr;
+}
+
+pv::model::SpectrumTrace *fft_enabled_trace()
+{
+    for (auto *t : core().session->get_spectrum_traces())
+        if (t && t->enabled())
+            return t;
+    return nullptr;
+}
+
+/* The trace the FFT options belong to: the enabled one, else the first
+ * enabled oscilloscope channel's. */
+pv::model::SpectrumTrace *fft_current(const std::vector<pv::model::DsoSignal *> &dsos)
+{
+    if (auto *t = fft_enabled_trace())
+        return t;
+    for (auto *d : dsos)
+        if (auto *t = fft_trace(d->get_index()))
+            return t;
+    return nullptr;
+}
+
+void fft_defaults(FftStateRaw &f)
+{
+    f.available = false;
+    f.enabled = false;
+    f.source = -1;
+    f.length = 0;
+    f.interval = 1;
+    f.window = 0;
+    f.dc_ignored = true;
+    f.y_mode = 0;
+    f.dbv_range = 100;
+    f.scale = 1;
+    f.offset = 0;
+    f.bin_hz = 0;
+    f.nyquist_hz = 0;
+    for (int r : pv::model::SpectrumTrace::get_dbv_ranges())
+        f.dbv_ranges.push_back(r);
+}
+
+void fft_state(FftStateRaw &f, const std::vector<pv::model::DsoSignal *> &dsos)
+{
+    for (auto *d : dsos)
+        f.sources.push_back(d->get_index());
+    const uint64_t limit = fft_sample_limit();
+    const auto lengths = fft_lengths(limit);
+    for (uint64_t l : lengths)
+        f.lengths.push_back(l);
+    pv::model::SpectrumTrace *t = fft_current(dsos);
+    if (!t || lengths.empty())
+        return;
+    f.available = true;
+    pv::data::SpectrumStack *stack = t->get_spectrum_stack();
+    f.enabled = t->enabled();
+    f.source = t->get_index();
+    // A stack that was never set up has the length PXTOOL's dialog starts at.
+    f.length = stack->get_sample_num() ? stack->get_sample_num() : lengths.back();
+    for (int32_t i : fft_intervals(limit, f.length))
+        f.intervals.push_back(i);
+    f.interval = stack->get_sample_interval();
+    f.window = stack->get_windows_index();
+    f.dc_ignored = stack->dc_ignored();
+    f.y_mode = t->view_mode();
+    f.dbv_range = t->dbv_range();
+    f.scale = t->get_scale();
+    f.offset = t->get_offset();
+    const double rate = static_cast<double>(core().session->cur_snap_samplerate());
+    f.bin_hz = rate / (static_cast<double>(f.length) * f.interval);
+    f.nyquist_hz = f.bin_hz * static_cast<double>(f.length) / 2.0;
+}
+
+void xy_defaults(XyStateRaw &x)
+{
+    x.available = false;
+    x.enabled = false;
+    x.x = -1;
+    x.y = -1;
+    x.percent = 100;
+    x.percent_min = 100;
+}
+
+void xy_state(XyStateRaw &x, const std::vector<pv::model::DsoSignal *> &dsos)
+{
+    pv::SigSession *session = core().session.get();
+    for (auto *d : dsos)
+        x.sources.push_back(d->get_index());
+    x.available = dsos.size() >= 2;
+    if (!x.available)
+        return;
+    x.percent_min = pv::model::lissajous_percent_min(session->cur_samplelimits());
+    pv::model::LissajousTrace *t = session->get_lissajous_trace();
+    if (t) {
+        x.enabled = t->enabled();
+        x.x = t->xIndex();
+        x.y = t->yIndex();
+        x.percent = pv::model::lissajous_clamp_percent(t->percent(), x.percent_min);
+    } else {
+        x.x = dsos[0]->get_index();
+        x.y = dsos[1]->get_index();
+        // PXTOOL's slider starts at its minimum.
+        x.percent = x.percent_min;
+    }
+}
+
+} // namespace
+
+FunctionStateRaw functions_state()
+{
+    FunctionStateRaw r;
+    MathStateRaw &m = r.math;
+    m.available = false;
+    m.enabled = false;
+    m.op = 0;
+    m.source1 = -1;
+    m.source2 = -1;
+    m.vdiv = 0;
+    m.unit = rust::String("V");
+    m.zero = 0.5;
+    pv::SigSession *session = core().session.get();
+    DeviceAgent *dev = session->get_device();
+    fft_defaults(r.fft);
+    xy_defaults(r.xy);
+    if (!dev->have_instance() || dev->get_work_mode() != DSO)
+        return r;
+    const auto dsos = enabled_dso();
+    fft_state(r.fft, dsos);
+    xy_state(r.xy, dsos);
+    for (auto *d : dsos)
+        m.sources.push_back(d->get_index());
+    m.available = dsos.size() >= 2;
+    if (!m.available)
+        return r;
+    pv::model::MathTrace *trace = session->get_math_trace();
+    if (trace) {
+        m.enabled = trace->enabled();
+        m.op = static_cast<int32_t>(trace->get_math_stack()->get_type());
+        m.source1 = trace->src1();
+        m.source2 = trace->src2();
+        m.vdiv = trace->get_vDialValue() * trace->get_vDialfactor();
+        // Zero is reported from the bottom of the lane, PXTOOL keeps it from the top.
+        m.zero = 1.0 - trace->get_zero_ratio();
+        m.unit = rust::String(trace->get_math_stack()->get_unit(1).toStdString());
+        const uint64_t factor = std::max<uint64_t>(1, trace->get_vDialfactor());
+        auto *dial = trace->get_vDial();
+        for (uint64_t i = 0; i < dial->get_count(); i++)
+            m.vdivs.push_back(dial->get_value(i) * factor);
+    } else {
+        pv::data::MathStack stack(session, dsos[0], dsos[1], pv::data::MathStack::MATH_ADD);
+        const MathDial dial = math_dial(dsos[0], dsos[1], 0);
+        m.source1 = dsos[0]->get_index();
+        m.source2 = dsos[1]->get_index();
+        m.vdiv = dial.initial;
+        m.unit = rust::String(stack.get_unit(1).toStdString());
+        for (uint64_t v : dial.values)
+            m.vdivs.push_back(v);
+    }
+    return r;
+}
+
+void set_math(bool has_enabled, bool enabled, bool has_op, int32_t op, bool has_sources, int32_t source1,
+              int32_t source2, bool has_vdiv, uint64_t vdiv, bool has_zero, double zero)
+{
+    pv::SigSession *session = core().session.get();
+    DeviceAgent *dev = session->get_device();
+    if (!dev->have_instance())
+        fail(ErrorCode::MissingDevice, "no device");
+    if (dev->get_work_mode() != DSO)
+        fail(ErrorCode::InvalidState, "math applies in oscilloscope mode");
+    if (core().store && core().store->is_busy())
+        fail(ErrorCode::SessionBusy, "a save or export is running");
+    if (!(has_enabled || has_op || has_sources || has_vdiv || has_zero))
+        return;
+    const auto dsos = enabled_dso();
+    if (dsos.size() < 2)
+        fail(ErrorCode::InvalidState, "math needs two enabled oscilloscope channels");
+    pv::model::MathTrace *trace = session->get_math_trace();
+    // The state the patch leads to.
+    const bool was_enabled = trace && trace->enabled();
+    int type = trace ? static_cast<int>(trace->get_math_stack()->get_type()) : 0;
+    int32_t s1 = trace ? trace->src1() : dsos[0]->get_index();
+    int32_t s2 = trace ? trace->src2() : dsos[1]->get_index();
+    if (has_op) {
+        if (op < pv::data::MathStack::MATH_ADD || op > pv::data::MathStack::MATH_DIV)
+            fail(ErrorCode::InvalidRequest, "unknown math operation");
+        type = op;
+    }
+    if (has_sources) {
+        s1 = source1;
+        s2 = source2;
+    }
+    pv::model::DsoSignal *a = dso_by_index(s1);
+    pv::model::DsoSignal *b = dso_by_index(s2);
+    if (has_sources) {
+        for (int32_t s : {s1, s2}) {
+            pv::model::DsoSignal *d = dso_by_index(s);
+            if (!d)
+                fail(ErrorCode::ChannelNotFound, "no oscilloscope channel has the index " + std::to_string(s));
+            if (!d->enabled())
+                fail(ErrorCode::InvalidState, "channel " + std::to_string(s) + " is off");
+        }
+    }
+    const bool now_enabled = has_enabled ? enabled : was_enabled;
+    if ((has_vdiv || has_zero) && !now_enabled)
+        fail(ErrorCode::InvalidState, "math is off");
+    if (has_zero && !(zero >= 0.0 && zero <= 1.0))
+        fail(ErrorCode::InvalidRequest, "the zero line must be from 0 to 1");
+    const bool structure = !trace || type != static_cast<int>(trace->get_math_stack()->get_type()) ||
+                           s1 != trace->src1() || s2 != trace->src2();
+    const bool rebuild = structure || (now_enabled && !was_enabled);
+    if (has_vdiv) {
+        const MathDial dial = math_dial(a, b, type);
+        if (std::find(dial.values.begin(), dial.values.end(), vdiv) == dial.values.end())
+            fail(ErrorCode::InvalidRequest, "math has no such volts per division");
+    }
+    // Everything is checked; apply. The render lock is held (this runs on the
+    // core thread), so no query reads the trace while it is replaced.
+    uint64_t keep_sel = 0;
+    double keep_zero = 0.5;
+    if (!structure) {
+        keep_sel = trace->get_vDialSel();
+        keep_zero = trace->get_zero_ratio();
+    }
+    if (rebuild) {
+        session->math_rebuild(now_enabled, a, b, static_cast<pv::data::MathStack::MathType>(type));
+        trace = session->get_math_trace();
+        if (!structure) {
+            // Switching math back on keeps its scale and zero line.
+            trace->get_vDial()->set_sel(keep_sel);
+            trace->set_zero_vrate(keep_zero);
+        }
+    } else if (was_enabled && !now_enabled) {
+        trace->set_enable(false);
+    }
+    if (has_vdiv) {
+        const uint64_t factor = std::max<uint64_t>(1, trace->get_vDialfactor());
+        trace->get_vDial()->set_value(vdiv / factor);
+    }
+    if (has_zero)
+        trace->set_zero_vrate(1.0 - zero);
+    push(EventKind::FunctionsChanged);
+}
+
+void set_fft(bool has_enabled, bool enabled, bool has_source, int32_t source, bool has_length, uint64_t length,
+             bool has_interval, int32_t interval, bool has_window, int32_t window, bool has_dc, bool dc_ignored,
+             bool has_y_mode, int32_t y_mode, bool has_dbv, int32_t dbv_range)
+{
+    pv::SigSession *session = core().session.get();
+    DeviceAgent *dev = session->get_device();
+    if (!dev->have_instance())
+        fail(ErrorCode::MissingDevice, "no device");
+    if (dev->get_work_mode() != DSO)
+        fail(ErrorCode::InvalidState, "the FFT applies in oscilloscope mode");
+    if (core().store && core().store->is_busy())
+        fail(ErrorCode::SessionBusy, "a save or export is running");
+    if (!(has_enabled || has_source || has_length || has_interval || has_window || has_dc || has_y_mode || has_dbv))
+        return;
+    const auto dsos = enabled_dso();
+    const uint64_t limit = fft_sample_limit();
+    const auto lengths = fft_lengths(limit);
+    pv::model::SpectrumTrace *cur = fft_current(dsos);
+    if (dsos.empty() || !cur || lengths.empty())
+        fail(ErrorCode::InvalidState, "the FFT needs an enabled oscilloscope channel");
+    // The state the patch leads to, every value checked before one is applied.
+    int32_t src = cur->get_index();
+    if (has_source) {
+        pv::model::DsoSignal *d = dso_by_index(source);
+        if (!d)
+            fail(ErrorCode::ChannelNotFound, "no oscilloscope channel has the index " + std::to_string(source));
+        if (!d->enabled())
+            fail(ErrorCode::InvalidState, "channel " + std::to_string(source) + " is off");
+        src = source;
+    }
+    pv::model::SpectrumTrace *target = fft_trace(src);
+    if (!target)
+        fail(ErrorCode::ChannelNotFound, "no oscilloscope channel has the index " + std::to_string(src));
+    pv::data::SpectrumStack *old = cur->get_spectrum_stack();
+    uint64_t len = old->get_sample_num() ? old->get_sample_num() : lengths.back();
+    if (has_length) {
+        if (std::find(lengths.begin(), lengths.end(), length) == lengths.end())
+            fail(ErrorCode::InvalidRequest, "the FFT has no such length");
+        len = length;
+    }
+    const auto intervals = fft_intervals(limit, len);
+    int32_t iv = old->get_sample_interval();
+    if (has_interval) {
+        if (std::find(intervals.begin(), intervals.end(), interval) == intervals.end())
+            fail(ErrorCode::InvalidRequest, "the FFT has no such sample interval for this length");
+        iv = interval;
+    } else {
+        // A longer length leaves fewer intervals: keep the largest that fits.
+        while (iv > 1 && std::find(intervals.begin(), intervals.end(), iv) == intervals.end())
+            iv /= 2;
+    }
+    int32_t win = old->get_windows_index();
+    if (has_window) {
+        if (window < 0 || window >= kFftWindows)
+            fail(ErrorCode::InvalidRequest, "the FFT has no such window");
+        win = window;
+    }
+    int32_t ymode = cur->view_mode();
+    if (has_y_mode) {
+        if (y_mode < 0 || y_mode > 1)
+            fail(ErrorCode::InvalidRequest, "the FFT has no such Y axis mode");
+        ymode = y_mode;
+    }
+    int32_t dbv = cur->dbv_range();
+    if (has_dbv) {
+        const auto ranges = pv::model::SpectrumTrace::get_dbv_ranges();
+        if (std::find(ranges.begin(), ranges.end(), dbv_range) == ranges.end())
+            fail(ErrorCode::InvalidRequest, "the FFT has no such dBV range");
+        dbv = dbv_range;
+    }
+    const bool dc = has_dc ? dc_ignored : old->dc_ignored();
+    const bool now_enabled = has_enabled ? enabled : cur->enabled();
+    // Apply (PXTOOL's accept()): one source at a time.
+    const bool moved = target != cur;
+    for (auto *t : session->get_spectrum_traces())
+        t->set_enable(false);
+    pv::data::SpectrumStack *stack = target->get_spectrum_stack();
+    stack->set_dc_ignore(dc);
+    stack->set_sample_num(len);
+    stack->set_sample_interval(iv);
+    stack->set_windows_index(win);
+    target->set_view_mode(static_cast<unsigned int>(ymode));
+    target->set_dbv_range(dbv);
+    if (moved)
+        target->init_zoom();
+    else
+        target->set_scale(target->get_scale());
+    target->set_enable(now_enabled);
+    session->spectrum_rebuild();
+    if (now_enabled && session->is_stopped_status())
+        stack->calc_fft();
+    push(EventKind::FunctionsChanged);
+}
+
+void fft_zoom(double steps, double anchor)
+{
+    pv::model::SpectrumTrace *t = fft_enabled_trace();
+    if (!t)
+        fail(ErrorCode::InvalidState, "the FFT is off");
+    t->zoom(steps, anchor);
+    push(EventKind::FunctionsChanged);
+}
+
+void fft_pan(double delta)
+{
+    pv::model::SpectrumTrace *t = fft_enabled_trace();
+    if (!t)
+        fail(ErrorCode::InvalidState, "the FFT is off");
+    t->pan(delta);
+    push(EventKind::FunctionsChanged);
+}
+
+void fft_zoom_fit()
+{
+    pv::model::SpectrumTrace *t = fft_enabled_trace();
+    if (!t)
+        fail(ErrorCode::InvalidState, "the FFT is off");
+    t->init_zoom();
+    push(EventKind::FunctionsChanged);
+}
+
+void set_xy(bool has_enabled, bool enabled, bool has_x, int32_t x, bool has_y, int32_t y, bool has_percent,
+            int32_t percent)
+{
+    pv::SigSession *session = core().session.get();
+    DeviceAgent *dev = session->get_device();
+    if (!dev->have_instance())
+        fail(ErrorCode::MissingDevice, "no device");
+    if (dev->get_work_mode() != DSO)
+        fail(ErrorCode::InvalidState, "the XY plot applies in oscilloscope mode");
+    if (core().store && core().store->is_busy())
+        fail(ErrorCode::SessionBusy, "a save or export is running");
+    if (!(has_enabled || has_x || has_y || has_percent))
+        return;
+    const auto dsos = enabled_dso();
+    if (dsos.size() < 2)
+        fail(ErrorCode::InvalidState, "the XY plot needs two enabled oscilloscope channels");
+    XyStateRaw cur;
+    xy_defaults(cur);
+    xy_state(cur, dsos);
+    // The state the patch leads to, every value checked before one is applied.
+    int32_t nx = cur.x, ny = cur.y;
+    for (int pass = 0; pass < 2; pass++) {
+        const bool given = pass == 0 ? has_x : has_y;
+        const int32_t v = pass == 0 ? x : y;
+        if (!given)
+            continue;
+        pv::model::DsoSignal *d = dso_by_index(v);
+        if (!d)
+            fail(ErrorCode::ChannelNotFound, "no oscilloscope channel has the index " + std::to_string(v));
+        if (!d->enabled())
+            fail(ErrorCode::InvalidState, "channel " + std::to_string(v) + " is off");
+        (pass == 0 ? nx : ny) = v;
+    }
+    int32_t np = cur.percent;
+    if (has_percent) {
+        if (percent < cur.percent_min || percent > 100)
+            fail(ErrorCode::InvalidRequest,
+                 "the percent must be from " + std::to_string(cur.percent_min) + " to 100");
+        np = percent;
+    }
+    const bool now_enabled = has_enabled ? enabled : cur.enabled;
+    pv::model::LissajousTrace *trace = session->get_lissajous_trace();
+    const bool same = trace && trace->xIndex() == nx && trace->yIndex() == ny && trace->percent() == np;
+    if (same) {
+        trace->set_enable(now_enabled);
+    } else {
+        // The render lock is held (this runs on the core thread), so no query
+        // reads the trace while it is replaced.
+        session->lissajous_rebuild(now_enabled, nx, ny, np);
+    }
+    push(EventKind::FunctionsChanged);
 }
 
 /* The device's automatic measurements of each enabled oscilloscope channel
@@ -3128,6 +3660,199 @@ AnalogColumnsRaw render_analog_columns(int32_t channel, double start, double spc
         const float v = value(last);
         r.min[c] = std::min(lo, v);
         r.max[c] = std::max(hi, v);
+    }
+    r.status = RENDER_OK;
+    return r;
+}
+
+MathColumnsRaw render_math_columns(double start, double spc, uint32_t columns)
+{
+    auto busy_math = [] {
+        MathColumnsRaw b;
+        b.status = RENDER_BUSY;
+        b.sample_count = 0;
+        b.zero = 0.5f;
+        return b;
+    };
+    MathColumnsRaw r;
+    r.status = RENDER_BUSY;
+    r.sample_count = 0;
+    r.zero = 0.5f;
+    if (!(spc > 0) || !std::isfinite(start) || columns == 0 || columns > 65535) {
+        r.status = RENDER_NO_DATA;
+        return r;
+    }
+    RenderGuard guard;
+    if (!guard.ok())
+        return r;
+    pv::SigSession *s = g_core->session.get();
+    std::shared_lock<std::shared_mutex> view(s->view_data_lock());
+    r.status = RENDER_NO_DATA;
+    pv::model::MathTrace *trace = s->get_math_trace();
+    if (!trace || !trace->enabled())
+        return r;
+    pv::data::MathStack *stack = trace->get_math_stack();
+    const uint64_t n = stack->get_sample_num();
+    if (n == 0)
+        return r;
+    // Lane fractions (0 at the bottom): the zero line, and a value's rise
+    // above it (PXTOOL's `zero - value * scale` with the zero kept from the top).
+    const double zero = 1.0 - trace->get_zero_ratio();
+    const double scale = trace->get_scale();
+    r.sample_count = n;
+    r.zero = static_cast<float>(zero);
+    r.min.reserve(columns);
+    r.max.reserve(columns);
+    for (uint32_t c = 0; c < columns; c++) {
+        r.min.push_back(NAN);
+        r.max.push_back(NAN);
+    }
+    // Like render_analog_columns: at most kMaxScan values per column.
+    constexpr uint64_t kMaxScan = 256;
+    std::vector<double> values;
+    for (uint32_t c = 0; c < columns; c++) {
+        const double a = start + c * spc, b = a + spc;
+        if (b <= 0 || a >= static_cast<double>(n))
+            continue;
+        const uint64_t first = static_cast<uint64_t>(std::max(0.0, std::floor(a)));
+        const uint64_t last = std::min<uint64_t>(n - 1, static_cast<uint64_t>(std::max(0.0, std::ceil(b))));
+        const uint64_t span = last - first + 1;
+        const uint64_t step = std::max<uint64_t>(1, span / kMaxScan);
+        double lo = INFINITY, hi = -INFINITY;
+        auto take = [&](const std::vector<double> &v) {
+            for (double x : v) {
+                if (!std::isfinite(x))
+                    continue;
+                lo = std::min(lo, x);
+                hi = std::max(hi, x);
+            }
+        };
+        if (!stack->read_range(first, span, values, step))
+            return busy_math();
+        take(values);
+        if ((last - first) % step != 0) {
+            if (!stack->read_range(last, 1, values, 1))
+                return busy_math();
+            take(values);
+        }
+        if (lo > hi)
+            continue;
+        r.min[c] = static_cast<float>(zero + lo * scale);
+        r.max[c] = static_cast<float>(zero + hi * scale);
+    }
+    r.status = RENDER_OK;
+    return r;
+}
+
+SpectrumRaw render_spectrum(uint32_t columns)
+{
+    SpectrumRaw r;
+    r.status = RENDER_BUSY;
+    r.vmax = 0;
+    r.y_mode = 0;
+    r.dbv_range = 100;
+    r.nyquist_hz = 0;
+    r.bin_hz = 0;
+    r.offset = 0;
+    r.scale = 1;
+    r.dc_ignored = true;
+    r.first_bin = 0;
+    r.bins_per_column = 0;
+    if (columns == 0 || columns > 65535) {
+        r.status = RENDER_NO_DATA;
+        return r;
+    }
+    RenderGuard guard;
+    if (!guard.ok())
+        return r;
+    pv::SigSession *s = g_core->session.get();
+    std::shared_lock<std::shared_mutex> view(s->view_data_lock());
+    r.status = RENDER_NO_DATA;
+    pv::model::SpectrumTrace *t = nullptr;
+    for (auto *c : s->get_spectrum_traces())
+        if (c && c->enabled())
+            t = c;
+    if (!t)
+        return r;
+    pv::data::SpectrumStack *stack = t->get_spectrum_stack();
+    const uint64_t n = stack->get_sample_num();
+    if (n < 2 || !stack->has_spectrum())
+        return r;
+    std::vector<double> bins;
+    if (!stack->read_bins(0, n / 2 + 1, bins)) {
+        r.status = RENDER_BUSY;
+        return r;
+    }
+    if (bins.empty())
+        return r;
+    double vdiv = 0, factor = 0;
+    for (auto *sig : s->get_signals()) {
+        if (sig && sig->get_index() == t->get_index())
+            if (auto *dso = as_dso(sig)) {
+                vdiv = static_cast<double>(dso->get_vDialValue());
+                factor = static_cast<double>(dso->get_factor());
+            }
+    }
+    const double full_size = static_cast<double>(n / 2);
+    const double view_off = full_size * t->get_offset();
+    const double view_size = full_size * t->get_scale();
+    const double rate = static_cast<double>(s->cur_snap_samplerate());
+    r.vmax = pv::data::fft_vmax(vdiv, factor, DS_CONF_DSO_HDIVS);
+    r.y_mode = t->view_mode();
+    r.dbv_range = t->dbv_range();
+    r.bin_hz = rate / (static_cast<double>(n) * stack->get_sample_interval());
+    r.nyquist_hz = r.bin_hz * static_cast<double>(n) / 2.0;
+    r.offset = t->get_offset();
+    r.scale = t->get_scale();
+    r.dc_ignored = stack->dc_ignored();
+    r.first_bin = view_off;
+    r.bins_per_column = view_size / columns;
+    const auto cols = pv::data::reduce_columns(bins, view_off, r.bins_per_column, columns, r.dc_ignored);
+    r.min.reserve(columns);
+    r.max.reserve(columns);
+    for (const auto &c : cols) {
+        r.min.push_back(static_cast<float>(c.min));
+        r.max.push_back(static_cast<float>(c.max));
+    }
+    r.status = RENDER_OK;
+    return r;
+}
+
+XyPointsRaw render_xy_points(uint32_t max_points)
+{
+    XyPointsRaw r;
+    r.status = RENDER_BUSY;
+    if (max_points == 0 || max_points > (1u << 24)) {
+        r.status = RENDER_NO_DATA;
+        return r;
+    }
+    RenderGuard guard;
+    if (!guard.ok())
+        return r;
+    pv::SigSession *s = g_core->session.get();
+    std::shared_lock<std::shared_mutex> view(s->view_data_lock());
+    r.status = RENDER_NO_DATA;
+    pv::model::LissajousTrace *t = s->get_lissajous_trace();
+    if (!t || !t->enabled())
+        return r;
+    auto *dso = static_cast<pv::data::DsoSnapshot *>(s->get_snapshot(SR_CHANNEL_DSO));
+    if (!dso || dso->empty() || dso->get_channel_num() < 2)
+        return r;
+    const int xi = t->xIndex(), yi = t->yIndex();
+    if (!dso->has_data(xi) || !dso->has_data(yi))
+        return r;
+    const uint64_t n = pv::model::lissajous_sample_count(dso->get_sample_count(), t->percent());
+    if (n == 0)
+        return r;
+    const uint8_t *dx = dso->get_samples(0, static_cast<int64_t>(n - 1), static_cast<uint16_t>(xi));
+    const uint8_t *dy = dso->get_samples(0, static_cast<int64_t>(n - 1), static_cast<uint16_t>(yi));
+    if (!dx || !dy)
+        return r;
+    const uint64_t step = pv::model::decimate_xy(n, max_points);
+    r.points.reserve(static_cast<size_t>(((n + step - 1) / step) * 2));
+    for (uint64_t i = 0; i < n; i += step) {
+        r.points.push_back(dx[i]);
+        r.points.push_back(dy[i]);
     }
     r.status = RENDER_OK;
     return r;

@@ -566,6 +566,345 @@ impl ChannelConfigPatch {
     }
 }
 
+/// How the math channel combines its two sources.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum)]
+pub enum MathOp {
+    #[default]
+    Add,
+    Sub,
+    Mul,
+    Div,
+}
+impl MathOp {
+    fn from_raw(value: i32) -> Self {
+        match value {
+            1 => MathOp::Sub,
+            2 => MathOp::Mul,
+            3 => MathOp::Div,
+            _ => MathOp::Add,
+        }
+    }
+    fn raw(self) -> i32 {
+        match self {
+            MathOp::Add => 0,
+            MathOp::Sub => 1,
+            MathOp::Mul => 2,
+            MathOp::Div => 3,
+        }
+    }
+}
+/// The math channel: two oscilloscope channels added, subtracted, multiplied
+/// or divided, drawn as its own lane in the time view.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct MathState {
+    /// Oscilloscope mode with two enabled channels. `setMath` rejects with
+    /// `invalidState` otherwise.
+    pub available: bool,
+    pub enabled: bool,
+    pub op: MathOp,
+    /// The two source channels' indexes (as in `traces`).
+    pub source1: i32,
+    pub source2: i32,
+    /// The channels a source can be: the enabled oscilloscope channels.
+    pub sources: Vec<i32>,
+    /// Per division in thousandths of `unit` (500 is 500 mV for a sum).
+    pub vdiv: f64,
+    /// The divisions that can be set, ascending.
+    pub vdivs: Vec<f64>,
+    /// The result's unit: `V`, `V*V` or `V/V`.
+    pub unit: String,
+    /// The zero line's height in the lane, 0 (bottom) to 1 (top).
+    pub zero: f64,
+}
+impl From<ffi::MathStateRaw> for MathState {
+    fn from(m: ffi::MathStateRaw) -> Self {
+        Self {
+            available: m.available,
+            enabled: m.enabled,
+            op: MathOp::from_raw(m.op),
+            source1: m.source1,
+            source2: m.source2,
+            sources: m.sources,
+            vdiv: m.vdiv as f64,
+            vdivs: m.vdivs.iter().map(|v| *v as f64).collect(),
+            unit: m.unit,
+            zero: m.zero,
+        }
+    }
+}
+/// The window the FFT applies to the samples.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum)]
+pub enum FftWindow {
+    #[default]
+    Rectangle,
+    Hann,
+    Hamming,
+    Blackman,
+    FlatTop,
+}
+impl FftWindow {
+    fn from_raw(value: i32) -> Self {
+        match value {
+            1 => FftWindow::Hann,
+            2 => FftWindow::Hamming,
+            3 => FftWindow::Blackman,
+            4 => FftWindow::FlatTop,
+            _ => FftWindow::Rectangle,
+        }
+    }
+    fn raw(self) -> i32 {
+        match self {
+            FftWindow::Rectangle => 0,
+            FftWindow::Hann => 1,
+            FftWindow::Hamming => 2,
+            FftWindow::Blackman => 3,
+            FftWindow::FlatTop => 4,
+        }
+    }
+}
+/// The spectrum's vertical axis.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum)]
+pub enum FftYMode {
+    /// Volts (RMS), 0 to full scale.
+    #[default]
+    Linear,
+    /// dBV (RMS) over `dbvRange` below full scale.
+    Dbv,
+}
+impl FftYMode {
+    fn from_raw(value: i32) -> Self {
+        if value == 1 { FftYMode::Dbv } else { FftYMode::Linear }
+    }
+    fn raw(self) -> i32 {
+        match self {
+            FftYMode::Linear => 0,
+            FftYMode::Dbv => 1,
+        }
+    }
+}
+/// The FFT spectrum of one oscilloscope channel, drawn by the waveform view
+/// with `view: "spectrum"`.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct FftState {
+    /// Oscilloscope mode with an enabled channel. `setFft` rejects with
+    /// `invalidState` otherwise.
+    pub available: bool,
+    pub enabled: bool,
+    /// The channel the options belong to: the enabled one, else the first
+    /// enabled channel. One source runs at a time.
+    pub source: i32,
+    /// The channels a source can be: the enabled oscilloscope channels.
+    pub sources: Vec<i32>,
+    /// Samples per transform, one of `lengths`.
+    pub length: f64,
+    pub lengths: Vec<f64>,
+    /// Every n-th sample is used, one of `intervals` (they depend on `length`).
+    pub interval: f64,
+    pub intervals: Vec<f64>,
+    pub window: FftWindow,
+    /// Leave the DC bin out of the picture.
+    pub dc_ignored: bool,
+    pub y_mode: FftYMode,
+    /// Decibels shown below full scale in `Dbv` mode, one of `dbvRanges`.
+    pub dbv_range: f64,
+    pub dbv_ranges: Vec<f64>,
+    /// The visible fraction of the spectrum, 0 to 1 (1: all of it).
+    pub scale: f64,
+    /// The visible part's left edge, 0 to `1 - scale`.
+    pub offset: f64,
+    /// Frequency step of one bin in Hz.
+    pub bin_hz: f64,
+    /// The highest frequency in Hz (the right edge at `scale` 1).
+    pub nyquist_hz: f64,
+}
+impl From<ffi::FftStateRaw> for FftState {
+    fn from(f: ffi::FftStateRaw) -> Self {
+        Self {
+            available: f.available,
+            enabled: f.enabled,
+            source: f.source,
+            sources: f.sources,
+            length: f.length as f64,
+            lengths: f.lengths.iter().map(|v| *v as f64).collect(),
+            interval: f64::from(f.interval),
+            intervals: f.intervals.iter().map(|v| f64::from(*v)).collect(),
+            window: FftWindow::from_raw(f.window),
+            dc_ignored: f.dc_ignored,
+            y_mode: FftYMode::from_raw(f.y_mode),
+            dbv_range: f64::from(f.dbv_range),
+            dbv_ranges: f.dbv_ranges.iter().map(|v| f64::from(*v)).collect(),
+            scale: f.scale,
+            offset: f.offset,
+            bin_hz: f.bin_hz,
+            nyquist_hz: f.nyquist_hz,
+        }
+    }
+}
+/// The Lissajous (XY) plot of two oscilloscope channels, drawn by the
+/// waveform view with `view: "xy"`.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct XyState {
+    /// Oscilloscope mode with two enabled channels. `setXy` rejects with
+    /// `invalidState` otherwise.
+    pub available: bool,
+    pub enabled: bool,
+    /// The channel on the horizontal axis (an index of `sources`).
+    pub x: i32,
+    /// The channel on the vertical axis.
+    pub y: i32,
+    /// The channels an axis can be: the enabled oscilloscope channels.
+    pub sources: Vec<i32>,
+    /// Share of the capture plotted, `percentMin` to 100.
+    pub percent: f64,
+    pub percent_min: f64,
+}
+impl From<ffi::XyStateRaw> for XyState {
+    fn from(x: ffi::XyStateRaw) -> Self {
+        Self {
+            available: x.available,
+            enabled: x.enabled,
+            x: x.x,
+            y: x.y,
+            sources: x.sources,
+            percent: f64::from(x.percent),
+            percent_min: f64::from(x.percent_min),
+        }
+    }
+}
+/// Math, FFT and the XY plot: the oscilloscope's functions.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct FunctionState {
+    pub math: MathState,
+    pub fft: FftState,
+    pub xy: XyState,
+}
+impl From<ffi::FunctionStateRaw> for FunctionState {
+    fn from(f: ffi::FunctionStateRaw) -> Self {
+        Self { math: f.math.into(), fft: f.fft.into(), xy: f.xy.into() }
+    }
+}
+/// Changes to the math channel; what is left out stays. Changing `op` or the
+/// sources resets the volts per division and the zero line.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct MathPatch {
+    pub enabled: Option<bool>,
+    pub op: Option<MathOp>,
+    /// Both sources, or none: `[source1, source2]` (indexes of `sources`).
+    pub sources: Option<Vec<i32>>,
+    /// One of `vdivs`.
+    pub vdiv: Option<f64>,
+    /// 0 to 1.
+    pub zero: Option<f64>,
+}
+/// A patch as the core takes it: a flag and a value per setting.
+pub(crate) struct MathArgs {
+    pub enabled: Option<bool>,
+    pub op: Option<i32>,
+    pub sources: Option<(i32, i32)>,
+    pub vdiv: Option<u64>,
+    pub zero: Option<f64>,
+}
+impl MathPatch {
+    pub(crate) fn to_args(&self) -> Result<MathArgs, PxError> {
+        let sources = match &self.sources {
+            None => None,
+            Some(list) if list.len() == 2 => Some((list[0], list[1])),
+            Some(list) => {
+                return Err(PxError::invalid(format!("`sources` takes two channels, got {}", list.len())));
+            }
+        };
+        let vdiv = match self.vdiv {
+            None => None,
+            Some(v) if v.is_finite() && v >= 0.0 && v.fract() == 0.0 && v <= MAX_SAMPLE => Some(v as u64),
+            Some(v) => return Err(PxError::invalid(format!("`vdiv` must be a whole number, got {v}"))),
+        };
+        if let Some(z) = self.zero
+            && !(0.0..=1.0).contains(&z)
+        {
+            return Err(PxError::invalid(format!("`zero` must be from 0 to 1, got {z}")));
+        }
+        Ok(MathArgs { enabled: self.enabled, op: self.op.map(MathOp::raw), sources, vdiv, zero: self.zero })
+    }
+}
+/// Changes to the FFT; what is left out stays. Every value is checked against
+/// the lists in `FftState` before one is applied.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct FftPatch {
+    pub enabled: Option<bool>,
+    /// An enabled channel; the FFT moves to it (and turns the others off).
+    pub source: Option<i32>,
+    /// One of `lengths`.
+    pub length: Option<f64>,
+    /// One of `intervals` for the (new) length.
+    pub interval: Option<f64>,
+    pub window: Option<FftWindow>,
+    pub dc_ignored: Option<bool>,
+    pub y_mode: Option<FftYMode>,
+    /// One of `dbvRanges`.
+    pub dbv_range: Option<f64>,
+}
+/// A patch as the core takes it: a flag and a value per setting.
+pub(crate) struct FftArgs {
+    pub enabled: Option<bool>,
+    pub source: Option<i32>,
+    pub length: Option<u64>,
+    pub interval: Option<i32>,
+    pub window: Option<i32>,
+    pub dc_ignored: Option<bool>,
+    pub y_mode: Option<i32>,
+    pub dbv_range: Option<i32>,
+}
+/// A whole number from 0 up to `max`, or an `InvalidRequest` naming `what`.
+fn whole(what: &str, value: Option<f64>, max: f64) -> Result<Option<f64>, PxError> {
+    match value {
+        None => Ok(None),
+        Some(v) if v.is_finite() && v >= 0.0 && v.fract() == 0.0 && v <= max => Ok(Some(v)),
+        Some(v) => Err(PxError::invalid(format!("`{what}` must be a whole number, got {v}"))),
+    }
+}
+impl FftPatch {
+    pub(crate) fn to_args(&self) -> Result<FftArgs, PxError> {
+        Ok(FftArgs {
+            enabled: self.enabled,
+            source: self.source,
+            length: whole("length", self.length, MAX_SAMPLE)?.map(|v| v as u64),
+            interval: whole("interval", self.interval, f64::from(i32::MAX))?.map(|v| v as i32),
+            window: self.window.map(FftWindow::raw),
+            dc_ignored: self.dc_ignored,
+            y_mode: self.y_mode.map(FftYMode::raw),
+            dbv_range: whole("dbvRange", self.dbv_range, f64::from(i32::MAX))?.map(|v| v as i32),
+        })
+    }
+}
+/// Changes to the XY plot; what is left out stays. Every value is checked
+/// before one is applied.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct XyPatch {
+    pub enabled: Option<bool>,
+    /// An enabled oscilloscope channel.
+    pub x: Option<i32>,
+    /// An enabled oscilloscope channel.
+    pub y: Option<i32>,
+    /// A whole number from `percentMin` to 100.
+    pub percent: Option<f64>,
+}
+/// A patch as the core takes it: a flag and a value per setting.
+pub(crate) struct XyArgs {
+    pub enabled: Option<bool>,
+    pub x: Option<i32>,
+    pub y: Option<i32>,
+    pub percent: Option<i32>,
+}
+impl XyPatch {
+    pub(crate) fn to_args(&self) -> Result<XyArgs, PxError> {
+        Ok(XyArgs {
+            enabled: self.enabled,
+            x: self.x,
+            y: self.y,
+            percent: whole("percent", self.percent, 100.0)?.map(|v| v as i32),
+        })
+    }
+}
 /// Changes to a trace; what is left out stays.
 #[derive(Debug, Clone, Default, PartialEq, JsObject)]
 pub struct TracePatch {

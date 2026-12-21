@@ -80,6 +80,7 @@ export const en = {
   "panel.scope": "Scope",
   "panel.mcp": "MCP",
   "panel.postproc": "Filter",
+  "panel.function": "Function",
   "panel.protocol": "Protocol",
   "panel.log": "Log",
   "panel.unavailable": "Not available yet.",

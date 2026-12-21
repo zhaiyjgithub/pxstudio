@@ -214,7 +214,8 @@ pub(crate) fn core_event(event: &CoreEvent) {
         | EventKind::SignalsChanged
         | EventKind::DecodeDone
         | EventKind::FrameEnded
-        | EventKind::TriggerReceived => changed(),
+        | EventKind::TriggerReceived
+        | EventKind::FunctionsChanged => changed(),
         _ => {}
     }
 }
@@ -328,6 +329,92 @@ pub fn analog_columns(
     match r.status {
         1 => Err(Busy),
         0 => Ok(Some(AnalogColumns { sample_count: r.sample_count, min: r.min, max: r.max })),
+        _ => Ok(None),
+    }
+}
+
+/// The math channel per column: the lowest and highest value in each as
+/// fractions of the lane (0: bottom), `zero` the zero line's fraction. NaN:
+/// no data.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MathColumns {
+    pub sample_count: u64,
+    pub zero: f32,
+    pub min: Vec<f32>,
+    pub max: Vec<f32>,
+}
+
+/// The math channel over the columns, as [`analog_columns`]. `Ok(None)`:
+/// math is off or has no data yet.
+pub fn math_columns(start: f64, samples_per_column: f64, columns: u32) -> Result<Option<MathColumns>, Busy> {
+    let r = ffi::render_math_columns(start, samples_per_column, columns.min(65535));
+    match r.status {
+        1 => Err(Busy),
+        0 => Ok(Some(MathColumns { sample_count: r.sample_count, zero: r.zero, min: r.min, max: r.max })),
+        _ => Ok(None),
+    }
+}
+
+/// The FFT spectrum per column: the lowest and highest bin magnitude in each
+/// (volts, linear), NaN where a column has no bin, plus what maps them to the
+/// picture and the frequency axis.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SpectrumColumns {
+    pub min: Vec<f32>,
+    pub max: Vec<f32>,
+    /// Full scale of the linear axis, in volts.
+    pub vmax: f64,
+    /// 0 linear, 1 dBV.
+    pub y_mode: i32,
+    pub dbv_range: i32,
+    pub nyquist_hz: f64,
+    pub bin_hz: f64,
+    /// The visible fraction of the spectrum and its left edge.
+    pub scale: f64,
+    pub offset: f64,
+    pub dc_ignored: bool,
+    /// The first visible bin (fractional) and the bins one column spans.
+    pub first_bin: f64,
+    pub bins_per_column: f64,
+}
+
+/// The enabled FFT over `columns` columns. `Ok(None)`: the FFT is off or has
+/// no spectrum yet.
+pub fn spectrum(columns: u32) -> Result<Option<SpectrumColumns>, Busy> {
+    let r = ffi::render_spectrum(columns.min(65535));
+    match r.status {
+        1 => Err(Busy),
+        0 => Ok(Some(SpectrumColumns {
+            min: r.min,
+            max: r.max,
+            vmax: r.vmax,
+            y_mode: r.y_mode,
+            dbv_range: r.dbv_range,
+            nyquist_hz: r.nyquist_hz,
+            bin_hz: r.bin_hz,
+            scale: r.scale,
+            offset: r.offset,
+            dc_ignored: r.dc_ignored,
+            first_bin: r.first_bin,
+            bins_per_column: r.bins_per_column,
+        })),
+        _ => Ok(None),
+    }
+}
+
+/// The XY plot's points: `x, y` sample bytes (0 to 255), evenly decimated.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct XyPoints {
+    pub points: Vec<(u8, u8)>,
+}
+
+/// At most `max_points` points of the enabled XY plot. `Ok(None)`: the plot is
+/// off or the capture has no data of both channels.
+pub fn xy_points(max_points: u32) -> Result<Option<XyPoints>, Busy> {
+    let r = ffi::render_xy_points(max_points);
+    match r.status {
+        1 => Err(Busy),
+        0 => Ok(Some(XyPoints { points: r.points.chunks_exact(2).map(|p| (p[0], p[1])).collect() })),
         _ => Ok(None),
     }
 }

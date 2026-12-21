@@ -50,6 +50,8 @@ pub struct Dirty {
     pub probes: bool,
     /// The oscilloscope's automatic measurements.
     pub measures: bool,
+    /// Math, FFT and the XY plot.
+    pub functions: bool,
     /// The batch has high-frequency events: hold it open for a frame.
     pub high_rate: bool,
 }
@@ -70,12 +72,13 @@ impl Dirty {
             options: true,
             probes: true,
             measures: true,
+            functions: true,
             high_rate: false,
         }
     }
 
     pub fn any(&self) -> bool {
-        self.capture || self.config || self.traces || self.view || self.decoders || self.device || self.devices || self.trigger || self.glitch || self.options || self.probes || self.measures
+        self.capture || self.config || self.traces || self.view || self.decoders || self.device || self.devices || self.trigger || self.glitch || self.options || self.probes || self.measures || self.functions
     }
 
     /// Folds `event` in.
@@ -107,6 +110,7 @@ impl Dirty {
                         self.options = true;
                         self.probes = true;
                         self.measures = true;
+                        self.functions = true;
                     }
                 }
             }
@@ -139,6 +143,7 @@ impl Dirty {
                 self.options = true;
                 self.probes = true;
                 self.measures = true;
+                self.functions = true;
             }
             EventKind::SessionError => self.capture = true,
             EventKind::DecodeDone => {
@@ -148,6 +153,7 @@ impl Dirty {
             EventKind::ViewChanged => self.view = true,
             EventKind::TriggerChanged => self.trigger = true,
             EventKind::ProbesChanged => self.probes = true,
+            EventKind::FunctionsChanged => self.functions = true,
             _ => {}
         }
     }
@@ -238,6 +244,7 @@ struct Snapshot {
     options: Option<Vec<DeviceOption>>,
     probes: Option<Vec<ChannelConfig>>,
     measures: Option<Vec<DsoMeasurement>>,
+    functions: Option<FunctionState>,
 }
 
 /// Reads what `dirty` names from the core and writes the changed signals.
@@ -260,6 +267,7 @@ pub async fn refresh(dirty: Dirty) -> Result<(), PxError> {
             options: d.options.then(|| ffi::list_device_options().into_iter().map(Into::into).collect()),
             probes: d.probes.then(|| ffi::channel_configs().into_iter().map(Into::into).collect()),
             measures: d.measures.then(crate::api::read_dso_measurements),
+            functions: d.functions.then(|| ffi::functions_state().into()),
         }
     })
     .await?;
@@ -275,6 +283,7 @@ pub async fn refresh(dirty: Dirty) -> Result<(), PxError> {
     put(snapshot.options);
     put(snapshot.probes);
     put(snapshot.measures);
+    put(snapshot.functions);
     Ok(())
 }
 
@@ -356,6 +365,22 @@ mod tests {
         assert!(!d.probes);
     }
 
+    #[test]
+    fn function_changes_mark_the_functions() {
+        let mut d = Dirty::default();
+        d.add(&event(EventKind::FunctionsChanged, 0));
+        assert_eq!(d, Dirty { functions: true, ..Dirty::default() });
+        // Channel lists and device messages reset them.
+        let mut d = Dirty::default();
+        d.add(&event(EventKind::SignalsChanged, 0));
+        assert!(d.functions);
+        let mut d = Dirty::default();
+        d.add(&event(EventKind::CoreMessage, 6007));
+        assert!(d.functions);
+        let mut d = Dirty::default();
+        d.add(&event(EventKind::DataUpdated, 0));
+        assert!(!d.functions);
+    }
     #[test]
     fn data_changes_mark_the_glitch_filter() {
         let mut d = Dirty::default();

@@ -1,11 +1,11 @@
 // The waveform's lanes: what each horizontal band of the renderer shows,
 // laid out from the session's traces and decoders. The trace headers (P5)
 // use the same layout, so headers and lanes line up.
-import type { DecoderState, TraceInfo } from "pxstudio-core";
+import type { DecoderState, FunctionState, TraceInfo } from "pxstudio-core";
 
 /** A lane as the `pxstudio/waveform` renderer takes it (points). */
 export interface WaveLane {
-  kind: "logic" | "decode" | "analog" | "dso";
+  kind: "logic" | "decode" | "analog" | "dso" | "math";
   y: number;
   height: number;
   /** The channel (logic, analog, dso lanes). */
@@ -40,12 +40,14 @@ export type ChannelHeights = Readonly<Record<number, number>>;
 
 /** Enabled traces top to bottom, then each decoder's rows that have
  * annotations (or its first row while it has none). A channel's lane is
- * `heights[channel]` tall when given, else the size of its kind. */
+ * `heights[channel]` tall when given, else the size of its kind. With math on
+ * (and XY off) a math lane of the analog size follows the traces. */
 export function layoutLanes(
   traces: readonly TraceInfo[],
   decoders: readonly DecoderState[],
   sizes: LaneSizes = defaultLaneSizes,
   heights: ChannelHeights = {},
+  functions?: Pick<FunctionState, "math" | "xy">,
 ): WaveLane[] {
   const lanes: WaveLane[] = [];
   let y = sizes.top;
@@ -61,6 +63,11 @@ export function layoutLanes(
       label: t.name,
     });
     y += height;
+  }
+  // The math channel follows the traces; the XY plot shows no lanes at all.
+  if (functions?.math.enabled && !functions.xy.enabled) {
+    lanes.push({ kind: "math", y, height: sizes.analog, label: "Math" });
+    y += sizes.analog;
   }
   for (const d of decoders) {
     for (const r of shownRows(d)) {

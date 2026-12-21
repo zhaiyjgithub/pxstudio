@@ -74,6 +74,7 @@ const DEVICE_CHANGE: Dirty = Dirty {
     options: true,
     probes: true,
     measures: true,
+    functions: true,
     high_rate: false,
 };
 
@@ -90,6 +91,7 @@ const TRIGGER_ONLY: Dirty = Dirty {
     options: false,
     probes: false,
     measures: false,
+    functions: false,
     high_rate: false,
 };
 
@@ -98,8 +100,10 @@ const GLITCH_CHANGE: Dirty = Dirty { glitch: true, capture: true, view: true, de
 /// A channel's vertical settings changed; its trace data scale follows.
 const PROBES_ONLY: Dirty = Dirty { probes: true, measures: true, view: true, ..only(false, false, false, false, false) };
 
+/// Math, FFT or XY settings changed.
+const FUNCTIONS_ONLY: Dirty = Dirty { functions: true, view: true, ..only(false, false, false, false, false) };
 const fn only(capture: bool, config: bool, traces: bool, view: bool, decoders: bool) -> Dirty {
-    Dirty { capture, config, traces, view, decoders, device: false, devices: false, trigger: false, glitch: false, options: false, probes: false, measures: false, high_rate: false }
+    Dirty { capture, config, traces, view, decoders, device: false, devices: false, trigger: false, glitch: false, options: false, probes: false, measures: false, functions: false, high_rate: false }
 }
 
 /// The results of the last decoder restore (`openFile`, `loadDecoders`).
@@ -266,6 +270,15 @@ impl Session {
         global::<Vec<ChannelConfig>>()
     }
 
+    /// Math, FFT and the XY plot of oscilloscope mode: whether each is
+    /// available (oscilloscope mode with enough enabled channels), on, and
+    /// its settings. Updates after `setMath` and when the device, its mode
+    /// or the enabled channels change (which turns the functions off).
+    pub async fn functions(this: Instance<Self>) -> Signal<FunctionState> {
+        let _ = this;
+        pump::ensure();
+        global::<FunctionState>()
+    }
     /// The oscilloscope's automatic measurements of each enabled channel
     /// (frequency, period, duty, levels, rise and fall time, ...): one entry
     /// per channel and `DsoMeasurementKind`, with `value` `null` where the
@@ -470,6 +483,78 @@ impl Session {
         Ok(())
     }
 
+    /// Changes the math channel (see `functions`), also while it captures.
+    /// Every given value is checked before one is applied. Changing `op` or
+    /// the sources starts the volts per division and the zero line over.
+    /// Rejects with `invalidState` outside oscilloscope mode, with fewer
+    /// than two enabled channels, for a source that is off, and for a scale
+    /// or zero line while math is off; with `channelNotFound` for a source
+    /// that is no oscilloscope channel; with `invalidRequest` for a value
+    /// math does not offer.
+    pub async fn set_math(this: Instance<Self>, patch: MathPatch) -> Result<(), JsError> {
+        let _ = this;
+        api::set_math(patch).await?;
+        settle(FUNCTIONS_ONLY).await?;
+        Ok(())
+    }
+    /// Changes the FFT (see `functions`), also while it captures. Every given
+    /// value is checked before one is applied; one source runs at a time, so
+    /// turning it on or moving `source` turns the others off. Rejects with
+    /// `invalidState` outside oscilloscope mode, without an enabled channel
+    /// and for a source that is off; with `channelNotFound` for a source that
+    /// is no oscilloscope channel; with `invalidRequest` for a length,
+    /// interval, window or dBV range the lists in `fft` do not offer.
+    pub async fn set_fft(this: Instance<Self>, patch: FftPatch) -> Result<(), JsError> {
+        let _ = this;
+        api::set_fft(patch).await?;
+        settle(FUNCTIONS_ONLY).await?;
+        Ok(())
+    }
+    /// Changes the XY plot (see `functions`), also while it captures. Every
+    /// given value is checked before one is applied. Rejects with
+    /// `invalidState` outside oscilloscope mode, with fewer than two enabled
+    /// channels and for an axis that is off; with `channelNotFound` for an
+    /// axis that is no oscilloscope channel; with `invalidRequest` for a
+    /// percent outside `percentMin` to 100 or not a whole number.
+    pub async fn set_xy(this: Instance<Self>, patch: XyPatch) -> Result<(), JsError> {
+        let _ = this;
+        api::set_xy(patch).await?;
+        settle(FUNCTIONS_ONLY).await?;
+        Ok(())
+    }
+    /// Zooms the spectrum by `steps` (3/2 per step, negative zooms out)
+    /// around `anchor`, 0 (left) to 1 (right) across the visible part. The
+    /// view stays inside the spectrum. Rejects with `invalidState` while the
+    /// FFT is off.
+    pub async fn fft_zoom(this: Instance<Self>, steps: f64, anchor: f64) -> Result<(), JsError> {
+        let _ = this;
+        if !steps.is_finite() || !anchor.is_finite() {
+            return Err(PxError::invalid("`steps` and `anchor` must be numbers").into());
+        }
+        api::fft_zoom(steps, anchor.clamp(0.0, 1.0)).await?;
+        settle(FUNCTIONS_ONLY).await?;
+        Ok(())
+    }
+    /// Moves the spectrum by `delta` visible widths (positive: right). The
+    /// view stays inside the spectrum. Rejects with `invalidState` while the
+    /// FFT is off.
+    pub async fn fft_pan(this: Instance<Self>, delta: f64) -> Result<(), JsError> {
+        let _ = this;
+        if !delta.is_finite() {
+            return Err(PxError::invalid("`delta` must be a number").into());
+        }
+        api::fft_pan(delta).await?;
+        settle(FUNCTIONS_ONLY).await?;
+        Ok(())
+    }
+    /// Shows the whole spectrum again (`scale` 1, `offset` 0). Rejects with
+    /// `invalidState` while the FFT is off.
+    pub async fn fft_zoom_fit(this: Instance<Self>) -> Result<(), JsError> {
+        let _ = this;
+        api::fft_zoom_fit().await?;
+        settle(FUNCTIONS_ONLY).await?;
+        Ok(())
+    }
     /// The oscilloscope's auto set, PXTOOL's "Auto" button: while the scope
     /// runs it steps the volts per division and the time per division and
     /// sets the trigger level of channel `channel` until the display is

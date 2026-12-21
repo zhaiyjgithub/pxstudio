@@ -50,6 +50,19 @@ test("Auto shares the free height, clamped to 1X..8X; a multiplier fixes the hei
   expect(channelHeights([trace(0)], [decoder(2)], {}, 24 + 44 + 60)).toEqual({ 0: 60 });
 });
 
+test("a math lane is a fixed analog-size lane after the traces", () => {
+  const traces = [trace(0), trace(1)];
+  const fn = { math: { enabled: true }, xy: { enabled: false } } as never;
+  const lanes = layoutLanes(traces, [decoder(1)], defaultLaneSizes, {}, fn);
+  expect(lanes.map((l) => [l.kind, l.y, l.height])).toEqual([
+    ["logic", 24, 28],
+    ["logic", 52, 28],
+    ["math", 80, 96],
+    ["decode", 176, 22],
+  ]);
+  // The math lane's height comes off the free height before Auto shares it.
+  expect(channelHeights(traces, [], {}, 24 + 96 + 2 * 50, defaultLaneSizes, true)).toEqual({ 0: 50, 1: 50 });
+});
 test("stored heights and hex colors are parsed strictly", () => {
   expect(parseChoices('{"heights":{"0":2,"3":8,"5":"auto","6":3}}')).toEqual({ 0: 2, 3: 8 });
   expect(parseChoices("nonsense")).toEqual({});

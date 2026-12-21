@@ -14,12 +14,17 @@ export function WaveformPanel(props: { core: Core }) {
   const core = props.core;
   // The lanes' area (the ruler and the lanes, without the scroll bar below).
   const viewHeight = signal(0);
+  // The whole panel: the spectrum takes 40% of it (160 points at least).
+  const panelHeight = signal(0);
+  const spectrumHeight = () => Math.max(160, Math.round(panelHeight() * 0.4));
   const scrollTop = signal(0);
   const lanes = () => {
     const traces = core.traces();
     const decoders = core.decoders();
-    const heights = channelHeights(traces, decoders, rowHeights.choices(), viewHeight());
-    return layoutLanes(traces, decoders, defaultLaneSizes, heights);
+    const fn = core.functions();
+    const mathLane = !!fn?.math.enabled && !fn.xy.enabled;
+    const heights = channelHeights(traces, decoders, rowHeights.choices(), viewHeight(), defaultLaneSizes, mathLane);
+    return layoutLanes(traces, decoders, defaultLaneSizes, heights, fn);
   };
   const ruler = defaultLaneSizes.top;
   // The lanes' end, and how far they scroll: nothing while they fit.
@@ -49,9 +54,12 @@ export function WaveformPanel(props: { core: Core }) {
     );
   };
   return (
-    <View class="flex-1 bg-wave-bg">
+    <View class="flex-1 bg-wave-bg" onLayout={(e) => panelHeight.set(e.bounds.size.height)}>
       <If when={core.session()}>
         {(s) => (
+          <If
+            when={core.functions()?.xy.enabled}
+            else={
           <>
             <View class="flex-1 flex-row" onLayout={(e) => viewHeight.set(e.bounds.size.height)}>
               <TraceHeaders core={core} lanes={lanes()} heights={rowHeights} ruler={ruler} scrollY={scrollY()} />
@@ -98,7 +106,24 @@ export function WaveformPanel(props: { core: Core }) {
               </If>
               <View class="w-3 shrink-0" />
             </View>
+            <If when={core.functions()?.fft.enabled}>
+              <View style={{ height: spectrumHeight() }} class="shrink-0 border-t border-border">
+                <Waveform
+                  class="flex-1"
+                  testID="spectrum"
+                  accessibilityLabel="Spectrum"
+                  view="spectrum"
+                  session={s()}
+                  lanes={[]}
+                  palette={wavePalette()}
+                />
+              </View>
+            </If>
           </>
+            }
+          >
+            <Waveform class="flex-1" testID="xy" accessibilityLabel="XY plot" view="xy" session={s()} lanes={[]} palette={wavePalette()} />
+          </If>
         )}
       </If>
     </View>

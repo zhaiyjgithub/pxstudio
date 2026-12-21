@@ -252,6 +252,7 @@ impl Gpu {
             let left = match label.align {
                 Align::Left => label.x,
                 Align::Center => label.x - w / 2.0,
+                Align::Right => label.x - w,
             };
             let [r, g, b, a] = label.color.straight_u8();
             Some(TextArea {

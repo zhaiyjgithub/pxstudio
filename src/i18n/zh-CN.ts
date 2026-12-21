@@ -80,6 +80,7 @@ export const zhCN: Record<keyof typeof en, string> = {
   "panel.scope": "示波器",
   "panel.mcp": "MCP",
   "panel.postproc": "滤波",
+  "panel.function": "函数",
   "panel.protocol": "协议",
   "panel.log": "日志",
   "panel.unavailable": "暂不可用。",

@@ -37,6 +37,17 @@ class SpectrumStack;
 
 namespace model {
 
+/** The smallest visible fraction of a spectrum of `sample_num` points (about
+ *  100 bins). */
+double spectrum_min_scale(uint64_t sample_num);
+/** Zooms a view (`scale` visible fraction, `offset` its left edge) by `steps`
+ *  around `anchor` (0..1 across the visible width), keeping it inside [0, 1]. */
+void spectrum_zoom(double &scale, double &offset, double steps, double anchor, uint64_t sample_num);
+/** Pans a view by `delta` visible widths, keeping it inside [0, 1]. */
+void spectrum_pan(double scale, double &offset, double delta);
+/** Sets the visible fraction (within the minimum and 1) and keeps the view inside [0, 1]. */
+void spectrum_set_scale(double &scale, double &offset, double value, uint64_t sample_num);
+
 /**
  * FFT of a DSO channel. Horizontal zoom is a fraction of the spectrum:
  * get_offset() is the left edge and get_scale() the visible width, both in

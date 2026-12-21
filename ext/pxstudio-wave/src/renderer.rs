@@ -7,7 +7,7 @@ use nsh_gpu::{GpuContext, GpuFrame, GpuRenderer};
 
 use crate::{
     gpu::Gpu,
-    props::{Lane, Palette, lanes_from_json},
+    props::{Color, Lane, Palette, View, lanes_from_json},
     scene::{self, Input, LaneCache},
     source::{CoreSource, RenderView, Source},
 };
@@ -33,6 +33,11 @@ pub struct FrameStats {
 /// - `ruler`: the ruler's height in points (24 when left out; 0: none).
 /// - `scrollY`: how far the lanes are scrolled up, in points (0 when left
 ///   out); lanes draw below the ruler only.
+/// - `view`: `"time"` (the default, lanes on the time axis), `"spectrum"`
+///   (the FFT on its own frequency axis, `ruler` is the frequency ruler's
+///   height) or `"xy"` (the Lissajous plot in a centred square).
+/// - `traceColor`: the spectrum's and the XY plot's color (`#rrggbbaa`); the palette's
+///   foreground when left out.
 /// - `viewMix`: the animated value an animated zoom moves
 ///   (`Session.viewMix()`).
 /// - `stats`: emit a `frame` event with [`FrameStats`] after each frame.
@@ -47,6 +52,8 @@ pub struct Waveform {
     hover_x: Option<f32>,
     ruler: f32,
     scroll_y: f32,
+    view_kind: View,
+    trace_color: Option<Color>,
     mix: f32,
     stats: bool,
     samplerate: f64,
@@ -72,6 +79,8 @@ impl Waveform {
             hover_x: None,
             ruler: 24.0,
             scroll_y: 0.0,
+            view_kind: View::Time,
+            trace_color: None,
             mix: 1.0,
             stats: false,
             samplerate: 0.0,
@@ -108,6 +117,8 @@ impl GpuRenderer for Waveform {
             "hoverX" => self.hover_x = value.and_then(JsonValue::as_f64).map(|v| v as f32),
             "ruler" => self.ruler = value.and_then(JsonValue::as_f64).map_or(24.0, |v| v.max(0.0) as f32),
             "scrollY" => self.scroll_y = value.and_then(JsonValue::as_f64).map_or(0.0, |v| v.max(0.0) as f32),
+            "view" => self.view_kind = View::parse(value),
+            "traceColor" => self.trace_color = value.and_then(JsonValue::as_str).and_then(Color::parse),
             "viewMix" => self.mix = value.and_then(JsonValue::as_f64).map_or(1.0, |v| v as f32),
             "stats" => self.stats = value.and_then(JsonValue::as_bool).unwrap_or(false),
             _ => {}
@@ -147,8 +158,11 @@ impl GpuRenderer for Waveform {
             hover_x: self.hover_x,
             ruler: self.ruler,
             scroll_y: self.scroll_y,
+            view_kind: self.view_kind,
+            trace_color: self.trace_color,
         };
-        let scene = if view.samples_per_point > 0.0 {
+        // The spectrum has its own axis: it needs no time view.
+        let scene = if view.samples_per_point > 0.0 || self.view_kind != View::Time {
             scene::build(&input, &*self.source, &mut self.cache)
         } else {
             scene::Scene::default()
