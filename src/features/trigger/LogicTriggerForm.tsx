@@ -21,7 +21,7 @@ import {
   TabsTrigger,
 } from "../../ui";
 import { t } from "../../i18n";
-import { PatternField, PatternLegend } from "./PatternField";
+import { HexField, PatternField, PatternLegend } from "./PatternField";
 import { anyPattern, clampPosition, type Condition, conditionAt, conditionCount, conditions, withCondition } from "./pattern";
 
 const logicItems = () => [
@@ -402,6 +402,13 @@ function SerialForm(props: {
       </Field>
       <PatternField
         label={t("trigger.dataValue")}
+        pattern={props.serial.data}
+        channels={props.channels}
+        disabled={props.locked}
+        onPattern={(data) => set({ data })}
+      />
+      <HexField
+        label={t("trigger.dataHex")}
         pattern={props.serial.data}
         channels={props.channels}
         disabled={props.locked}
