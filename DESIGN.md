@@ -133,6 +133,10 @@ when its screen is built.
 | Math sources and operation in a dialog | Select controls that list only the enabled oscilloscope channels, from the bridge | The user cannot pick a channel that is off. The lists come from the core, not from constants in the UI. |
 | FFT enable that turns the other channels' FFT off silently | One source Select; moving it moves the FFT | The state is visible and there is one control for it. |
 | Lissajous percent slider with a text label | Slider with a number readout between `percentMin` and 100 | The bridge states the minimum. |
+| Help menu: Manual, Report Issue, Update, Log Options, About, each its own action | One Help menu with Manual, Report a Bug, Check for Updates, Log, About | Same destinations; Log shows the Log tab of the bottom dock instead of opening a log file |
+| Search cursor line and hit marker (rows 48, 84) | One marker for the search hit: a line in a tint of the cursor color and a small triangle in the ruler. It is not a numbered cursor, so it does not take a cursor slot, and its state is the Search panel's hit. | PXTOOL draws the search position as a second kind of cursor. A tinted line with a ruler triangle reads as a hit and cannot be confused with the user's cursors. |
+| Log search dialog with Find Next / Previous | The filter field of the panel gets Exact, Previous, Next and an "n of m" position | One place; the filter and the stepping share one query |
+| Hex field, read-only until its "Input hex" checkbox is ticked | An always editable "Data hex" field under Data value | The checkbox only guarded the field; the pattern field above keeps the other symbols (X, R, F, C) |
 
 ## Design system (P3)
 
@@ -1686,6 +1690,187 @@ open, which is the shell's.
 - The spectrum's split size is fixed at 40% and cannot be dragged.
 - Dragging the math zero line and a V/div dial on the lane are not built (see Parity).
 - While Lissajous is on, the time view's trace headers, scroll bars and cursors are hidden.
+
+## UI polish (P5, step 15)
+
+All texts of the waveform, Scope and Function panels now come from `t()`. `nsh.json` has `"singleInstance": true`, so a second launch on Windows and Linux hands its file to the running app (row 139).
+
+Pending at merge of the sessions step (files it changes): mount `<QuitGuard core={core} />` in `Shell.tsx` next to `FilesHost` (and drop the wrapper in `panels.tsx`); the title bar's device switch goes through `guardOf(core).requestDeviceSwitch(id)` (row 19); the DSO measurement picker goes in the status bar (row 114); the search hit becomes a module-level `searchHit()` signal so the waveform's marker clears at once.
+
+Stopped: row 58 (floating measurement tooltip) needs `Session.hitTest` to return the lane's value; row 46 (Y cursors) needs core.
+
+### Help menu, save prompts, command-line open, zoom to selection
+
+### Motion inventory (P5 shell gaps)
+
+| Screen | Motion | Source |
+| --- | --- | --- |
+| Help menu | The menu's own open and close; no custom motion | nsh menu |
+| "Save captured data?" on quit and on device switch | Enter and exit of the alert dialog: the `AlertDialog` fade and scale from `src/ui`, no custom curve | `src/ui` AlertDialog |
+| Command-line open | None (it reuses the Open flow and its dialogs) | |
+
+### Redesign
+
+| PXTOOL UI | Redesign | Reason |
+| --- | --- | --- |
+| Help menu: Manual, Report Issue, Update, Log Options, About, each its own action | One Help menu with Manual, Report a Bug, Check for Updates, Log, About | Same destinations; Log shows the Log tab of the bottom dock instead of opening a log file |
+
+### Parity rows
+
+(Numbers are rows of `docs/parity-matrix.md`.)
+
+| Row | PXTOOL | State |
+| --- | --- | --- |
+| 136 | Help > Manual | Built: `app.manual` opens the vendor download page, where the user guide is |
+| 145 | Help > Report issue, Update, Log options | Built: `app.bugReport`, `app.update`, `app.logOptions` |
+| 101 | Save captured data? on quit | Built: `QuitGuard` (src/features/capture) answers `Application.on("quitRequest")`; Save opens the Save dialog and quits after the write, Don't Save quits, Cancel calls the quit off. Also asked for system quit requests (logout, shutdown) on macOS and Windows |
+| 19 | Save captured data? on device switch | Partly built: `guardOf(core).requestDeviceSwitch(id)` asks and then opens the device. The only call site, the title bar's device menu (`TitleBar.tsx:46`, `core.openDevice`), is outside the boundaries and still switches without asking. See requests |
+| 139 | Open a file named on the command line | Built: `listenForLaunch` (src/shell/launch.ts) opens the first non-option argument of `Application.launch()` and of each `secondInstance`, relative to its `cwd`, through `filesOf(core).requestOpen` (so the "Save captured data?" question and the `.dsl` check apply) |
+| 91 | Drop a file on the window | Not built: NSH 0.10 has no window drop event (`drop` appears only in `test.d.ts`) |
+| 100 | Screenshot | Not built: NSH 0.10 has no window capture API (no `capture` or `screenshot` in `desktop.d.ts` or `index.d.ts`); the test harness's `screenshot` is headless only |
+
+### Open points
+
+- PXTOOL opens a local `ug.pdf` for the manual. PXStudio ships none, so Manual opens the vendor download page (`help.manualUrl`; the .cn page in zh-CN). Replace the address when a manual is published.
+- PXTOOL's Log Options opens the log file; PXStudio shows the Log panel.
+- The quit question has no host in the shell yet: `<QuitGuard core>` is mounted inside the waveform panel's render in `panels.tsx` so it has the core. It is a dialog (portal), so it does not take layout.
+- Row 139 is tested for the argument rule and the wiring with a stand-in `Application`; the headless harness cannot send a `secondInstance` event. A later launch only reaches the app on Windows and Linux with `"singleInstance": true` in `nsh.json`, which is not set.
+
+### Search hit marker and analog value axis
+
+### i18n parity
+
+Every user-visible text here goes through `t()` with `en.ts` and `zh-CN.ts` keys: trace header labels and menu, lane labels (Math), the default waveform label, height choices (Auto). English text equals the former literals. `src/i18n/Panels.test.tsx` pins zh-CN and checks the header menu, waveform menu, Scope and Function labels.
+
+#### Open points
+
+- Units stay as written (V, mV, µs, Hz, dB, %); only the `/div` suffix is routed (`wave.perDiv`).
+- Math operation symbols (+ − × ÷) are language independent.
+
+### Motion inventory (FEAT-003)
+
+| Element | Motion |
+| --- | --- |
+| Search hit marker (line and ruler triangle) | None. It appears and moves like a cursor line: a frame draws it where the hit is. |
+| Value axis labels and ticks, Out of range label | None. Drawn by the renderer in the lane; they follow the lane's V/div and offset on the next frame. |
+| Measurement tooltip (row 58) | Not built (see Open points). |
+
+### Redesign
+
+| PXTOOL UI | Redesign | Reason |
+| --- | --- | --- |
+| Search cursor line and hit marker (rows 48, 84) | One marker for the search hit: a line in a tint of the cursor color and a small triangle in the ruler. It is not a numbered cursor, so it does not take a cursor slot, and its state is the Search panel's hit. | PXTOOL draws the search position as a second kind of cursor. A tinted line with a ruler triangle reads as a hit and cannot be confused with the user's cursors. |
+
+### Parity
+
+| Row | What | Status |
+| --- | --- | --- |
+| 48 | Search cursor line and hit marker | Done: `marker` prop (a sample) drawn by `scene.rs`; `WaveformPanel` passes the Search hit. Pixel test `search_marker_line_lands_on_its_column_and_is_absent_when_null`; headless test `src/features/waveform/Marker.test.tsx`. |
+| 84 | Search cursor marker in the waveform | Done with row 48. The waveform's accessibility value says `Search hit at sample N` (`wave.searchHit`). |
+| 124 | Value axis, "Out of range" label | Done: a lane's `axis` (`{ min, max }` volts at its bottom and top, from `channelAxis` of the channel's V/div and offset) gives tick labels (`0 V`, `500 mV`) at the lane's left edge; the `outOfRange` prop (`wave.outOfRange`, en and zh-CN) is drawn at the lane's top right, in the trigger color, when a column reaches either end of the channel's range. Pixel test `analog_lane_value_axis_and_out_of_range_label`, unit tests in `axis.rs`, `src/waveform/Axis.test.tsx`. |
+| 58 | Floating measurement tooltip toggle | Not built: see Open points. |
+
+### Open points
+
+- Row 124: the axis range assumes ten vertical divisions and the zero line at `(offset - offsetMin) / (offsetMax - offsetMin)` of the lane, from `ChannelConfig`. It is not checked against a real scope's data (only the demo device was available). The core's columns are fractions of the channel range, not volts, so a wrong assumption shifts the labels, not the trace. "Out of range" shows when any column reaches the first or last value of the range (a saturated sample), which also happens for a signal that only touches the end.
+- Row 58: the hover answer (`Session.hitTest`) carries the sample and the cursor under the pointer, not the value of the lane under it. A tooltip with the lane's value needs it from the core (below), so no toggle, command or menu entry was added.
+
+### Waveform panel
+
+### i18n parity
+
+Every user-visible text here goes through `t()` with `en.ts` and `zh-CN.ts` keys: the waveform context menu, scroll bar labels, Spectrum and XY plot labels. English text equals the former literals. `src/i18n/Panels.test.tsx` pins zh-CN and checks the header menu, waveform menu, Scope and Function labels.
+
+#### Open points
+
+- Units stay as written (V, mV, µs, Hz, dB, %); only the `/div` suffix is routed (`wave.perDiv`).
+- Math operation symbols (+ − × ÷) are language independent.
+### Parity (P5 FEAT-004)
+| Matrix row | Status | Notes |
+| --- | --- | --- |
+| 47 zoom to selected region | Done | View > Zoom to Selection (`view.zoomRegion`) and the waveform context menu item call `zoomRegion` (`features/measure/cursors.ts`): `Session.showRegion` between the active cursor and the next one (the one before it when the active is the last; the first pair when none is active). Disabled with fewer than two cursors. Tested through the menu in `Shell.test.tsx`; the context menu is a native popup the harness cannot open, so its item shares the same function and `disabled` rule untested. |
+| 46 context menu cursor variants | Partial (stopped) | The menu already has Add Cursor Here (an X cursor) beside Remove Cursor, Clear Measure Point, Zoom to Selection and Zoom to Fit. Add Y cursor is not built: the session has no Y cursor API. |
+#### Requests
+- `ext/pxstudio-core`: a Y (voltage) cursor API on `Session` (add, move, remove, listed in `ViewState`) and the renderer's drawing of it. Then the waveform context menu gets "Add Y Cursor Here" (row 46).
+
+### Log search
+
+### Motion inventory
+
+The search row gains a checkbox, two icon buttons and a text. They use the ui layer's press feedback; the selected row's fill is the DataTable's own. No new motion.
+
+### Redesign
+
+| PXTOOL UI | Redesign | Reason |
+| --- | --- | --- |
+| Log search dialog with Find Next / Previous | The filter field of the panel gets Exact, Previous, Next and an "n of m" position | One place; the filter and the stepping share one query |
+
+### Parity
+
+| Matrix row | Status | Notes |
+| --- | --- | --- |
+| 86 log keyword search, previous/next, exact | Done | The matches are the rows `log.shown()` keeps. Exact is case-sensitive and whole word. Enter in the field goes to the next match; the Previous button goes back. F3/F4 stay the cursor keys (shell), so the match keys are not F3. |
+
+### Cursor distance in samples
+
+### Motion inventory
+
+The cursor distance gains a second text beside the time (panel and status readout). Numbers are never animated; no new motion.
+
+### Parity
+
+| Matrix row | Status | Notes |
+| --- | --- | --- |
+| 56 cursor distance in samples | Done | `Δ time (n samples)`: the time stays one text, the count is a muted text after it (`deltaSamplesText`). Without a sample rate the time already is the count, so nothing is added. |
+
+### Serial trigger hex input
+
+### Motion inventory
+
+One more text field under the serial Data value field. It has no motion of its own; the error text is the Field's.
+
+### Redesign
+
+| PXTOOL UI | Redesign | Reason |
+| --- | --- | --- |
+| Hex field, read-only until its "Input hex" checkbox is ticked | An always editable "Data hex" field under Data value | The checkbox only guarded the field; the pattern field above keeps the other symbols (X, R, F, C) |
+
+### Parity
+
+| Matrix row | Status | Notes |
+| --- | --- | --- |
+| 30 serial trigger data as hex | Done | `parseHex` / `showHex` in `pattern.ts`: channel 0 is the highest bit (PXTOOL's 16 channels are four digits), shorter hex is padded with zeros, a value too big for the channels is refused. The field shows the hex only while the pattern has just 0 and 1. It sends the same `serial.data` pattern the Data value field does. |
+
+### DSO measurement picker
+
+### i18n parity
+
+Every user-visible text here goes through `t()` with `en.ts` and `zh-CN.ts` keys: channel cards, measurement table, scope empty state, coupling and measurement titles (getters in format.ts, read on use). English text equals the former literals. `src/i18n/Panels.test.tsx` pins zh-CN and checks the header menu, waveform menu, Scope and Function labels.
+
+#### Open points
+
+- Units stay as written (V, mV, µs, Hz, dB, %); only the `/div` suffix is routed (`wave.perDiv`).
+- Math operation symbols (+ − × ÷) are language independent.
+### Measure picker (P5 FEAT-004, row 114)
+#### Motion inventory
+`MeasurePicker` is a menu trigger and a line of numbers. The menu's open and close are the ui layer's; the numbers are not animated.
+#### Parity
+| Matrix row | Status | Notes |
+| --- | --- | --- |
+| 114 measure item picker shown in the status area | Partial | `MeasurePicker.tsx` (ticked kinds kept in `pxstudio.dsoMeasure.v1`, `picker.ts`) with tests in `Picker.test.tsx`. It is not placed in the status bar yet (request below). |
+#### Requests
+- `src/shell/StatusBar.tsx` (not editable here): render `<MeasurePicker core={core} />` from `src/features/dso/MeasurePicker` in the status bar while the work mode is oscilloscope (`core.dsoMeasurements().length > 0`), then set row 114 to done in `docs/parity-matrix.md`.
+
+### Function panel texts
+
+### i18n parity
+
+Every user-visible text here goes through `t()` with `en.ts` and `zh-CN.ts` keys: Math, FFT and Lissajous cards, operation, window and Y-mode titles (getters in format.ts), empty state. English text equals the former literals. `src/i18n/Panels.test.tsx` pins zh-CN and checks the header menu, waveform menu, Scope and Function labels.
+
+#### Open points
+
+- Units stay as written (V, mV, µs, Hz, dB, %); only the `/div` suffix is routed (`wave.perDiv`).
+- Math operation symbols (+ − × ÷) are language independent.
 
 ## Parity decisions (P5)
 

@@ -3,6 +3,7 @@
   "id": "com.pxlogic.pxstudio",
   "version": "1.0.0",
   "build": 1,
+  "singleInstance": true,
   "dependencies": {
     "pxstudio-core": {
       "path": "ext/pxstudio-core"

@@ -1,6 +1,6 @@
 // The Decoders panel's "Remove all decoders" button and its confirmation, on
 // the demo device. It lives with the shell tests: the decoder folder's own
-// files are not edited by this step (see NOTES.md).
+// files are not edited by this step (DESIGN.md, UI polish).
 import { expect, open, test } from "nsh/test";
 import { App } from "pxstudio-core";
 const shell = async () => {

@@ -30,7 +30,7 @@ export function WaveformPanel(props: { core: Core }) {
   };
   const search = createSearchState(core);
   // The search hit to mark. The Search panel's own state is not reactive to
-  // others (see NOTES.md), so this reads `kept` anew when a search ends or the
+  // others (DESIGN.md, UI polish), so this reads `kept` anew when a search ends or the
   // device and capture change.
   const marker = () => {
     search.busy();

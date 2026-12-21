@@ -1,6 +1,6 @@
 // The oscilloscope measurements the user keeps in view, in one line: a menu
 // of every kind to tick, and the ticked kinds' values per enabled channel.
-// Meant for the status bar (see NOTES.md); numbers are never animated.
+// Meant for the status bar (DESIGN.md, UI polish); numbers are never animated.
 import { Text, View } from "nsh";
 import { t } from "../../i18n";
 import type { Core } from "../../store/core";

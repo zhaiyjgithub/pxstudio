@@ -39,7 +39,7 @@ export const panelSpecs: PanelSpec[] = [
     id: "waveform",
     placement: "center",
     render: (core) => (
-      // The quit and device-switch question has no host of its own yet (see NOTES.md, requests).
+      // The quit and device-switch question has no host of its own yet (DESIGN.md, UI polish: pending).
       <>
         <WaveformPanel core={core} />
         <QuitGuard core={core} />
