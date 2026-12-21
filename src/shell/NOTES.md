@@ -41,3 +41,4 @@
 - `src/shell/TitleBar.tsx:46`: change `onSelect={() => core.openDevice(d().id)}` to `onSelect={() => guardOf(core).requestDeviceSwitch(d().id)}` (import `guardOf` from `src/features/capture/guard`). This completes row 19.
 - `nsh.json` (not editable here): add `"singleInstance": true` so a second launch on Windows and Linux hands its file to the running app (row 139). Without it a second launch starts a second app.
 - Row 47: `view.zoomRegion` ("Zoom to Selection") sits in the View menu after Zoom to Fit, with no key. Test in `Shell.test.tsx`.
+- Row 67 (remove all decoders): a trash button in the Decoders panel header (`DecodersPanel.tsx`) opens a confirmation (AlertDialog) and removes every decoder with `removeDecoder`. Its test is `RemoveDecoders.test.tsx` here, since `src/features/decoder/**` test files are not edited in this step.
