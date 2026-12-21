@@ -516,6 +516,7 @@ export const zhCN: Record<keyof typeof en, string> = {
   "wave.removeCursor": "删除光标",
   "wave.clearMeasurePoint": "清除测量点",
   "wave.zoomFit": "缩放至适合窗口",
+  "wave.outOfRange": "超出量程",
   "wave.searchHit": "搜索命中，样本 %{sample}",
   "wave.lanesScrollBar": "通道滚动条",
   "wave.waveScrollBar": "波形滚动条",

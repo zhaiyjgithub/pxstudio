@@ -477,6 +477,37 @@ fn analog_lanes_draw_their_envelope() {
     assert_eq!(lit, (66..=73).collect::<Vec<_>>());
 }
 #[test]
+fn analog_lane_value_axis_and_out_of_range_label() {
+    let g = gpu_or_skip!();
+    // A 100-point lane: 0 is at y 89 and 1 at y 10; an axis of -2.5..2.5 V puts
+    // 0 V in the middle (y 50), the only tick at a 5 V step.
+    let plain = json!([{ "kind": "analog", "y": 0, "height": 100, "channel": 9, "color": "#ff0000ff" }]);
+    let axis = json!([{ "kind": "analog", "y": 0, "height": 100, "channel": 9, "color": "#ff0000ff", "axis": { "min": -2.5, "max": 2.5 } }]);
+    let ink = |img: &Image, xs: std::ops::Range<u32>, ys: std::ops::Range<u32>| {
+        xs.flat_map(|x| ys.clone().map(move |y| (x, y))).filter(|&(x, y)| {
+            let p = img.at(x, y);
+            p != BG && p != GRID && p != RED
+        }).count()
+    };
+    let mut r = renderer(&g, fake(200.0, 1.0), plain, 0.0);
+    let bare = render(&g, &mut r, 200, 100, 1.0);
+    assert_eq!(ink(&bare, 0..40, 40..60), 0, "no axis without the prop");
+    let mut r = renderer(&g, fake(200.0, 1.0), axis, 0.0);
+    let img = render(&g, &mut r, 200, 100, 1.0);
+    // The tick mark at the left edge, and the label "0 V" beside it.
+    assert_ne!(img.at(1, 50), BG);
+    assert!(ink(&img, 6..30, 42..58) > 8, "the 0 V label");
+    // Out of range needs its text; the ramp reaches both ends of the range.
+    assert_eq!(ink(&img, 100..200, 0..16), 0, "no label without the text");
+    r.set_prop("outOfRange", Some(&json!("Out of range")));
+    let img = render(&g, &mut r, 200, 100, 1.0);
+    let magenta = (100..200).flat_map(|x| (0..16).map(move |y| (x, y))).filter(|&(x, y)| {
+        let p = img.at(x, y);
+        p[0] > 100 && p[2] > 100 && p[1] < 80
+    }).count();
+    assert!(magenta > 20, "the out-of-range label at the lane's top right");
+}
+#[test]
 fn math_lane_draws_its_envelope_and_a_dotted_zero_line() {
     let g = gpu_or_skip!();
     // A 100-point lane: the pad is 10, so 0 is at y 89 and 1 at y 10; the

@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use bytemuck::{Pod, Zeroable};
 
 use crate::{
+    axis,
     props::{Color, Lane, LaneKind, Palette, View},
     ruler,
     source::{RenderView, Source, column},
@@ -81,6 +82,8 @@ pub struct Input<'a> {
     pub trace_color: Option<Color>,
     /// The search hit to mark (a sample), when there is one.
     pub marker: Option<f64>,
+    /// The text of an analog lane's out-of-range label (empty: none).
+    pub out_of_range: &'a str,
 }
 
 /// A lane's last geometry, for frames when the core is busy.
@@ -234,6 +237,8 @@ pub fn build(input: &Input<'_>, source: &dyn Source, cache: &mut LaneCache) -> S
                 line,
                 lane.color.unwrap_or(p.fg),
                 &mut rects,
+                &mut labels,
+                &AxisStyle { axis: lane.axis, out_of_range: input.out_of_range, scale: s, palette: p },
             ),
         };
         if ok {
@@ -357,11 +362,23 @@ fn logic_lane(
     true
 }
 
+/// What an analog lane draws besides its trace.
+struct AxisStyle<'a> {
+    /// The values at the lane's bottom and top (volts).
+    axis: Option<(f64, f64)>,
+    /// The out-of-range label's text (empty: none).
+    out_of_range: &'a str,
+    scale: f32,
+    palette: &'a Palette,
+}
+
 /// An analog or DSO channel: per column, a vertical bar from its lowest to
 /// its highest value (a min/max envelope; at high zoom, the trace itself).
 /// The channel's whole range spans the lane's height less a 10% pad, so
 /// the vertical scale is a fraction of the view's height, not volts. False
-/// when the core was busy.
+/// when the core was busy. With an `axis` the lane gets tick labels at its
+/// left edge; when a column reaches the end of the range the lane says so
+/// (`out_of_range`) at its top right.
 #[allow(clippy::too_many_arguments)]
 fn analog_lane(
     source: &dyn Source,
@@ -374,6 +391,8 @@ fn analog_lane(
     line: f32,
     color: Color,
     rects: &mut Vec<Rect>,
+    labels: &mut Vec<Label>,
+    style: &AxisStyle<'_>,
 ) -> bool {
     let cols = match source.analog_columns(channel, start, spc, columns) {
         Ok(Some(c)) => c,
@@ -389,6 +408,48 @@ fn analog_lane(
         }
         let (a, b) = (y(max), y(min));
         push(rects, i as f32, a, line, b - a + line, color);
+    }
+    let (s, p) = (style.scale, style.palette);
+    let size = TEXT_POINTS * s;
+    let w = columns as f32;
+    if let Some((vmin, vmax)) = style.axis {
+        // About one tick for each 36 points of the lane.
+        let count = (((bottom - top) / s / 36.0).floor() as usize).max(2);
+        let (values, step) = axis::ticks(vmin, vmax, count);
+        for v in values {
+            let frac = ((v - vmin) / (vmax - vmin)) as f32;
+            let ty = y(frac);
+            // The label sits on the tick; one that would leave the lane is left out.
+            let label_y = (ty - size * 0.62).round();
+            if label_y < top || label_y + size > bottom {
+                continue;
+            }
+            push(rects, 0.0, ty, (4.0 * s).round(), line, p.fg.alpha(0.6));
+            labels.push(Label {
+                text: axis::format_volts(v, step),
+                x: (6.0 * s).round(),
+                y: label_y,
+                align: Align::Left,
+                size,
+                color: p.fg,
+                clip_left: 0.0,
+                clip_right: w,
+            });
+        }
+    }
+    // Out of range: a column reaches either end of the channel's range.
+    let clipped = cols.min.iter().zip(&cols.max).any(|(&lo, &hi)| (!lo.is_nan() && lo <= 0.0) || (!hi.is_nan() && hi >= 1.0));
+    if clipped && !style.out_of_range.is_empty() {
+        labels.push(Label {
+            text: style.out_of_range.to_string(),
+            x: w - (6.0 * s).round(),
+            y: (top + 2.0 * s).round(),
+            align: Align::Right,
+            size,
+            color: p.trigger,
+            clip_left: 0.0,
+            clip_right: w,
+        });
     }
     true
 }
@@ -531,7 +592,7 @@ mod tests {
 
     fn rects_for(scroll_y: f32) -> Vec<Rect> {
         let view = RenderView { width: 50.0, samples_per_point: 1.0, offset_samples: 0.0, cursors: vec![], trigger: None };
-        let lanes = [Lane { kind: LaneKind::Logic { channel: 0 }, y: 24.0, height: 40.0, color: None }];
+        let lanes = [Lane { kind: LaneKind::Logic { channel: 0 }, y: 24.0, height: 40.0, color: None, axis: None }];
         let palette = Palette::default();
         let input = Input {
             width: 50,
@@ -547,6 +608,7 @@ mod tests {
             view_kind: View::Time,
             trace_color: None,
             marker: None,
+            out_of_range: "",
         };
         build(&input, &High, &mut LaneCache::default()).rects
     }

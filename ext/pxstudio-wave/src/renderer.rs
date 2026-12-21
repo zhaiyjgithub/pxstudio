@@ -40,6 +40,9 @@ pub struct FrameStats {
 ///   foreground when left out.
 /// - `marker`: the search hit's sample, or `null`: a line and a ruler
 ///   triangle in the time view.
+/// - `outOfRange`: the text of an analog lane's out-of-range label (empty:
+///   none), already in the user's language. A lane's `axis` (`{ min, max }`
+///   in volts at its bottom and top) gives it a value axis.
 /// - `viewMix`: the animated value an animated zoom moves
 ///   (`Session.viewMix()`).
 /// - `stats`: emit a `frame` event with [`FrameStats`] after each frame.
@@ -57,6 +60,7 @@ pub struct Waveform {
     view_kind: View,
     trace_color: Option<Color>,
     marker: Option<f64>,
+    out_of_range: String,
     mix: f32,
     stats: bool,
     samplerate: f64,
@@ -85,6 +89,7 @@ impl Waveform {
             view_kind: View::Time,
             trace_color: None,
             marker: None,
+            out_of_range: String::new(),
             mix: 1.0,
             stats: false,
             samplerate: 0.0,
@@ -124,6 +129,7 @@ impl GpuRenderer for Waveform {
             "view" => self.view_kind = View::parse(value),
             "traceColor" => self.trace_color = value.and_then(JsonValue::as_str).and_then(Color::parse),
             "marker" => self.marker = value.and_then(JsonValue::as_f64).filter(|v| v.is_finite()),
+            "outOfRange" => self.out_of_range = value.and_then(JsonValue::as_str).unwrap_or_default().to_string(),
             "viewMix" => self.mix = value.and_then(JsonValue::as_f64).map_or(1.0, |v| v as f32),
             "stats" => self.stats = value.and_then(JsonValue::as_bool).unwrap_or(false),
             _ => {}
@@ -166,6 +172,7 @@ impl GpuRenderer for Waveform {
             view_kind: self.view_kind,
             trace_color: self.trace_color,
             marker: self.marker,
+            out_of_range: &self.out_of_range,
         };
         // The spectrum has its own axis: it needs no time view.
         let scene = if view.samples_per_point > 0.0 || self.view_kind != View::Time {

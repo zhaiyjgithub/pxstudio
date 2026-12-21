@@ -50,10 +50,11 @@ type RendererProps = {
   view: WaveView;
   traceColor: string | null;
   marker: number | null;
+  outOfRange: string;
 };
 
 const WaveRenderer = gpuView<RendererProps, { frame: WaveFrameStats }>("pxstudio/waveform", {
-  props: ["session", "layout", "palette", "hoverX", "ruler", "scrollY", "viewMix", "stats", "view", "traceColor", "marker"],
+  props: ["session", "layout", "palette", "hoverX", "ruler", "scrollY", "viewMix", "stats", "view", "traceColor", "marker", "outOfRange"],
   events: ["frame"],
 });
 
@@ -185,6 +186,7 @@ export function Waveform(props: WaveformProps) {
         view={view()}
         traceColor={props.traceColor ?? null}
         marker={view() === "time" ? (props.marker ?? null) : null}
+        outOfRange={t("wave.outOfRange")}
         onFrame={(s) => props.onFrame?.(s)}
       />
     </View>

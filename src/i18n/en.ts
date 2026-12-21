@@ -520,6 +520,7 @@ export const en = {
   "wave.waveScrollBar": "Waveform scroll bar",
   "wave.spectrum": "Spectrum",
   "wave.xyPlot": "XY plot",
+  "wave.outOfRange": "Out of range",
   "wave.searchHit": "Search hit at sample %{sample}",
   "scope.channel": "Channel %{index}",
   "scope.channelOff": "The channel is off. Turn it on in the Device panel.",

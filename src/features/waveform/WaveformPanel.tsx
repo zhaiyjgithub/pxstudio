@@ -26,7 +26,7 @@ export function WaveformPanel(props: { core: Core }) {
     const fn = core.functions();
     const mathLane = !!fn?.math.enabled && !fn.xy.enabled;
     const heights = channelHeights(traces, decoders, rowHeights.choices(), viewHeight(), defaultLaneSizes, mathLane);
-    return layoutLanes(traces, decoders, defaultLaneSizes, heights, fn);
+    return layoutLanes(traces, decoders, defaultLaneSizes, heights, fn, core.channelConfigs());
   };
   const search = createSearchState(core);
   // The search hit to mark. The Search panel's own state is not reactive to
