@@ -1335,6 +1335,37 @@ impl From<ffi::DecoderLoadRaw> for DecoderLoadResult {
     }
 }
 
+/// A part of a session configuration file that was not applied.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct ConfigSkip {
+    /// The section: `deviceOptions`, `channels`, `trigger`, `collectMode`.
+    pub section: String,
+    /// Why it was left out.
+    pub reason: String,
+}
+
+/// What loading a session configuration (`.dsc`) did.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct ConfigLoadResult {
+    /// The sections applied: `collectMode`, `deviceOptions`, `channels`,
+    /// `trigger`, `decoders`.
+    pub applied: Vec<String>,
+    /// What was left out and why.
+    pub skipped: Vec<ConfigSkip>,
+    /// How each saved decoder was restored.
+    pub decoders: Vec<DecoderLoadResult>,
+}
+
+impl From<ffi::ConfigLoadRaw> for ConfigLoadResult {
+    fn from(r: ffi::ConfigLoadRaw) -> Self {
+        Self {
+            applied: r.applied,
+            skipped: r.skipped.into_iter().map(|s| ConfigSkip { section: s.section, reason: s.reason }).collect(),
+            decoders: r.decoders.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
 /// How an export option is edited.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum)]
 pub enum ExportOptionKind {

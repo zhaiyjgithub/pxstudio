@@ -41,6 +41,7 @@
 #include <vector>
 
 #include <QCoreApplication>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -206,6 +207,8 @@ struct Core
 };
 
 Core *g_core = nullptr;
+// The firmware folder (`<resources>/res`): shipped default profiles are there.
+std::string g_firmware_dir;
 int g_argc = 1;
 char g_arg0[] = "pxstudio-core";
 char *g_argv[] = {g_arg0, nullptr};
@@ -431,32 +434,14 @@ bool trigger_from_json(const QJsonObject &session);
 void trigger_file_opened();
 void trigger_device_opened();
 
+// Defined in the session configuration section below.
+void gen_config_json(QJsonObject &root);
+
 bool SessionDataGetter::genSessionData(std::string &str)
 {
-    // The minimal session entry of a saved file. The full device/view
-    // configuration (MainWindow::gen_config_json in PXTOOL) has not moved
-    // into the core yet.
+    // The session entry of a saved file is the .dsc configuration.
     QJsonObject root;
-    root["Version"] = 3;
-    if (g_core) {
-        DeviceAgent *dev = g_core->session->get_device();
-        root["Device"] = dev->name();
-        root["DeviceMode"] = dev->get_work_mode();
-        QJsonArray channels;
-        for (auto *s : g_core->session->get_signals()) {
-            QJsonObject ch;
-            ch["index"] = s->get_index();
-            ch["name"] = s->get_name();
-            ch["enabled"] = s->enabled();
-            ch["colour"] = static_cast<qint64>(s->get_colour());
-            channels.append(ch);
-        }
-        root["Channels"] = channels;
-        // Our own object, not PXTOOL's UI-shaped "trigger" (see trigger_to_json).
-        const QJsonObject trigger = trigger_to_json();
-        if (!trigger.isEmpty())
-            root["pxstudioTrigger"] = trigger;
-    }
+    gen_config_json(root);
     str = QJsonDocument(root).toJson().toStdString();
     return true;
 }
@@ -703,6 +688,7 @@ void init_core(const CoreOptions &options)
     // SigSession::init() points libsigrok at the app folder's res/; the
     // bridge knows where the resources really are.
     const std::string firmware_dir = resource_dir + "/res";
+    g_firmware_dir = firmware_dir;
     ds_set_firmware_resource_dir(firmware_dir.c_str());
 
     if (srd_init(lib_dir.c_str()) != SRD_OK)
@@ -3343,6 +3329,567 @@ void trigger_device_opened()
     push(EventKind::TriggerChanged);
 }
 } // namespace
+
+// ===========================================================================
+// Session configuration (.dsc), PXTOOL's gen_config_json / load_config_from_json
+// ===========================================================================
+namespace {
+const char *kDefaultColour = "default";
+
+QString colour_text(uint32_t rgba)
+{
+    if (rgba == 0)
+        return QString(kDefaultColour);
+    return QString("#%1").arg((rgba >> 8) & 0xffffff, 6, 16, QChar('0'));
+}
+
+/* "#rrggbb" or "#rrggbbaa"; anything else (PXTOOL's "default") is no colour. */
+bool colour_from_text(const QString &text, uint32_t &rgba)
+{
+    if (!text.startsWith('#') || (text.size() != 7 && text.size() != 9))
+        return false;
+    bool ok = false;
+    const uint32_t value = text.mid(1).toUInt(&ok, 16);
+    if (!ok)
+        return false;
+    rgba = text.size() == 7 ? ((value << 8) | 0xff) : value;
+    return true;
+}
+
+std::string error_text(const std::exception &e)
+{
+    const std::string s = e.what();
+    const size_t at = s.find('\x1f');
+    return at == std::string::npos ? s : s.substr(at + 1);
+}
+
+void skip(ConfigLoadRaw &r, const std::string &section, const std::string &reason)
+{
+    ConfigSkipRaw s;
+    s.section = rust::String(section);
+    s.reason = rust::String(reason);
+    r.skipped.push_back(std::move(s));
+}
+
+void applied(ConfigLoadRaw &r, const char *section)
+{
+    r.applied.push_back(rust::String(section));
+}
+
+/* The device's SR_CONF_DEVICE_SESSIONS keys. */
+std::vector<int> session_option_keys(DeviceAgent *dev)
+{
+    std::vector<int> keys;
+    GVariant *opts = dev->get_config_list(nullptr, SR_CONF_DEVICE_SESSIONS);
+    if (!opts)
+        return keys;
+    gsize n = 0;
+    const int32_t *list = static_cast<const int32_t *>(g_variant_get_fixed_array(opts, &n, sizeof(int32_t)));
+    for (gsize i = 0; i < n; i++)
+        keys.push_back(list[i]);
+    g_variant_unref(opts);
+    return keys;
+}
+
+/* What gen_config_json writes, with PXTOOL's keys. Channels come from the
+ * device (a disabled channel has no signal), the trigger is the bridge's own
+ * object (see trigger_to_json), decoders are StoreSession's. */
+void gen_config_json(QJsonObject &root)
+{
+    root["Version"] = 3;
+    if (!g_core)
+        return;
+    pv::SigSession *session = g_core->session.get();
+    DeviceAgent *dev = session->get_device();
+    if (!dev->have_instance())
+        return;
+    const int mode = dev->get_work_mode();
+    root["Device"] = dev->driver_name();
+    root["DeviceMode"] = mode;
+    root["Title"] = QString("PXStudio");
+    if (dev->is_hardware() && mode == LOGIC)
+        root["CollectMode"] = session->get_collect_mode();
+
+    for (int key : session_option_keys(dev)) {
+        const struct sr_config_info *info = dev->get_config_info(key);
+        if (!info || !info->name)
+            continue;
+        GVariant *v = dev->get_config(info->key);
+        if (!v)
+            continue;
+        int64_t n = 0;
+        switch (info->datatype) {
+        case SR_T_BOOL:
+            if (g_variant_is_of_type(v, G_VARIANT_TYPE_BOOLEAN))
+                root[info->name] = static_cast<bool>(g_variant_get_boolean(v));
+            break;
+        case SR_T_UINT64:
+            if (g_variant_is_of_type(v, G_VARIANT_TYPE_UINT64))
+                root[info->name] = QString::number(g_variant_get_uint64(v));
+            break;
+        case SR_T_UINT8:
+            if (g_variant_is_of_type(v, G_VARIANT_TYPE_BYTE))
+                root[info->name] = static_cast<int>(g_variant_get_byte(v));
+            break;
+        case SR_T_INT16:
+        case SR_T_LIST:
+            if (variant_int(v, n))
+                root[info->name] = static_cast<qint64>(n);
+            break;
+        case SR_T_FLOAT:
+            if (g_variant_is_of_type(v, G_VARIANT_TYPE_DOUBLE))
+                root[info->name] = QString::number(g_variant_get_double(v));
+            break;
+        case SR_T_CHAR:
+            if (g_variant_is_of_type(v, G_VARIANT_TYPE_STRING))
+                root[info->name] = QString::fromUtf8(g_variant_get_string(v, nullptr));
+            break;
+        default:
+            break;
+        }
+        g_variant_unref(v);
+    }
+
+    QJsonArray channels;
+    for (GSList *l = dev->get_channels(); l; l = l->next) {
+        auto *ch = static_cast<sr_channel *>(l->data);
+        if (!ch)
+            continue;
+        QJsonObject o;
+        o["index"] = ch->index;
+        o["type"] = ch->type;
+        o["enabled"] = static_cast<bool>(ch->enabled);
+        pv::model::Signal *s = find_signal(ch->index);
+        o["name"] = s ? s->get_name() : QString::fromUtf8(ch->name ? ch->name : "");
+        o["colour"] = colour_text(s ? s->get_colour() : 0);
+        if (s)
+            o["view_index"] = s->get_view_index();
+        if (auto *dso = as_dso(s)) {
+            o["vdiv"] = static_cast<qint64>(dso->get_vDialValue());
+            o["vfactor"] = static_cast<qint64>(dso->get_factor());
+            o["coupling"] = dso->get_acCoupling();
+            o["zeroPos"] = dso->get_zero_ratio();
+        } else if (auto *analog = as_analog(s)) {
+            o["vdiv"] = static_cast<qint64>(analog->get_vdiv());
+            o["vfactor"] = static_cast<qint64>(analog->get_factor());
+            o["coupling"] = analog->get_acCoupling();
+            o["zeroPos"] = analog->get_zero_ratio();
+        }
+        channels.append(o);
+    }
+    root["channel"] = channels;
+
+    // Our own object, not PXTOOL's UI-shaped "trigger" (see trigger_to_json).
+    const QJsonObject trigger = trigger_to_json();
+    if (!trigger.isEmpty())
+        root["pxstudioTrigger"] = trigger;
+
+    QJsonArray decoders;
+    pv::StoreSession store(session);
+    store.gen_decoders_json(decoders);
+    root["decoder"] = decoders;
+}
+
+QJsonObject parse_config(const QByteArray &data)
+{
+    QJsonParseError err;
+    const QJsonDocument doc = QJsonDocument::fromJson(data, &err);
+    if (err.error != QJsonParseError::NoError || !doc.isObject())
+        fail(ErrorCode::InvalidRequest, "not a session configuration file (invalid JSON)");
+    return doc.object();
+}
+
+QByteArray read_config_file(const QString &file)
+{
+    QFile f(file);
+    if (!f.exists())
+        fail(ErrorCode::LoadFailed, "no such file: " + file.toStdString());
+    if (!f.open(QIODevice::ReadOnly))
+        fail(ErrorCode::LoadFailed, "the file could not be read: " + file.toStdString());
+    return f.readAll();
+}
+
+void remove_all_decoders()
+{
+    std::vector<std::string> ids;
+    for (auto *t : core().session->get_decode_signals())
+        if (t)
+            ids.push_back(decoder_instance_id(t));
+    for (const auto &id : ids)
+        check(core().service->remove_decoder(id));
+}
+
+/* Checks what load_config_from_json checks, before anything changes. */
+void validate_config(const QJsonObject &root)
+{
+    if (!root.contains("Version"))
+        fail(ErrorCode::InvalidRequest, "the configuration has no version");
+    if (root["Version"].toInt(0) < 2)
+        fail(ErrorCode::InvalidRequest, "the configuration version is too old");
+    DeviceAgent *dev = core().session->get_device();
+    if (!dev->have_instance())
+        fail(ErrorCode::MissingDevice, "no device is open");
+    const int mode = dev->get_work_mode();
+    if (root["DeviceMode"].toInt(-1) != mode)
+        fail(ErrorCode::InvalidState, "the configuration is for another device mode");
+    if (!dev->is_file() && root["Device"].toString() != dev->driver_name())
+        fail(ErrorCode::InvalidState, "the configuration is for another device (" + root["Device"].toString().toStdString() + ")");
+}
+
+void apply_device_options(const QJsonObject &root, ConfigLoadRaw &r)
+{
+    DeviceAgent *dev = core().session->get_device();
+    std::vector<const struct sr_config_info *> infos;
+    for (int key : session_option_keys(dev)) {
+        const struct sr_config_info *info = dev->get_config_info(key);
+        if (info && info->name && root.contains(info->name))
+            infos.push_back(info);
+    }
+    if (infos.empty())
+        return;
+    if (dev->is_file()) {
+        skip(r, "deviceOptions", "a file's options cannot change");
+        return;
+    }
+    // The demo's pattern decides the channels and the sample rates: first.
+    std::stable_partition(infos.begin(), infos.end(),
+                          [](const struct sr_config_info *i) { return i->key == SR_CONF_PATTERN_MODE; });
+    bool any = false;
+    for (const auto *info : infos) {
+        const QJsonValue jv = root[info->name];
+        const std::string name = info->name;
+        GVariant *value = nullptr;
+        bool bad = false;
+        auto text = [&]() { return jv.isString() ? jv.toString() : QString::number(jv.toDouble(), 'f', 0); };
+        switch (info->datatype) {
+        case SR_T_BOOL:
+            value = g_variant_new_boolean(jv.isBool() ? jv.toBool() : jv.toInt() != 0);
+            break;
+        case SR_T_UINT64:
+        {
+            bool ok = false;
+            const quint64 n = text().toULongLong(&ok);
+            bad = !ok;
+            value = g_variant_new_uint64(n);
+            break;
+        }
+        case SR_T_UINT8:
+            value = g_variant_new_byte(static_cast<guchar>(jv.isString() ? jv.toString().toUInt() : jv.toInt()));
+            break;
+        case SR_T_INT16:
+            value = g_variant_new_int16(static_cast<gint16>(jv.toInt()));
+            break;
+        case SR_T_FLOAT:
+            value = g_variant_new_double(jv.isString() ? jv.toString().toDouble() : jv.toDouble());
+            break;
+        case SR_T_CHAR:
+            value = g_variant_new_string(jv.toString().toUtf8().constData());
+            break;
+        case SR_T_LIST:
+            if (root["Version"].toInt() > 2)
+                value = g_variant_new_int16(static_cast<gint16>(jv.toInt()));
+            else
+                bad = true;
+            break;
+        default:
+            bad = true;
+            break;
+        }
+        if (bad || !value) {
+            if (value)
+                g_variant_unref(g_variant_ref_sink(value));
+            skip(r, "deviceOptions", name + ": the value cannot be read");
+            continue;
+        }
+        g_variant_ref_sink(value);
+        try {
+            if (info->key == SR_CONF_LIMIT_SAMPLES) {
+                set_sample_limit(g_variant_get_uint64(value));
+                any = true;
+            } else if (info->key == SR_CONF_PATTERN_MODE && dev->is_demo()) {
+                const std::string pattern = jv.toString().toStdString();
+                set_demo_pattern(rust::Str(pattern));
+                any = true;
+            } else if (dev->set_config(info->key, value)) {
+                // set_config sinks and releases one reference; ours stays to drop.
+                any = true;
+            } else {
+                skip(r, "deviceOptions", name + ": the device refused the value");
+            }
+        } catch (const std::exception &e) {
+            skip(r, "deviceOptions", name + ": " + error_text(e));
+        }
+        g_variant_unref(value);
+    }
+    if (any) {
+        core().session->on_load_config_end();
+        core().session->broadcast_msg(DSV_MSG_DEVICE_OPTIONS_UPDATED);
+        core().session->notify_signals_changed();
+        applied(r, "deviceOptions");
+    }
+}
+
+void apply_channels(const QJsonObject &root, ConfigLoadRaw &r)
+{
+    DeviceAgent *dev = core().session->get_device();
+    if (!root.contains("channel"))
+        return;
+    const QJsonArray array = root["channel"].toArray();
+    struct Want {
+        int index, type;
+        QJsonObject obj;
+    };
+    std::vector<Want> wants;
+    std::set<int> device_indexes;
+    for (GSList *l = dev->get_channels(); l; l = l->next)
+        if (auto *ch = static_cast<sr_channel *>(l->data))
+            device_indexes.insert(ch->index);
+    for (const QJsonValue &v : array) {
+        const QJsonObject o = v.toObject();
+        const int index = o["index"].toInt(-1);
+        if (!device_indexes.count(index)) {
+            skip(r, "channels", "channel " + std::to_string(index) + ": the device has no such channel");
+            continue;
+        }
+        wants.push_back({index, o["type"].toInt(-1), o});
+    }
+    auto find_want = [&](int index, int type) -> const Want * {
+        for (const auto &w : wants)
+            if (w.index == index && w.type == type)
+                return &w;
+        return nullptr;
+    };
+    // PXTOOL switches off every channel the file does not list.
+    std::vector<std::pair<int, bool>> enables;
+    for (GSList *l = dev->get_channels(); l; l = l->next) {
+        auto *ch = static_cast<sr_channel *>(l->data);
+        if (!ch)
+            continue;
+        const Want *w = find_want(ch->index, ch->type);
+        const bool want = w && w->obj["enabled"].toBool();
+        if (static_cast<bool>(ch->enabled) != want)
+            enables.push_back({ch->index, want});
+    }
+    for (const auto &e : enables) {
+        try {
+            set_trace_enabled(e.first, e.second);
+        } catch (const std::exception &ex) {
+            skip(r, "channels", "channel " + std::to_string(e.first) + ": " + error_text(ex));
+        }
+    }
+    for (const auto &w : wants) {
+        pv::model::Signal *s = find_signal(w.index);
+        QString name = w.obj["name"].toString().trimmed();
+        if (name.isEmpty())
+            name = QString::number(w.index);
+        try {
+            if (!s || s->get_name() != name)
+                set_trace_name(w.index, rust::Str(name.toStdString()));
+            s = find_signal(w.index);
+            if (!s)
+                continue;
+            uint32_t rgba = 0;
+            if (colour_from_text(w.obj["colour"].toString(), rgba) && rgba != s->get_colour())
+                set_trace_color(w.index, rgba);
+            if (w.obj.contains("view_index") && dev->get_work_mode() == LOGIC)
+                s->set_view_index(w.obj["view_index"].toInt());
+            if ((as_dso(s) || as_analog(s)) && s->enabled()) {
+                const bool vdiv = w.obj.contains("vdiv"), coupling = w.obj.contains("coupling"),
+                           factor = w.obj.contains("vfactor");
+                set_channel_config(w.index, vdiv, static_cast<uint64_t>(w.obj["vdiv"].toDouble()), false, 0, coupling,
+                                   w.obj["coupling"].toInt(), factor,
+                                   static_cast<uint64_t>(w.obj["vfactor"].toDouble()));
+                if (w.obj.contains("zeroPos")) {
+                    const double z = w.obj["zeroPos"].toDouble();
+                    if (z >= 0 && z <= 1) {
+                        if (auto *dso = as_dso(s))
+                            dso->set_zero_ratio(z);
+                        else if (auto *analog = as_analog(s))
+                            analog->set_zero_ratio(z);
+                    }
+                }
+            }
+        } catch (const std::exception &ex) {
+            skip(r, "channels", "channel " + std::to_string(w.index) + ": " + error_text(ex));
+        }
+    }
+    core().session->notify_signals_changed();
+    push(EventKind::ProbesChanged);
+    applied(r, "channels");
+}
+
+void apply_trigger(const QJsonObject &root, ConfigLoadRaw &r)
+{
+    DeviceAgent *dev = core().session->get_device();
+    const QJsonObject trigger = root["pxstudioTrigger"].toObject();
+    if (trigger.isEmpty()) {
+        // PXTOOL's own "trigger" object is shaped like its dock widgets.
+        if (root.contains("trigger"))
+            skip(r, "trigger", "the trigger of a PXTOOL file is not read");
+        return;
+    }
+    if (dev->is_file()) {
+        skip(r, "trigger", "a file has no trigger");
+        return;
+    }
+    if (trigger["version"].toInt(0) != 1) {
+        skip(r, "trigger", "unknown trigger version");
+        return;
+    }
+    try {
+        if (dev->get_work_mode() == LOGIC && trigger["logic"].isObject()) {
+            LogicTriggerRaw t;
+            if (!logic_from_json(trigger["logic"].toObject(), t)) {
+                skip(r, "trigger", "the logic trigger is not valid");
+                return;
+            }
+            set_logic_trigger(t);
+            applied(r, "trigger");
+        } else if (dev->get_work_mode() == DSO && trigger["dso"].isObject()) {
+            DsoCache c;
+            if (!dso_from_json(trigger["dso"].toObject(), c)) {
+                skip(r, "trigger", "the oscilloscope trigger is not valid");
+                return;
+            }
+            DsoTriggerRaw t = dso_trigger();
+            t.position = c.position;
+            t.source = c.source;
+            t.slope = c.slope;
+            t.channel = c.channel;
+            t.margin = c.margin;
+            t.holdoff = c.holdoff;
+            if (c.has_level)
+                t.level = c.level;
+            set_dso_trigger(t);
+            applied(r, "trigger");
+        } else {
+            skip(r, "trigger", "the file's trigger is for another mode");
+        }
+    } catch (const std::exception &e) {
+        skip(r, "trigger", error_text(e));
+    }
+}
+
+void finish_config(ConfigLoadRaw &r)
+{
+    push(EventKind::SignalsChanged);
+    push(EventKind::TriggerChanged);
+    push(EventKind::ProbesChanged);
+    push(EventKind::FunctionsChanged);
+}
+
+/* load_config_from_json: collect mode, device options, channels, trigger,
+ * decoders. Decoders already on the session go first (PXTOOL's
+ * del_all_protocol), once the file has passed its checks. */
+ConfigLoadRaw apply_config(const QJsonObject &root)
+{
+    validate_config(root);
+    ConfigLoadRaw r;
+    DeviceAgent *dev = core().session->get_device();
+    remove_all_decoders();
+    if (root.contains("CollectMode") && dev->is_hardware() && dev->get_work_mode() == LOGIC) {
+        try {
+            set_collect_mode(root["CollectMode"].toInt());
+            applied(r, "collectMode");
+        } catch (const std::exception &e) {
+            skip(r, "collectMode", error_text(e));
+        }
+    }
+    apply_device_options(root, r);
+    apply_channels(root, r);
+    apply_trigger(root, r);
+    if (root.contains("decoder")) {
+        QJsonArray array = root["decoder"].toArray();
+        if (!array.isEmpty()) {
+            if (dev->get_work_mode() != LOGIC) {
+                skip(r, "decoders", "decoders run in logic mode only");
+            } else {
+                r.decoders = load_decoder_array(array);
+                applied(r, "decoders");
+            }
+        }
+    }
+    finish_config(r);
+    return r;
+}
+} // namespace
+
+void store_config(rust::Str path)
+{
+    const QString file = QString::fromStdString(std::string(path));
+    if (file.isEmpty())
+        fail(ErrorCode::InvalidRequest, "the file name is empty");
+    if (!core().session->get_device()->have_instance())
+        fail(ErrorCode::MissingDevice, "no device is open");
+    QJsonObject root;
+    gen_config_json(root);
+    QFile f(file);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        fail(ErrorCode::SaveFailed, "the file could not be written: " + file.toStdString());
+    const QByteArray data = QJsonDocument(root).toJson();
+    if (f.write(data) != data.size())
+        fail(ErrorCode::SaveFailed, "the file could not be written: " + file.toStdString());
+    f.close();
+}
+
+ConfigLoadRaw load_config(rust::Str path)
+{
+    require_idle();
+    const QString file = QString::fromStdString(std::string(path));
+    if (file.isEmpty())
+        fail(ErrorCode::InvalidRequest, "the file name is empty");
+    return apply_config(parse_config(read_config_file(file)));
+}
+
+/* PXTOOL's Default loads the driver's shipped `<driver><mode>.def.dsc`. A
+ * device without one (the demo) gets the same effect by hand: decoders go,
+ * channels come back on under their index, the logic trigger is the default. */
+ConfigLoadRaw default_config()
+{
+    require_idle();
+    DeviceAgent *dev = core().session->get_device();
+    if (!dev->have_instance())
+        fail(ErrorCode::MissingDevice, "no device is open");
+    const QString def = QString::fromStdString(g_firmware_dir) + "/" + dev->driver_name() +
+                        QString::number(dev->get_work_mode()) + ".def.dsc";
+    if (QFileInfo(def).isFile())
+        return apply_config(parse_config(read_config_file(def)));
+
+    ConfigLoadRaw r;
+    remove_all_decoders();
+    std::vector<int> indexes;
+    for (GSList *l = dev->get_channels(); l; l = l->next)
+        if (auto *ch = static_cast<sr_channel *>(l->data))
+            indexes.push_back(ch->index);
+    // The device options stay: without a shipped profile there are no
+    // defaults to read back (the confirmation does not promise them).
+    for (int index : indexes) {
+        try {
+            if (!dev->is_file())
+                set_trace_enabled(index, true);
+            if (pv::model::Signal *s = find_signal(index)) {
+                const QString name = QString::number(index);
+                if (s->get_name() != name)
+                    set_trace_name(index, rust::Str(name.toStdString()));
+            }
+        } catch (const std::exception &e) {
+            skip(r, "channels", "channel " + std::to_string(index) + ": " + error_text(e));
+        }
+    }
+    applied(r, "channels");
+    if (!dev->is_file() && dev->get_work_mode() == LOGIC) {
+        try {
+            set_logic_trigger(default_logic_trigger());
+            applied(r, "trigger");
+        } catch (const std::exception &e) {
+            skip(r, "trigger", error_text(e));
+        }
+    } else if (!dev->is_file()) {
+        skip(r, "trigger", "no default trigger for this mode");
+    }
+    finish_config(r);
+    return r;
+}
 
 // ===========================================================================
 // Files

@@ -44,6 +44,25 @@ pub async fn open_file(path: String) -> Result<Vec<DecoderLoadResult>, PxError> 
         .await
 }
 
+/// Writes the session's configuration (device, options, channels, trigger,
+/// decoders) to a `.dsc` file.
+pub async fn store_config(path: String) -> Result<(), PxError> {
+    core::try_call(move || cxx(ffi::store_config(&path))).await
+}
+
+/// Applies a `.dsc` file to the session. Typed errors for a missing or bad
+/// file, a version below 2 and another device or mode; parts that do not fit
+/// are reported in the result.
+pub async fn load_config(path: String) -> Result<ConfigLoadResult, PxError> {
+    core::try_call(move || cxx(ffi::load_config(&path)).map(Into::into)).await
+}
+
+/// The driver's default configuration: its shipped profile, or a reset of
+/// decoders, channels and the logic trigger.
+pub async fn default_config() -> Result<ConfigLoadResult, PxError> {
+    core::try_call(|| cxx(ffi::default_config()).map(Into::into)).await
+}
+
 // ---- sessions ----
 
 /// The app's sessions, in tab order.

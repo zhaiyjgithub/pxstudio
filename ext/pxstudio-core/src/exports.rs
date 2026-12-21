@@ -846,6 +846,38 @@ impl Session {
 
     // ---- files ----
 
+    /// Writes the session's configuration (device, collect mode, options,
+    /// channels, trigger, decoders) to a `.dsc` file at `path`.
+    pub async fn store_config(this: Instance<Self>, path: String) -> Result<(), JsError> {
+        let _ = this;
+        api::store_config(path).await?;
+        Ok(())
+    }
+
+    /// Applies the `.dsc` file at `path` to the session. Rejects with
+    /// `loadFailed` for a missing file, `invalidRequest` for a file that is
+    /// not a configuration or is older than version 2, `invalidState` for
+    /// another device or mode, `captureInProgress` while capturing. Parts that
+    /// do not fit come back in `skipped`; the decoders are also in `loadResults`.
+    pub async fn load_config(this: Instance<Self>, path: String) -> Result<ConfigLoadResult, JsError> {
+        let _ = this;
+        let result = api::load_config(path).await?;
+        global::<LastLoad>().set(LastLoad(result.decoders.clone()));
+        settle(DEVICE_CHANGE).await?;
+        Ok(result)
+    }
+
+    /// Resets the session to the driver's defaults: its shipped profile when
+    /// there is one, else decoders removed, channels on and named by index,
+    /// and the default logic trigger.
+    pub async fn default_config(this: Instance<Self>) -> Result<ConfigLoadResult, JsError> {
+        let _ = this;
+        let result = api::default_config().await?;
+        global::<LastLoad>().set(LastLoad(result.decoders.clone()));
+        settle(DEVICE_CHANGE).await?;
+        Ok(result)
+    }
+
     /// Saves the session (data and decoders) to `path`; `onProgress` hears
     /// the progress from 0 to 1.
     pub async fn save(

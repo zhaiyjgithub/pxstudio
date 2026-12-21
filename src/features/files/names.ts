@@ -5,6 +5,8 @@ import type { CurrentDevice, ExportFormat, WorkMode } from "pxstudio-core";
 
 /** The `.dsl` extension the core's own data files carry. */
 export const dslExtension = "dsl";
+/** The `.dsc` extension of session configuration files. */
+export const dscExtension = "dsc";
 
 const separator = (path: string) => (path.includes("\\") && !path.includes("/") ? "\\" : "/");
 
@@ -66,6 +68,13 @@ export function defaultName(device: Pick<CurrentDevice, "name" | "workMode"> | n
   return `${parts.join("-")}.${ext}`;
 }
 
+// libsigrok's work mode numbers (LOGIC 0, DSO 1, ANALOG 2), which PXTOOL puts in its profile names.
+const modeNumbers: Record<WorkMode, string> = { logic: "0", dso: "1", analog: "2", unknown: "" };
+/** `<driver><mode>.dsc`, as PXTOOL names a device's profile (`gen_config_file_path`). */
+export function configName(device: Pick<CurrentDevice, "driver" | "workMode"> | null | undefined): string {
+  const driver = (device?.driver ?? "").trim().replace(/\s+/g, "-");
+  return `${driver || "session"}${driver ? modeNumbers[device?.workMode ?? "unknown"] : ""}.${dscExtension}`;
+}
 /** The formats a work mode's data goes to. */
 export function formatsFor(formats: ExportFormat[], mode: WorkMode | undefined): ExportFormat[] {
   return formats.filter((f) => (mode === "logic" ? f.logic : mode === "unknown" || mode === undefined ? true : f.analog));

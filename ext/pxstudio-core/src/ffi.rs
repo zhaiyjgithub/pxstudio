@@ -103,6 +103,19 @@ pub mod ffi {
         id: i32,
         decoders: Vec<DecoderLoadRaw>,
     }
+    /// A part of a session configuration that was not applied.
+    #[derive(Debug, Clone)]
+    struct ConfigSkipRaw {
+        section: String,
+        reason: String,
+    }
+    /// What a session configuration load applied and skipped.
+    #[derive(Debug, Clone)]
+    struct ConfigLoadRaw {
+        applied: Vec<String>,
+        skipped: Vec<ConfigSkipRaw>,
+        decoders: Vec<DecoderLoadRaw>,
+    }
     /// The open device.
     #[derive(Debug, Clone)]
     struct DeviceDetail {
@@ -666,6 +679,9 @@ pub mod ffi {
         fn current_device() -> DeviceDetail;
         fn open_device(id: &str) -> Result<()>;
         fn open_file(path: &str) -> Result<Vec<DecoderLoadRaw>>;
+        fn store_config(path: &str) -> Result<()>;
+        fn load_config(path: &str) -> Result<ConfigLoadRaw>;
+        fn default_config() -> Result<ConfigLoadRaw>;
         // ---- sessions ----
         fn session_list() -> Vec<SessionRaw>;
         fn session_create(path: &str) -> Result<SessionCreateRaw>;

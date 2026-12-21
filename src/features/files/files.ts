@@ -9,7 +9,7 @@ import { cleanup, computed, effect, Storage, signal, untracked, type Accessor } 
 import { Application, pickSavePath, type PickSavePathOptions } from "nsh/desktop";
 import { exists } from "fs/promises";
 import { homedir } from "os";
-import { App, type CurrentDevice, type ExportFormat, type ExportOption, type PickOpenPathOptions } from "pxstudio-core";
+import { App, type ConfigLoadResult, type CurrentDevice, type ExportFormat, type ExportOption, type PickOpenPathOptions } from "pxstudio-core";
 import { t } from "../../i18n";
 import { act, messageOf } from "../../store/act";
 import type { Core } from "../../store/core";
@@ -26,8 +26,10 @@ import {
 import {
   baseName,
   checkOpenPath,
+  configName,
   defaultName,
   dirName,
+  dscExtension,
   dslExtension,
   extensionOf,
   extensionOfFormat,
@@ -89,6 +91,8 @@ export type FilesDialog =
   | { type: "open" }
   | { type: "save" }
   | { type: "export" }
+  /** "Reset to the default configuration?" before Default replaces the session's settings. */
+  | { type: "defaultConfig" }
   /** "Save captured data?" before session `closeId` closes. */
   | { type: "unsaved"; closeId: number };
 
@@ -150,6 +154,16 @@ export interface Files {
   showOpen: () => void;
   /** Opens `path` in a session of its own; from the menu's recent files and the system. */
   requestOpen: (path: string) => void;
+  /** Session configuration (`.dsc`) can be stored, loaded or reset: a device is open, no capture, no write in flight. */
+  canConfig: Accessor<boolean>;
+  /** Asks for a `.dsc` file with the native dialog and applies it to the session; skipped parts show in the toast. `false` when cancelled or failed. */
+  loadConfig: () => Promise<boolean>;
+  /** Asks where to write the session's configuration (`<driver><mode>.dsc`) and writes it. `false` when cancelled or failed. */
+  storeConfig: () => Promise<boolean>;
+  /** Asks to reset the session to the driver's defaults (decoders, channels, trigger). */
+  defaultConfig: () => void;
+  /** The answer to that question; `true` resets. */
+  answerDefault: (reset: boolean) => Promise<boolean>;
   /** Closes session `id`, after "Save captured data?" when it holds a capture nothing has saved. */
   requestCloseSession: (id: number) => void;
   setOpenText: (text: string) => void;
@@ -216,6 +230,24 @@ const parse = <T,>(text: string | null, fallback: T): T => {
   }
 };
 
+/** The name a configuration section is shown under. */
+const sectionLabel = (section: string): string => {
+  switch (section) {
+    case "collectMode":
+      return t("files.section.collectMode");
+    case "deviceOptions":
+      return t("files.section.deviceOptions");
+    case "channels":
+      return t("files.section.channels");
+    case "trigger":
+      return t("files.section.trigger");
+    case "decoders":
+      return t("files.section.decoders");
+    default:
+      return section;
+  }
+};
+
 const emptyDraft: Draft = { path: "", formatId: "", error: null, replace: false, choices: defaultChoices() };
 
 export function createFiles(core: Core, deps: FilesDeps): Files {
@@ -223,13 +255,20 @@ export function createFiles(core: Core, deps: FilesDeps): Files {
   const draft = signal<Draft>(emptyDraft);
   const task = signal<Task | null>(null);
   const recent = signal<string[]>([]);
-  const dirs = signal<{ open: string; export: string; protocol: string }>({ open: "", export: "", protocol: "" });
+  const dirs = signal<{ open: string; export: string; protocol: string; session: string }>({
+    open: "",
+    export: "",
+    protocol: "",
+    session: "",
+  });
   const lastFormat = signal<string | null>(null);
   const allFormats = signal<ExportFormat[]>([]);
   const remembered = signal<{ original: boolean; options: Record<string, OptionValues> }>({ original: false, options: {} });
   const openText = signal("");
   const openError = signal<string | null>(null);
   const opening = signal(false);
+  // A session configuration is being read or written.
+  const configuring = signal(false);
   const unsaved = signal(false);
   // The unsaved flag of the sessions in the background, by id.
   const unsavedBy = new Map<number, boolean>();
@@ -238,7 +277,7 @@ export function createFiles(core: Core, deps: FilesDeps): Files {
   let closeAfterSave: number | null = null;
 
   void Storage.getItem(storageKeys.recent).then((t) => recent.set(parse<string[]>(t, []).filter((p) => typeof p === "string")));
-  void Storage.getItem(storageKeys.dirs).then((t) => dirs.set({ open: "", export: "", protocol: "", ...parse(t, {}) }));
+  void Storage.getItem(storageKeys.dirs).then((t) => dirs.set({ open: "", export: "", protocol: "", session: "", ...parse(t, {}) }));
   void Storage.getItem(storageKeys.format).then((t) => lastFormat.set(t));
   void Storage.getItem(storageKeys.exportChoices).then((t) =>
     remembered.set({ original: false, options: {}, ...parse<Partial<{ original: boolean; options: Record<string, OptionValues> }>>(t, {}) }),
@@ -249,6 +288,7 @@ export function createFiles(core: Core, deps: FilesDeps): Files {
   const busy = computed(() => task()?.state === "running");
   const canWrite = computed(() => core.session() !== undefined && !core.running() && !busy() && core.capture()?.haveData === true);
   const canOpen = computed(() => core.session() !== undefined && !core.running() && !busy());
+  const canConfig = computed(() => core.session() !== undefined && core.device() != null && !core.running() && !busy() && !configuring());
 
   // A capture leaves data nothing has saved; a save or an open clears it. The
   // commands say when they start one (`captureStarted`); for a capture started
@@ -289,13 +329,13 @@ export function createFiles(core: Core, deps: FilesDeps): Files {
     recent.set(pushRecent(recent(), path));
     void Storage.setItem(storageKeys.recent, JSON.stringify(recent()));
   };
-  const rememberDir = (which: "open" | "export" | "protocol", path: string) => {
+  const rememberDir = (which: "open" | "export" | "protocol" | "session", path: string) => {
     const dir = dirName(path);
     if (!dir || dirs()[which] === dir) return;
     dirs.set({ ...dirs(), [which]: dir });
     void Storage.setItem(storageKeys.dirs, JSON.stringify(dirs()));
   };
-  const startDir = (which: "open" | "export" | "protocol") => dirs()[which] || deps.homeDir();
+  const startDir = (which: "open" | "export" | "protocol" | "session") => dirs()[which] || deps.homeDir();
 
   const defaultDraft = (kind: TaskKind): Draft => {
     const device = core.device();
@@ -326,6 +366,7 @@ export function createFiles(core: Core, deps: FilesDeps): Files {
     busy,
     canWrite,
     canOpen,
+    canConfig,
     unsaved,
 
     showOpen: () => {
@@ -337,6 +378,90 @@ export function createFiles(core: Core, deps: FilesDeps): Files {
     requestOpen: (path) => {
       if (!canOpen()) return;
       act(open(path, "toast"));
+    },
+    loadConfig: async () => {
+      const session = core.session();
+      if (!session || !canConfig()) return false;
+      let picked: string | null;
+      try {
+        picked = await deps.pickOpenPath({
+          title: t("files.loadConfigTitle"),
+          buttonLabel: t("files.open"),
+          directory: startDir("session") || undefined,
+          filters: [{ name: t("files.configFilter"), extensions: [dscExtension] }],
+        });
+      } catch (e) {
+        toast.error(messageOf(e));
+        return false;
+      }
+      if (!picked) return false;
+      const name = baseName(picked);
+      configuring.set(true);
+      try {
+        const result = await session.loadConfig(picked);
+        rememberDir("session", picked);
+        reportConfig(t("files.configLoaded", { name }), t("files.configLoadedPartly", { name }), result);
+        return true;
+      } catch (e) {
+        toast.error(t("files.configLoadFailed", { name }), { description: messageOf(e) });
+        return false;
+      } finally {
+        configuring.set(false);
+      }
+    },
+    storeConfig: async () => {
+      const session = core.session();
+      if (!session || !canConfig()) return false;
+      let picked: string | null;
+      try {
+        picked = await deps.pickSavePath({
+          title: t("files.storeConfigTitle"),
+          buttonLabel: t("files.save"),
+          fileName: configName(core.device()),
+          directory: startDir("session") || undefined,
+          filters: [{ name: t("files.configFilter"), extensions: [dscExtension] }],
+        });
+      } catch (e) {
+        toast.error(messageOf(e));
+        return false;
+      }
+      if (!picked) return false;
+      // PXTOOL adds .dsc to any other extension.
+      const path = extensionOf(picked) === dscExtension ? picked : `${picked}.${dscExtension}`;
+      const name = baseName(path);
+      configuring.set(true);
+      try {
+        await session.storeConfig(path);
+        rememberDir("session", path);
+        toast.success(t("files.configStored", { name }));
+        return true;
+      } catch (e) {
+        toast.error(t("files.configStoreFailed", { name }), { description: messageOf(e) });
+        return false;
+      } finally {
+        configuring.set(false);
+      }
+    },
+    defaultConfig: () => {
+      if (!canConfig()) return;
+      dialog.set({ type: "defaultConfig" });
+    },
+    answerDefault: async (reset) => {
+      if (dialog()?.type !== "defaultConfig") return false;
+      dialog.set(null);
+      const session = core.session();
+      if (!reset || !session || !canConfig()) return false;
+      configuring.set(true);
+      try {
+        const result = await session.defaultConfig();
+        reportConfig(t("files.configDefaulted"), t("files.configDefaultedPartly"), result);
+        return true;
+      } catch (e) {
+        toast.error(t("files.configDefaultFailed"), { description: messageOf(e) });
+        return false;
+      } finally {
+        configuring.set(false);
+      }
     },
     requestCloseSession: (id) => {
       const info = core.sessions().find((s) => s.id === id);
@@ -531,6 +656,16 @@ export function createFiles(core: Core, deps: FilesDeps): Files {
       core.closeSession(d.closeId);
     },
   };
+
+  /** The toast after a configuration was applied: plain when everything was, with the skipped parts listed when not. */
+  function reportConfig(done: string, partly: string, result: ConfigLoadResult): void {
+    const skipped = [
+      ...result.skipped.map((s) => `${sectionLabel(s.section)}: ${s.reason}`),
+      ...result.decoders.filter((r) => r.instanceId == null || r.error).map((r) => `${r.savedId}: ${r.error ?? t("files.skipped")}`),
+    ];
+    if (skipped.length === 0) toast.success(done);
+    else toast.warning(partly, { description: skipped.join("; ") });
+  }
 
   /** Opens `path`; the dialog shows a failure inline, the menu's recent files in a toast. */
   async function open(path: string, via: "dialog" | "toast"): Promise<boolean> {

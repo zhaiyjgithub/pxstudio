@@ -4,6 +4,7 @@ import type { ExportFormat } from "pxstudio-core";
 import {
   baseName,
   checkOpenPath,
+  configName,
   defaultName,
   dirName,
   extensionOf,
@@ -99,4 +100,11 @@ test("recent files keep the newest first, once, and a limit", () => {
   expect(percent(0.456)).toBe(46);
   expect(percent(2)).toBe(100);
   expect(percent(-1)).toBe(0);
+});
+
+test("a session configuration is named after the driver and the mode", () => {
+  expect(configName({ driver: "virtual-demo", workMode: "logic" })).toBe("virtual-demo0.dsc");
+  expect(configName({ driver: "DSCope", workMode: "dso" })).toBe("DSCope1.dsc");
+  expect(configName({ driver: "my driver", workMode: "analog" })).toBe("my-driver2.dsc");
+  expect(configName(null)).toBe("session.dsc");
 });

@@ -41,6 +41,8 @@ struct CoreOptions;
 struct DeviceEntry;
 struct SessionRaw;
 struct SessionCreateRaw;
+struct ConfigSkipRaw;
+struct ConfigLoadRaw;
 struct DeviceDetail;
 struct CaptureRaw;
 struct SampleConfigRaw;
@@ -86,6 +88,9 @@ rust::Vec<DeviceEntry> device_list();
 DeviceDetail current_device();
 void open_device(rust::Str id);
 rust::Vec<DecoderLoadRaw> open_file(rust::Str path);
+void store_config(rust::Str path);
+ConfigLoadRaw load_config(rust::Str path);
+ConfigLoadRaw default_config();
 // ---- sessions ----
 rust::Vec<SessionRaw> session_list();
 SessionCreateRaw session_create(rust::Str path);
