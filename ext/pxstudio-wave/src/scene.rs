@@ -79,6 +79,8 @@ pub struct Input<'a> {
     /// The spectrum's trace color (from the trace data); `None`: the
     /// palette's foreground.
     pub trace_color: Option<Color>,
+    /// The search hit to mark (a sample), when there is one.
+    pub marker: Option<f64>,
 }
 
 /// A lane's last geometry, for frames when the core is busy.
@@ -93,6 +95,10 @@ pub struct LaneCache {
 
 /// Text size (points) of the ruler and annotations.
 pub const TEXT_POINTS: f32 = 11.0;
+/// How opaque the search hit's line is (the cursor color, tinted).
+const MARKER_ALPHA: f32 = 0.6;
+/// Rows of the search hit's triangle in the ruler (its base is the widest).
+const MARKER_ROWS: u32 = 6;
 /// Most spans a decode lane asks for per frame.
 const MAX_SPANS: u32 = 4096;
 
@@ -277,6 +283,21 @@ pub fn build(input: &Input<'_>, source: &dyn Source, cache: &mut LaneCache) -> S
                 clip_left: 0.0,
                 clip_right: w,
             });
+        }
+    }
+    // The search hit: a line like the cursors' (in a tint of their color, no
+    // flag) and a small triangle in the ruler pointing at it.
+    if let Some(sample) = input.marker {
+        let x = x_of(sample);
+        if x >= -line && x <= w + line {
+            push(&mut scene.rects, x, ruler, line, h - ruler, p.cursor.alpha(MARKER_ALPHA));
+            if ruler > 0.0 {
+                let rows = MARKER_ROWS;
+                for i in 0..rows {
+                    let half = (rows - 1 - i) as f32 * line;
+                    push(&mut scene.rects, x - half, ruler - (rows - i) as f32 * line, 2.0 * half + line, line, p.cursor);
+                }
+            }
         }
     }
     if let Some(hx) = input.hover_x {
@@ -525,6 +546,7 @@ mod tests {
             scroll_y,
             view_kind: View::Time,
             trace_color: None,
+            marker: None,
         };
         build(&input, &High, &mut LaneCache::default()).rects
     }

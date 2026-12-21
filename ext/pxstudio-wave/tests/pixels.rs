@@ -394,6 +394,30 @@ fn hover_line_follows_the_prop() {
 }
 
 #[test]
+fn search_marker_line_lands_on_its_column_and_is_absent_when_null() {
+    let g = gpu_or_skip!();
+    let mut r = renderer(&g, fake(100.0, 1.0), json!([]), 24.0);
+    r.set_prop("marker", Some(&json!(50)));
+    let img = render(&g, &mut r, 100, 60, 1.0);
+    // A tint of the cursor color (green) in the one column, below the ruler.
+    let tint = |x: u32, y: u32| {
+        let p = img.at(x, y);
+        p[0] == 0 && p[2] == 0 && p[1] > 120 && p[1] < 180
+    };
+    let lit: Vec<u32> = (0..100).filter(|&x| tint(x, 40)).collect();
+    assert_eq!(lit, vec![50]);
+    // The triangle in the ruler: full cursor color, widest at the top, its point on the line.
+    let green = |x: u32, y: u32| img.at(x, y) == GREEN;
+    assert!((45..=55).all(|x| green(x, 18)), "base");
+    assert!(!green(44, 18) && !green(56, 18));
+    assert!(green(50, 23) && !green(49, 23) && !green(51, 23), "apex");
+    // A null marker draws nothing.
+    r.set_prop("marker", Some(&json!(null)));
+    let img = render(&g, &mut r, 100, 60, 1.0);
+    assert!((0..100).all(|x| img.at(x, 40) == BG || img.at(x, 40) == GRID));
+    assert!((0..100).all(|x| img.at(x, 23) != GREEN));
+}
+#[test]
 fn decode_boxes_use_the_decode_colors() {
     let g = gpu_or_skip!();
     let mut src = fake(200.0, 1.0);

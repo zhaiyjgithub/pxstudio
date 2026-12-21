@@ -6,6 +6,7 @@ import { act } from "../../store/act";
 import type { Core } from "../../store/core";
 import { t } from "../../i18n";
 import { activeCursor } from "../measure/cursors";
+import { createSearchState } from "../search/state";
 import { defaultLaneSizes, layoutLanes } from "../../waveform/lanes";
 import { channelHeights, rowHeights } from "../../waveform/rows";
 import { TraceHeaders } from "../../waveform/TraceHeaders";
@@ -26,6 +27,14 @@ export function WaveformPanel(props: { core: Core }) {
     const mathLane = !!fn?.math.enabled && !fn.xy.enabled;
     const heights = channelHeights(traces, decoders, rowHeights.choices(), viewHeight(), defaultLaneSizes, mathLane);
     return layoutLanes(traces, decoders, defaultLaneSizes, heights, fn);
+  };
+  const search = createSearchState(core);
+  // The search hit to mark. The Search panel's own state is not reactive to
+  // others (see NOTES.md), so this reads `kept` anew when a search ends or the
+  // device and capture change.
+  const marker = () => {
+    search.busy();
+    return createSearchState(core).answers().current;
   };
   const ruler = defaultLaneSizes.top;
   // The lanes' end, and how far they scroll: nothing while they fit.
@@ -71,6 +80,7 @@ export function WaveformPanel(props: { core: Core }) {
                 lanes={lanes()}
                 palette={wavePalette()}
                 scrollY={scrollY()}
+                marker={marker()}
                 onScrollY={scrollBy}
                 onContextMenu={contextMenu}
                 onCursorPick={(key) => activeCursor.set(key)}

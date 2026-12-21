@@ -38,6 +38,8 @@ pub struct FrameStats {
 ///   height) or `"xy"` (the Lissajous plot in a centred square).
 /// - `traceColor`: the spectrum's and the XY plot's color (`#rrggbbaa`); the palette's
 ///   foreground when left out.
+/// - `marker`: the search hit's sample, or `null`: a line and a ruler
+///   triangle in the time view.
 /// - `viewMix`: the animated value an animated zoom moves
 ///   (`Session.viewMix()`).
 /// - `stats`: emit a `frame` event with [`FrameStats`] after each frame.
@@ -54,6 +56,7 @@ pub struct Waveform {
     scroll_y: f32,
     view_kind: View,
     trace_color: Option<Color>,
+    marker: Option<f64>,
     mix: f32,
     stats: bool,
     samplerate: f64,
@@ -81,6 +84,7 @@ impl Waveform {
             scroll_y: 0.0,
             view_kind: View::Time,
             trace_color: None,
+            marker: None,
             mix: 1.0,
             stats: false,
             samplerate: 0.0,
@@ -119,6 +123,7 @@ impl GpuRenderer for Waveform {
             "scrollY" => self.scroll_y = value.and_then(JsonValue::as_f64).map_or(0.0, |v| v.max(0.0) as f32),
             "view" => self.view_kind = View::parse(value),
             "traceColor" => self.trace_color = value.and_then(JsonValue::as_str).and_then(Color::parse),
+            "marker" => self.marker = value.and_then(JsonValue::as_f64).filter(|v| v.is_finite()),
             "viewMix" => self.mix = value.and_then(JsonValue::as_f64).map_or(1.0, |v| v as f32),
             "stats" => self.stats = value.and_then(JsonValue::as_bool).unwrap_or(false),
             _ => {}
@@ -160,6 +165,7 @@ impl GpuRenderer for Waveform {
             scroll_y: self.scroll_y,
             view_kind: self.view_kind,
             trace_color: self.trace_color,
+            marker: self.marker,
         };
         // The spectrum has its own axis: it needs no time view.
         let scene = if view.samples_per_point > 0.0 || self.view_kind != View::Time {
