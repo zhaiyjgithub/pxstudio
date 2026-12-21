@@ -398,27 +398,15 @@ void MathStack::calc_math(uint64_t mathFactor)
     const int index2 = _dsoSig2->get_index();
     const uint8_t* value_buffer1 = data->get_samples(0, 0, index1);
     const uint8_t* value_buffer2 = data->get_samples(0, 0, index2);
-    double value1, value2;
+    double value1, value2, a, b;
 
     for (uint64_t sample = 0; sample < _sample_num; sample++) {
         value1 = *(value_buffer1 + sample);
         value2 = *(value_buffer2 + sample);
 
-        switch(_type) 
-        {
-            case MATH_ADD:
-                _math[sample] = ((delta1 - scale1 * value1) + (delta2 - scale2 * value2)) / mathFactor;
-                break;
-            case MATH_SUB:
-                _math[sample] = ((delta1 - scale1 * value1) - (delta2 - scale2 * value2)) / mathFactor;
-                break;
-            case MATH_MUL:
-                _math[sample] = (delta1 - scale1 * value1) * (delta2 - scale2 * value2) / mathFactor;
-                break;
-            case MATH_DIV:
-                _math[sample] = (delta1 - scale1 * value1) / (delta2 - scale2 * value2) / mathFactor;
-                break;
-        }
+        a = delta1 - scale1 * value1;
+        b = delta2 - scale2 * value2;
+        _math[sample] = apply(_type, a, b) / mathFactor;
     }
 
     if (_envelope_en)
@@ -426,6 +414,44 @@ void MathStack::calc_math(uint64_t mathFactor)
 
     // stop
     _math_state = Stopped;
+}
+
+double MathStack::apply(MathType type, double a, double b)
+{
+    switch(type) {
+    case MATH_ADD:
+        return a + b;
+    case MATH_SUB:
+        return a - b;
+    case MATH_MUL:
+        return a * b;
+    case MATH_DIV:
+        return a / b;
+    }
+    return 0;
+}
+
+void MathStack::select_range(const std::vector<double> &src, uint64_t avail,
+    uint64_t first, uint64_t count, uint64_t stride, std::vector<double> &out)
+{
+    out.clear();
+    avail = min<uint64_t>(avail, src.size());
+    if (stride == 0 || first >= avail)
+        return;
+    const uint64_t end = first + min<uint64_t>(count, avail - first);
+    out.reserve((end - first + stride - 1) / stride);
+    for (uint64_t i = first; i < end; i += stride)
+        out.push_back(src[i]);
+}
+
+bool MathStack::read_range(uint64_t first, uint64_t count,
+    std::vector<double> &out, uint64_t stride)
+{
+    std::unique_lock<std::mutex> lock(_mutex, std::try_to_lock);
+    if (!lock.owns_lock())
+        return false;
+    select_range(_math, _sample_num, first, count, stride, out);
+    return true;
 }
 
 void MathStack::reallocate_envelope(Envelope &e)

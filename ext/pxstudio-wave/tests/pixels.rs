@@ -12,7 +12,7 @@ use futures_executor::block_on;
 use nsh_gpu::{GpuContext, GpuFrame, GpuFrameParts, GpuRenderer, wgpu};
 use pxstudio_wave::{
     Waveform,
-    source::{AnalogColumns, AnnSpan, Busy, LogicColumns, RenderView, Source, column},
+    source::{AnalogColumns, AnnSpan, Busy, LogicColumns, MathColumns, RenderView, Source, column},
 };
 use serde_json::json;
 
@@ -86,6 +86,20 @@ impl Source for Fake {
             max.push(v(a + spc - 1.0).max(v(a)));
         }
         Ok(Some(AnalogColumns { sample_count: self.samples, min, max }))
+    }
+    /// A ramp from 0 to 1 over the first 100 samples, then 1, zero line at 0.25.
+    fn math_columns(&self, start: f64, spc: f64, columns: u32) -> Result<Option<MathColumns>, Busy> {
+        if self.busy.load(Ordering::SeqCst) {
+            return Err(Busy);
+        }
+        let v = |k: f64| (k / 100.0).clamp(0.0, 1.0) as f32;
+        let (mut min, mut max) = (vec![], vec![]);
+        for c in 0..columns as u64 {
+            let a = start + c as f64 * spc;
+            min.push(v(a));
+            max.push(v(a + spc - 1.0).max(v(a)));
+        }
+        Ok(Some(MathColumns { sample_count: self.samples, zero: 0.25, min, max }))
     }
     fn decode_spans(&self, decoder: &str, _row: i32, _s: f64, _spc: f64, _c: u32, _m: u32) -> Result<Option<Vec<AnnSpan>>, Busy> {
         Ok((decoder == "uart").then(|| self.spans.clone()))
@@ -390,4 +404,43 @@ fn analog_lanes_draw_their_envelope() {
     let img = render(&g, &mut r, 200, 100, 1.0);
     let lit: Vec<u32> = (0..100).filter(|&y| img.at(2, y) == RED).collect();
     assert_eq!(lit, (66..=73).collect::<Vec<_>>());
+}
+#[test]
+fn math_lane_draws_its_envelope_and_a_dotted_zero_line() {
+    let g = gpu_or_skip!();
+    // A 100-point lane: the pad is 10, so 0 is at y 89 and 1 at y 10; the
+    // zero line (0.25) is at y 89 - 0.25 * 79 = 69.
+    let layout = json!([{ "kind": "math", "y": 0, "height": 100, "color": "#ff0000ff" }]);
+    let mut r = renderer(&g, fake(200.0, 1.0), layout, 0.0);
+    let img = render(&g, &mut r, 200, 100, 1.0);
+    let red = |x: u32| (0..100).filter(|&y| img.at(x, y) == RED).collect::<Vec<_>>();
+    assert_eq!(red(0), vec![89]);
+    assert_eq!(red(50), vec![50]);
+    assert_eq!(red(150), vec![10]);
+    // The dotted line: dashes of 4, gaps of 4, in a tint of the lane color.
+    let dash = |x: u32| img.at(x, 69);
+    assert_ne!(dash(1), BG, "a dash at the start");
+    assert_eq!(dash(5), BG, "a gap after it");
+    assert_ne!(dash(9), BG, "the next dash");
+    assert_eq!(dash(13), BG);
+    // Right of the ramp the trace is at the top; the tinted line is darker than the trace.
+    assert!(dash(1)[0] < 255 && dash(1)[0] > 60, "{:?}", dash(1));
+}
+#[test]
+fn a_busy_math_lane_keeps_its_last_geometry() {
+    let g = gpu_or_skip!();
+    let src = fake(200.0, 1.0);
+    let busy = src.busy.clone();
+    let layout = json!([{ "kind": "math", "y": 0, "height": 100, "color": "#ff0000ff" }]);
+    let mut r = renderer(&g, src, layout, 0.0);
+    let first = render(&g, &mut r, 200, 100, 1.0);
+    assert!(!r.animating());
+    busy.store(true, Ordering::SeqCst);
+    let second = render(&g, &mut r, 200, 100, 1.0);
+    assert!(r.animating(), "a busy frame asks for another");
+    assert_eq!(first.data, second.data);
+    busy.store(false, Ordering::SeqCst);
+    let third = render(&g, &mut r, 200, 100, 1.0);
+    assert!(!r.animating());
+    assert_eq!(first.data, third.data);
 }

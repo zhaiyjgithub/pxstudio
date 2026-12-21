@@ -214,7 +214,8 @@ pub(crate) fn core_event(event: &CoreEvent) {
         | EventKind::SignalsChanged
         | EventKind::DecodeDone
         | EventKind::FrameEnded
-        | EventKind::TriggerReceived => changed(),
+        | EventKind::TriggerReceived
+        | EventKind::FunctionsChanged => changed(),
         _ => {}
     }
 }
@@ -328,6 +329,28 @@ pub fn analog_columns(
     match r.status {
         1 => Err(Busy),
         0 => Ok(Some(AnalogColumns { sample_count: r.sample_count, min: r.min, max: r.max })),
+        _ => Ok(None),
+    }
+}
+
+/// The math channel per column: the lowest and highest value in each as
+/// fractions of the lane (0: bottom), `zero` the zero line's fraction. NaN:
+/// no data.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MathColumns {
+    pub sample_count: u64,
+    pub zero: f32,
+    pub min: Vec<f32>,
+    pub max: Vec<f32>,
+}
+
+/// The math channel over the columns, as [`analog_columns`]. `Ok(None)`:
+/// math is off or has no data yet.
+pub fn math_columns(start: f64, samples_per_column: f64, columns: u32) -> Result<Option<MathColumns>, Busy> {
+    let r = ffi::render_math_columns(start, samples_per_column, columns.min(65535));
+    match r.status {
+        1 => Err(Busy),
+        0 => Ok(Some(MathColumns { sample_count: r.sample_count, zero: r.zero, min: r.min, max: r.max })),
         _ => Ok(None),
     }
 }

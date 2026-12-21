@@ -25,6 +25,7 @@ find_package(Boost CONFIG REQUIRED)
 add_executable(pxcore_unit_tests
     test.cpp
     test_model.cpp
+    test_functions.cpp
     test_decoder_id.cpp
     test_sampleconversion.cpp
     test_diskcachesettings.cpp

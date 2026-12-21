@@ -190,6 +190,17 @@ pub fn build(input: &Input<'_>, source: &dyn Source, cache: &mut LaneCache) -> S
                 &mut rects,
                 &mut labels,
             ),
+            LaneKind::Math => math_lane(
+                source,
+                view.offset_samples,
+                spc,
+                input.width,
+                top,
+                bottom,
+                line,
+                lane.color.unwrap_or(p.fg),
+                &mut rects,
+            ),
             LaneKind::Analog { channel, .. } => analog_lane(
                 source,
                 *channel,
@@ -345,6 +356,46 @@ fn analog_lane(
     true
 }
 
+/// The math channel: the envelope of an analog lane, in the same lane
+/// fractions (a 10% pad, the zero line at the core's `zero`), plus a dotted
+/// zero line. False when the core was busy.
+#[allow(clippy::too_many_arguments)]
+fn math_lane(
+    source: &dyn Source,
+    start: f64,
+    spc: f64,
+    columns: u32,
+    top: f32,
+    bottom: f32,
+    line: f32,
+    color: Color,
+    rects: &mut Vec<Rect>,
+) -> bool {
+    let cols = match source.math_columns(start, spc, columns) {
+        Ok(Some(c)) => c,
+        Ok(None) => return true,
+        Err(_) => return false,
+    };
+    let pad = ((bottom - top) * 0.1).round().max(line);
+    let (hi, lo) = (top + pad, bottom - pad - line);
+    let y = |v: f32| (lo - v.clamp(0.0, 1.0) * (lo - hi)).round();
+    // The zero line: dashes of four line widths, four apart.
+    let zero = y(cols.zero);
+    let (dash, gap) = (4.0 * line, 4.0 * line);
+    let mut x = 0.0;
+    while x < columns as f32 {
+        push(rects, x, zero, dash.min(columns as f32 - x), line, color.alpha(0.5));
+        x += dash + gap;
+    }
+    for (i, (&min, &max)) in cols.min.iter().zip(&cols.max).enumerate() {
+        if min.is_nan() || max.is_nan() {
+            continue;
+        }
+        let (a, b) = (y(max), y(min));
+        push(rects, i as f32, a, line, b - a + line, color);
+    }
+    true
+}
 /// A decoder row: a box per annotation with the longest of its texts that
 /// fits, and a solid band where annotations are narrower than a column.
 #[allow(clippy::too_many_arguments)]

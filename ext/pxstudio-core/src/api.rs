@@ -505,3 +505,28 @@ pub async fn set_device_option(id: String, value: DeviceOptionValue) -> Result<(
     })
     .await
 }
+// ---- functions ----
+/// Math, FFT and the XY plot.
+pub async fn functions() -> Result<FunctionState, PxError> {
+    core::call(|| ffi::functions_state().into()).await
+}
+/// Changes the math channel.
+pub async fn set_math(patch: MathPatch) -> Result<(), PxError> {
+    let a = patch.to_args()?;
+    core::try_call(move || {
+        cxx(ffi::set_math(
+            a.enabled.is_some(),
+            a.enabled.unwrap_or(false),
+            a.op.is_some(),
+            a.op.unwrap_or(0),
+            a.sources.is_some(),
+            a.sources.map_or(0, |s| s.0),
+            a.sources.map_or(0, |s| s.1),
+            a.vdiv.is_some(),
+            a.vdiv.unwrap_or(0),
+            a.zero.is_some(),
+            a.zero.unwrap_or(0.0),
+        ))
+    })
+    .await
+}

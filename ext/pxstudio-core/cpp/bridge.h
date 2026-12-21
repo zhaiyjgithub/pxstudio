@@ -47,6 +47,8 @@ struct GlitchStateRaw;
 struct TraceRaw;
 struct ChannelConfigRaw;
 struct DsoMeasurementRaw;
+struct MathStateRaw;
+struct FunctionStateRaw;
 struct ViewRaw;
 struct MeasurementRaw;
 struct DecoderDescRaw;
@@ -61,6 +63,7 @@ struct StoreProgressRaw;
 struct DataInfoRaw;
 struct LogicColumnsRaw;
 struct AnalogColumnsRaw;
+struct MathColumnsRaw;
 struct AnnSpansRaw;
 struct TriggerStageRaw;
 struct LogicTriggerRaw;
@@ -109,6 +112,10 @@ void set_channel_config(int32_t index, bool has_vdiv, uint64_t vdiv, bool has_of
                         bool has_coupling, int32_t coupling, bool has_factor, uint64_t factor);
 void dso_auto_set(int32_t channel);
 rust::Vec<DsoMeasurementRaw> dso_measurements();
+// ---- functions (math, FFT, XY) ----
+FunctionStateRaw functions_state();
+void set_math(bool has_enabled, bool enabled, bool has_op, int32_t op, bool has_sources, int32_t source1,
+              int32_t source2, bool has_vdiv, uint64_t vdiv, bool has_zero, double zero);
 
 // ---- view state ----
 ViewRaw view_state();
@@ -170,6 +177,7 @@ LogicColumnsRaw render_logic_columns(int32_t channel, double start, double sampl
                                      uint32_t columns);
 AnalogColumnsRaw render_analog_columns(int32_t channel, double start, double samples_per_column,
                                        uint32_t columns);
+MathColumnsRaw render_math_columns(double start, double samples_per_column, uint32_t columns);
 AnnSpansRaw render_decode_spans(rust::Str instance_id, int32_t row, double start,
                                 double samples_per_column, uint32_t columns, uint32_t max_spans);
 
