@@ -92,3 +92,20 @@ export function deltaText(d: CursorDelta): { time: string; frequency: string } {
     frequency: d.hz === null ? none : formatRate(d.hz),
   };
 }
+
+const timeUnits: Record<string, number> = { s: 1, ms: 1e-3, us: 1e-6, "µs": 1e-6, "μs": 1e-6, ns: 1e-9, ps: 1e-12 };
+/**
+ * The sample a typed cursor time means: `40 µs`, `1.5ms`, `2e-5 s` or a bare number in the unit
+ * `shown` (what the field showed, `"80 µs"`) with `rate` Hz; without a rate a whole number of
+ * samples. `null` when the text is not a time, or negative. The result is rounded, not clamped.
+ */
+export function parseTime(text: string, rate: number, shown = ""): number | null {
+  const m = /^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*([a-zµμ]*)\s*$/i.exec(text);
+  if (!m) return null;
+  const value = Number(m[1]);
+  if (!Number.isFinite(value) || value < 0) return null;
+  if (rate <= 0) return m[2] === "" || m[2].toLowerCase() === "samples" ? Math.round(value) : null;
+  const unit = (m[2] || /[a-zµμ]+$/i.exec(shown.trim())?.[0] || "s").toLowerCase();
+  const scale = timeUnits[unit];
+  return scale === undefined ? null : Math.round(value * scale * rate);
+}

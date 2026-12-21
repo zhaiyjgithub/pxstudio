@@ -13,12 +13,43 @@ import {
   CardHeader,
   CardTitle,
   IconButton,
+  Input,
   ScrollArea,
   Select,
 } from "../../ui";
 import { activeCursor, addAtCentre, jumpTo } from "./cursors";
-import { cursorDeltas, deltaText, formatAt, pulseRows } from "./format";
+import { cursorDeltas, deltaText, formatAt, parseTime, pulseRows } from "./format";
 import { createMeasureState } from "./state";
+/** A cursor's time as a field: typing a time and pressing Enter moves the cursor; leaving the field puts the time back. */
+function CursorTime(props: { core: Core; cursorKey: number; sample: number; rate: number; label: string }) {
+  const draft = signal<string | null>(null);
+  const shown = () => formatAt(props.sample, props.rate);
+  const bad = () => {
+    const d = draft();
+    return d !== null && parseTime(d, props.rate, shown()) === null;
+  };
+  const commit = (text: string) => {
+    const at = parseTime(text, props.rate, shown());
+    if (at === null) return;
+    // The last sample the capture has.
+    const last = Math.max(0, (props.core.capture()?.samples ?? 1) - 1);
+    draft.set(null);
+    act(props.core.session()?.moveCursor(props.cursorKey, Math.min(last, at)));
+  };
+  return (
+    <Input
+      size="sm"
+      class="flex-1 tabular-nums"
+      accessibilityLabel={props.label}
+      testID={`cursor-time:${props.cursorKey}`}
+      value={draft() ?? shown()}
+      invalid={bad()}
+      onChange={({ value }) => draft.set(value)}
+      onSubmit={({ value }) => commit(value)}
+      onBlur={() => draft.set(null)}
+    />
+  );
+}
 export function MeasurePanel(props: { core: Core }) {
   const core = props.core;
   const state = createMeasureState(core);
@@ -56,7 +87,13 @@ export function MeasurePanel(props: { core: Core }) {
                 <View class="h-7 flex-row items-center gap-1" testID={`cursor:${c().key}`}>
                   <View class="size-2.5 rounded-full bg-cursor" />
                   <Text class="w-6 text-xs tabular-nums text-muted-foreground">{`C${i() + 1}`}</Text>
-                  <Text class="flex-1 text-sm tabular-nums">{formatAt(c().sample, state.rate())}</Text>
+                  <CursorTime
+                    core={core}
+                    cursorKey={c().key}
+                    sample={c().sample}
+                    rate={state.rate()}
+                    label={`Time of cursor ${i() + 1}`}
+                  />
                   <IconButton
                     icon="locate-fixed"
                     label={`Jump to cursor ${i() + 1}`}
