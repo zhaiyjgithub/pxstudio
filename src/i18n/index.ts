@@ -5,10 +5,11 @@
 // changes when the language does.
 import { addTranslations, t as translate } from "nsh/i18n";
 import { en } from "./en";
+import { zhCN } from "./zh-CN";
 export type TextKey = keyof typeof en;
 /** `%{name}` values of a text. */
 export type TextParams = Record<string, string | number>;
-addTranslations({ en });
+addTranslations({ en, "zh-CN": zhCN });
 /** The text of `key`; `params` fill its `%{name}` patterns. */
 export function t(key: TextKey, params?: TextParams): string {
   return translate(key, params);
