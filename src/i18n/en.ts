@@ -233,6 +233,8 @@ export const en = {
   "files.dontSave": "Don't Save",
   "files.unsavedTitle": "Save captured data?",
   "files.unsavedDescription": "The last capture has not been saved. Opening a file replaces it.",
+  "files.unsavedQuitDescription": "The last capture has not been saved. Quitting discards it.",
+  "files.unsavedSwitchDescription": "The last capture has not been saved. Switching the device discards it.",
   "files.dataFilter": "PXStudio data",
   "files.chooseWhere": "Choose where to write the file.",
   "files.chooseFormat": "Choose a format.",

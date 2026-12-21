@@ -233,6 +233,8 @@ export const zhCN: Record<keyof typeof en, string> = {
   "files.dontSave": "不保存",
   "files.unsavedTitle": "保存已采集的数据？",
   "files.unsavedDescription": "上一次采集的数据还没有保存，打开文件会将其覆盖。",
+  "files.unsavedQuitDescription": "最近一次采集的数据尚未保存，退出后将丢失。",
+  "files.unsavedSwitchDescription": "最近一次采集的数据尚未保存，切换设备后将丢失。",
   "files.dataFilter": "PXStudio 数据",
   "files.chooseWhere": "请选择文件的保存位置。",
   "files.chooseFormat": "请选择导出格式。",

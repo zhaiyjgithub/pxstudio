@@ -6,6 +6,7 @@
 import { type JSX } from "nsh";
 import { keyOf, t } from "../i18n";
 import type { Core } from "../store/core";
+import { QuitGuard } from "../features/capture/QuitGuard";
 import { DevicePanel } from "../features/capture/DevicePanel";
 import { DecodersPanel } from "../features/decoder/DecodersPanel";
 import { ProtocolPanel } from "../features/decoder/ProtocolPanel";
@@ -34,7 +35,17 @@ export interface PanelSpec {
 const spec = (s: Omit<PanelSpec, "title">): PanelSpec =>
   Object.defineProperty({ ...s }, "title", { get: () => t(keyOf(`panel.${s.id}`)), enumerable: true }) as PanelSpec;
 export const panelSpecs: PanelSpec[] = [
-  spec({ id: "waveform", placement: "center", render: (core) => <WaveformPanel core={core} /> }),
+  spec({
+    id: "waveform",
+    placement: "center",
+    render: (core) => (
+      // The quit and device-switch question has no host of its own yet (see NOTES.md, requests).
+      <>
+        <WaveformPanel core={core} />
+        <QuitGuard core={core} />
+      </>
+    ),
+  }),
   spec({ id: "device", placement: "sidebar", icon: "cpu", render: (core) => <DevicePanel core={core} /> }),
   spec({ id: "trigger", placement: "sidebar", icon: "flag-triangle-right", render: (core) => <TriggerPanel core={core} /> }),
   spec({ id: "measure", placement: "sidebar", icon: "ruler", render: (core) => <MeasurePanel core={core} /> }),
