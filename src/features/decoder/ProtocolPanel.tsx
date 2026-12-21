@@ -1,24 +1,35 @@
 // The Protocol panel (bottom dock): the chosen decoder's annotations in a
 // virtualized table, paged from Rust. A selected row shows its samples in
 // the waveform.
-import { effect, signal, Text, untracked, View } from "nsh";
-import type { Annotation, DecoderState } from "pxstudio-core";
+import { cleanup, effect, keymap, signal, Text, untracked, View } from "nsh";
+import type { Annotation, AnnotationSearchResult, DecoderState } from "pxstudio-core";
 import {
   DataTable,
   type DataTableColumn,
+  type DataTableRef,
   Empty,
   EmptyDescription,
   EmptyHeader,
   EmptyTitle,
+  IconButton,
+  Input,
   Select,
 } from "../../ui";
 import { t } from "../../i18n";
 import { act } from "../../store/act";
 import type { Core } from "../../store/core";
 import { ProtocolExport } from "./ProtocolExport";
-import { listedDecoder } from "./selection";
+import { annotationKeyword, listedDecoder } from "./selection";
 import { formatSample, formatTime, plain, total } from "./spec";
 const ALL = "all";
+/** The formats `DecoderState.format` takes, with the text each shows as. */
+const formats = () => [
+  { value: "hex", title: t("protocol.formatHex") },
+  { value: "dec", title: t("protocol.formatDec") },
+  { value: "oct", title: t("protocol.formatOct") },
+  { value: "bin", title: t("protocol.formatBin") },
+  { value: "ascii", title: t("protocol.formatAscii") },
+];
 /** Rows fetched around the visible ones, and how many more than visible. */
 const PAGE = 200;
 const LEAD = 50;
@@ -59,6 +70,11 @@ export function ProtocolPanel(props: { core: Core }) {
     return row() === ALL ? total(d.rows) : (d.rows.find((r) => String(r.index) === row())?.count ?? 0);
   };
   const key = () => `${decoder()?.instanceId ?? ""}:${row()}`;
+  // What changes the list's text or size without changing its source: the number format and the decode range.
+  const stamp = () => {
+    const d = decoder();
+    return `${d?.format ?? ""}:${d?.range?.start ?? ""}:${d?.range?.end ?? ""}`;
+  };
   const page = signal<Page>({ key: "", start: 0, items: [] });
   const visible = { start: 0, end: 30 };
   let loading = false;
@@ -82,6 +98,8 @@ export function ProtocolPanel(props: { core: Core }) {
           row: row() === ALL ? null : Number(row()),
           offset: first,
           limit: PAGE,
+          // All rows read in time; one row as the decoder wrote it.
+          order: row() === ALL ? "time" : "row",
         });
         if (wanted === key()) page.set({ key: wanted, start: first, items: result.items });
       } while (again);
@@ -95,8 +113,77 @@ export function ProtocolPanel(props: { core: Core }) {
   effect(() => {
     key();
     count();
+    stamp();
     untracked(() => void load());
   });
+  // ---- keyword search ----
+  const found = signal<AnnotationSearchResult | null>(null);
+  const at = signal(-1);
+  let searching = 0;
+  // The matches of the keyword in what the list shows; again as annotations arrive (once decoding is done).
+  effect(() => {
+    const keyword = annotationKeyword();
+    // Primitives only: the decoder's state is a new object at every update, and a search is not run for those.
+    const instanceId = decoder()?.instanceId;
+    const running = decoder()?.running ?? false;
+    key();
+    count();
+    stamp();
+    const rowNow = row();
+    if (!keyword || instanceId === undefined) {
+      untracked(() => {
+        found.set(null);
+        at.set(-1);
+      });
+      return;
+    }
+    if (running) return;
+    untracked(() => {
+      const session = core.session();
+      if (!session) return;
+      const ticket = ++searching;
+      void session
+        .searchAnnotations({ instanceId, keyword, row: rowNow === ALL ? null : Number(rowNow) })
+        .then((result) => {
+          if (ticket !== searching) return;
+          found.set(result);
+          at.set(-1);
+        })
+        .catch(() => {
+          if (ticket === searching) found.set(null);
+        });
+    });
+  });
+  // The list shows another decoder: the keyword goes.
+  let shown: string | undefined;
+  effect(() => {
+    const id = decoder()?.instanceId;
+    if (shown !== undefined && id !== shown) untracked(() => annotationKeyword.set(""));
+    shown = id;
+  });
+  let table: DataTableRef | undefined;
+  const matchCount = () => found()?.count ?? 0;
+  // The match n steps on from the current one, wrapping round; it is selected in the list and shown in the waveform.
+  const step = (by: 1 | -1) => {
+    const result = found();
+    if (!result || result.items.length === 0) return;
+    const n = result.items.length;
+    const next = at() < 0 ? (by === 1 ? 0 : n - 1) : (at() + by + n) % n;
+    at.set(next);
+    table?.select({ row: result.positions[next] });
+    showAnnotation(result.items[next]);
+  };
+  let unbind: (() => void) | undefined;
+  const release = () => {
+    unbind?.();
+    unbind = undefined;
+  };
+  // While the search field has the focus, Enter goes to the next match and Shift+Enter to the previous one.
+  const hold = () => {
+    release();
+    unbind = keymap.bind({ enter: () => step(1), "shift+enter": () => step(-1) }, { when: "always", overFocused: true });
+  };
+  cleanup(release);
   const rate = () => core.capture()?.sampleRate ?? 0;
   const lines = (): Line[] => {
     const d = decoder();
@@ -109,12 +196,14 @@ export function ProtocolPanel(props: { core: Core }) {
       text: a.texts[0] ?? "",
     }));
   };
+  const showAnnotation = (a: Annotation) => {
+    const pad = Math.max((a.end - a.start) * 0.25, 4);
+    act(core.session()?.showRegion(Math.max(0, a.start - pad), a.end + pad));
+  };
   const show = (index: number) => {
     const p = page();
     const a = p.items[index - p.start];
-    if (!a) return;
-    const pad = Math.max((a.end - a.start) * 0.25, 4);
-    act(core.session()?.showRegion(Math.max(0, a.start - pad), a.end + pad));
+    if (a) showAnnotation(a);
   };
   return (
     <View class="flex-1 bg-background" testID="protocol-list">
@@ -156,6 +245,59 @@ export function ProtocolPanel(props: { core: Core }) {
                 value={row()}
                 onValueChange={({ value }) => value && choice.set({ id: d().instanceId, row: value })}
               />
+              <If when={d().numeric}>
+                <Select
+                  accessibilityLabel={t("protocol.format")}
+                  testID="protocol:format"
+                  class="w-32"
+                  items={formats()}
+                  value={d().format}
+                  onValueChange={({ value }) =>
+                    value && act(core.session()?.setAnnotationFormat(d().instanceId, value))
+                  }
+                />
+              </If>
+              <View
+                class="w-60 flex-row items-center gap-1"
+                testID="protocol:search"
+                onFocusIn={hold}
+                onFocusOut={release}
+              >
+                <Input
+                  class="min-w-0 flex-1"
+                  accessibilityLabel={t("protocol.search")}
+                  placeholder={t("protocol.searchPlaceholder")}
+                  testID="protocol:search-field"
+                  value={annotationKeyword()}
+                  onChange={({ value }) => annotationKeyword.set(value)}
+                />
+                <Text class="w-16 text-right text-xs tabular-nums text-muted-foreground" testID="protocol:matches">
+                  {annotationKeyword() === ""
+                    ? ""
+                    : matchCount() === 0
+                      ? t("protocol.searchNone")
+                      : t(found()?.truncated ? "protocol.searchPositionMore" : "protocol.searchPosition", {
+                          current: at() + 1,
+                          count: matchCount(),
+                        })}
+                </Text>
+                <IconButton
+                  icon="chevron-up"
+                  label={t("protocol.searchPrevious")}
+                  testID="protocol:search-previous"
+                  size="sm"
+                  disabled={matchCount() === 0}
+                  onPress={() => step(-1)}
+                />
+                <IconButton
+                  icon="chevron-down"
+                  label={t("protocol.searchNext")}
+                  testID="protocol:search-next"
+                  size="sm"
+                  disabled={matchCount() === 0}
+                  onPress={() => step(1)}
+                />
+              </View>
               <Text class="flex-1 text-right text-xs tabular-nums text-muted-foreground" testID="protocol:count">
                 {d().running ? t("protocol.countDecoding", { count: count() }) : t("protocol.count", { count: count() })}
               </Text>
@@ -163,6 +305,7 @@ export function ProtocolPanel(props: { core: Core }) {
             </View>
             <View class="flex-1 px-3 pb-3">
               <DataTable<Line>
+                ref={(r) => (table = r)}
                 accessibilityLabel={t("protocol.annotations")}
                 class="flex-1"
                 columns={columns()}

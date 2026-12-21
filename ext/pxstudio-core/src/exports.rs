@@ -812,6 +812,56 @@ impl Session {
         Ok(())
     }
 
+    /// Removes the stacked layer `index` of decoder `instanceId` (0 is the
+    /// first above the decoder) and the layers above it, which read its
+    /// output. It decodes again. Rejects with `invalidRequest` for a layer it
+    /// does not have and `captureInProgress` while capturing.
+    pub async fn remove_stacked_decoder(this: Instance<Self>, instance_id: String, index: f64) -> Result<(), JsError> {
+        let _ = this;
+        if !(index >= 0.0 && index.fract() == 0.0 && index < 1000.0) {
+            return Err(PxError::invalid("`index` is a layer number").into());
+        }
+        api::remove_stacked_decoder(instance_id, index as u32).await?;
+        settle(only(true, false, false, false, true)).await?;
+        Ok(())
+    }
+    /// Decodes samples `start` to `end` (both) of the capture only, or the
+    /// whole capture when both are `null`. It decodes again. Rejects with
+    /// `invalidRequest` when `start` is after `end` or `end` is after the
+    /// data, `invalidState` without a capture and `captureInProgress` while
+    /// capturing.
+    pub async fn set_decode_range(
+        this: Instance<Self>,
+        instance_id: String,
+        start: Option<f64>,
+        end: Option<f64>,
+    ) -> Result<(), JsError> {
+        let _ = this;
+        let range = match (start, end) {
+            (None, None) => None,
+            (Some(start), Some(end)) => Some((sample_arg(start, "start")?, sample_arg(end, "end")?)),
+            _ => return Err(PxError::invalid("`start` and `end` are both numbers or both null").into()),
+        };
+        api::set_decode_range(instance_id, range).await?;
+        settle(only(true, false, false, false, true)).await?;
+        Ok(())
+    }
+    /// How the numbers in decoder `instanceId`'s annotations read: `"hex"`,
+    /// `"dec"`, `"oct"`, `"bin"` or `"ascii"`. It changes the text of
+    /// numeric annotations (`DecoderState.numeric`).
+    pub async fn set_annotation_format(this: Instance<Self>, instance_id: String, format: String) -> Result<(), JsError> {
+        let _ = this;
+        api::set_annotation_format(instance_id, format).await?;
+        settle(only(true, false, false, false, true)).await?;
+        Ok(())
+    }
+    /// The annotations of a decoder with the keyword in one of their texts,
+    /// in time order (see `AnnotationSearchQuery`). Rejects with
+    /// `decoderNotFound`, and `invalidRequest` for an empty keyword.
+    pub async fn search_annotations(this: Instance<Self>, query: AnnotationSearchQuery) -> Result<AnnotationSearchResult, JsError> {
+        let _ = this;
+        Ok(api::search_annotations(query).await?)
+    }
     /// Restores decoders from a session file's `decoders` JSON (PXTOOL's
     /// format; legacy ids such as `"0:uart"` resolve to the C decoders).
     pub async fn load_decoders(this: Instance<Self>, json: String) -> Result<Vec<DecoderLoadResult>, JsError> {

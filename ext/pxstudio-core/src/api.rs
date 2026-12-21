@@ -337,6 +337,7 @@ pub async fn add_decoder(spec: DecoderSpec) -> Result<String, PxError> {
             spec.option_pairs(),
             spec.channel_bindings(),
             spec.label.as_deref().unwrap_or(""),
+            spec.stack_on.as_deref().unwrap_or(""),
         ))
     })
     .await
@@ -428,8 +429,44 @@ pub async fn annotations(query: AnnotationQuery) -> Result<AnnotationPage, PxErr
     }
     let row = query.row.unwrap_or(-1);
     let id = query.instance_id;
-    core::try_call(move || cxx(ffi::annotations(&id, row, start, end, offset, limit)).map(Into::into))
+    let time_order = match query.order.as_deref() {
+        None | Some("row") => false,
+        Some("time") => true,
+        Some(other) => return Err(PxError::invalid(format!("`order` is `row` or `time`, not `{other}`"))),
+    };
+    core::try_call(move || cxx(ffi::annotations(&id, row, start, end, offset, limit, time_order)).map(Into::into))
         .await
+}
+/// Removes layer `index` of the decoders stacked on `instance_id` (0 is the
+/// first above it) and the layers above that one.
+pub async fn remove_stacked_decoder(instance_id: String, index: u32) -> Result<(), PxError> {
+    core::try_call(move || cxx(ffi::remove_stacked_decoder(&instance_id, index))).await
+}
+/// Decodes samples `range` (first, last) of the capture only; `None` for the
+/// whole capture. It decodes again.
+pub async fn set_decode_range(instance_id: String, range: Option<(u64, u64)>) -> Result<(), PxError> {
+    let (start, end) = range.unwrap_or((0, 0));
+    core::try_call(move || cxx(ffi::set_decode_range(&instance_id, range.is_some(), start, end))).await
+}
+/// How the numbers in a decoder's annotations read.
+pub async fn set_annotation_format(instance_id: String, format: String) -> Result<(), PxError> {
+    core::try_call(move || cxx(ffi::set_annotation_format(&instance_id, &format))).await
+}
+/// The annotations of a decoder with `query.keyword` in a text, in time order.
+pub async fn search_annotations(query: AnnotationSearchQuery) -> Result<AnnotationSearchResult, PxError> {
+    if query.keyword.is_empty() {
+        return Err(PxError::invalid("the keyword is empty"));
+    }
+    let limit = query.limit.unwrap_or(10_000);
+    if !(1..=100_000).contains(&limit) {
+        return Err(PxError::invalid("`limit` must be from 1 to 100000"));
+    }
+    let row = query.row.unwrap_or(-1);
+    let case = query.case_sensitive.unwrap_or(false);
+    core::try_call(move || {
+        cxx(ffi::search_annotations(&query.instance_id, &query.keyword, row, case, limit)).map(Into::into)
+    })
+    .await
 }
 
 /// Restores decoders from a session file's `decoders` JSON (PXTOOL's

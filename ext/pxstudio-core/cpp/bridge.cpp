@@ -62,6 +62,7 @@
 #include "pv/data/decoderstack.h"
 #include "pv/data/decode/annotation.h"
 #include "pv/data/decode/decoder.h"
+#include "pv/data/decode/decoderstatus.h"
 #include "pv/data/logicsnapshot.h"
 #include "pv/data/analogsnapshot.h"
 #include "pv/data/dsosnapshot.h"
@@ -2172,6 +2173,12 @@ rust::Vec<DecoderDescRaw> available_decoders()
             ch.optional = c.is_optional;
             r.channels.push_back(std::move(ch));
         }
+        if (const srd_decoder *desc = srd_decoder_get_by_id(d.id.c_str())) {
+            for (const GSList *l = desc->inputs; l; l = l->next)
+                r.inputs.push_back(rust::String(static_cast<const char *>(l->data)));
+            for (const GSList *l = desc->outputs; l; l = l->next)
+                r.outputs.push_back(rust::String(static_cast<const char *>(l->data)));
+        }
         auto opts = core().service->get_decoder_options(d.id);
         r.options_json = rust::String(opts.ok() ? opts.value().dump() : std::string("{}"));
         out.push_back(std::move(r));
@@ -2179,12 +2186,151 @@ rust::Vec<DecoderDescRaw> available_decoders()
     return out;
 }
 
+namespace {
+
+/* DecoderDataFormat's values (dsvdef.h) by number. */
+const char *const kFormatNames[5] = {"hex", "dec", "oct", "bin", "ascii"};
+
+/* An option's value from its text, typed as the decoder declares it (as
+ * SessionService does for a decoder's own options). */
+GVariant *option_variant(const srd_decoder_option *opt, const std::string &text)
+{
+    if (opt->values) {
+        bool known = false;
+        for (const GSList *v = opt->values; v; v = v->next) {
+            auto *value = static_cast<GVariant *>(v->data);
+            if (!value)
+                continue;
+            gchar *printed = g_variant_print(value, false);
+            std::string shown = printed ? printed : "";
+            g_free(printed);
+            if (shown.size() >= 2 && shown.front() == '\'' && shown.back() == '\'')
+                shown = shown.substr(1, shown.size() - 2);
+            if (shown == text) {
+                known = true;
+                break;
+            }
+        }
+        if (!known)
+            fail(ErrorCode::InvalidRequest, "`" + text + "` is not a value of option " + opt->id);
+    }
+    try {
+        if (opt->def && g_variant_is_of_type(opt->def, G_VARIANT_TYPE("d")))
+            return g_variant_new_double(std::stod(text));
+        if (opt->def && g_variant_is_of_type(opt->def, G_VARIANT_TYPE("x")))
+            return g_variant_new_int64(std::stoll(text));
+        if (opt->def && g_variant_is_of_type(opt->def, G_VARIANT_TYPE("b")))
+            return g_variant_new_boolean(text == "True" || text == "1");
+    } catch (const std::exception &) {
+        fail(ErrorCode::InvalidRequest, "`" + text + "` does not fit option " + opt->id);
+    }
+    return g_variant_new_string(text.c_str());
+}
+
+/* Whether the annotation format changes any text: numeric annotations
+ * whose text has a `{$}` for the number (or is only the number). Most C
+ * decoders print the number into the text, so the format does not reach it.
+ * The table is read once the decoder is done with it. */
+bool annotation_format_matters(pv::data::DecoderStack *stack, DecoderStatus *status)
+{
+    if (!status || !status->m_bNumeric || stack->IsRunning())
+        return false;
+    for (int i = 0; i < status->m_resTable.GetCount(); i++) {
+        const AnnotationSourceItem *item = status->m_resTable.GetItem(i);
+        if (!item || !item->is_numeric)
+            continue;
+        if (item->src_lines.empty())
+            return true;
+        for (const QString &line : item->src_lines) {
+            if (line.contains("{$}") || line.contains("%s"))
+                return true;
+        }
+    }
+    return false;
+}
+
+/* Commits a changed stack and decodes the capture again over the same range
+ * (what update_decoder does after a change). */
+void redecode(pv::model::DecodeTrace *trace, int index)
+{
+    bool missing = false;
+    trace->decoder()->set_options_changed(true);
+    trace->apply_options(&missing);
+    pv::SigSession *s = core().session.get();
+    if (s->have_view_data() && !missing) {
+        trace->frame_ended();
+        trace->decoder()->set_capture_end_flag(true);
+        s->rst_decoder(index);
+    }
+}
+
+pv::model::DecodeTrace *require_decoder(const std::string &instance_id, int *index = nullptr)
+{
+    pv::model::DecodeTrace *trace = nullptr;
+    const int i = find_decoder(instance_id, &trace);
+    if (i < 0)
+        fail(ErrorCode::DecoderNotFound, "no decoder has the id " + instance_id);
+    if (index)
+        *index = i;
+    return trace;
+}
+
+/* Stacks decoder `id` on the decoder `parent`; the parent's instance id. */
+std::string add_stacked_decoder(const std::string &id, const std::map<std::string, std::string> &options,
+                                const std::string &parent)
+{
+    int index = -1;
+    pv::model::DecodeTrace *trace = require_decoder(parent, &index);
+    srd_decoder *dec = srd_decoder_get_by_id(id.c_str());
+    if (!dec)
+        fail(ErrorCode::DecoderNotFound, "no decoder has the id " + id);
+    auto &stack = trace->decoder()->stack();
+    const srd_decoder *top = stack.back()->decoder();
+    bool accepts = false;
+    for (const GSList *i = dec->inputs; i && !accepts; i = i->next)
+        for (const GSList *o = top->outputs; o && !accepts; o = o->next)
+            accepts = std::strcmp(static_cast<const char *>(i->data), static_cast<const char *>(o->data)) == 0;
+    if (!accepts)
+        fail(ErrorCode::InvalidRequest, std::string(dec->name ? dec->name : id) + " does not read the output of " +
+                                            (top->name ? top->name : "the decoder"));
+    auto *sub = new pv::data::decode::Decoder(dec);
+    try {
+        for (auto &kv : options) {
+            const srd_decoder_option *found = nullptr;
+            for (const GSList *o = dec->options; o && !found; o = o->next) {
+                const auto *opt = static_cast<const srd_decoder_option *>(o->data);
+                if (opt && opt->id && kv.first == opt->id)
+                    found = opt;
+            }
+            if (!found)
+                fail(ErrorCode::InvalidRequest, id + " has no option " + kv.first);
+            sub->set_option(found->id, option_variant(found, kv.second));
+        }
+    } catch (...) {
+        delete sub;
+        throw;
+    }
+    trace->decoder()->stop_decode_work();
+    sub->set_decode_region(trace->decode_start(), trace->decode_end());
+    trace->decoder()->add_sub_decoder(sub);
+    redecode(trace, index);
+    return parent;
+}
+
+} // namespace
+
 rust::String add_decoder(rust::Str id, rust::Vec<KeyValue> options,
-                         rust::Vec<ChannelBinding> channels, rust::Str label)
+                         rust::Vec<ChannelBinding> channels, rust::Str label,
+                         rust::Str stack_on)
 {
     if (core().session->is_working())
         fail(ErrorCode::CaptureInProgress, "a capture is running");
     std::map<std::string, std::string> opts;
+    if (!stack_on.empty()) {
+        for (auto &kv : options)
+            opts[std::string(kv.key)] = std::string(kv.value);
+        return rust::String(add_stacked_decoder(std::string(id), opts, std::string(stack_on)));
+    }
     for (auto &kv : options)
         opts[std::string(kv.key)] = std::string(kv.value);
     std::map<std::string, int16_t> map;
@@ -2232,6 +2378,77 @@ void remove_decoder(rust::Str instance_id)
     check(core().service->remove_decoder(std::string(instance_id)));
 }
 
+void remove_stacked_decoder(rust::Str instance_id, uint32_t index)
+{
+    if (core().session->is_working())
+        fail(ErrorCode::CaptureInProgress, "a capture is running");
+    int slot = -1;
+    pv::model::DecodeTrace *trace = require_decoder(std::string(instance_id), &slot);
+    pv::data::DecoderStack *stack = trace->decoder();
+    // The layers above a removed one read its output, so they go with it.
+    if (static_cast<size_t>(index) + 1 >= stack->stack().size())
+        fail(ErrorCode::InvalidRequest, "the decoder has no stacked layer " + std::to_string(index));
+    stack->stop_decode_work();
+    std::vector<pv::data::decode::Decoder *> doomed;
+    size_t at = 0;
+    for (auto *d : stack->stack()) {
+        if (at++ > index)
+            doomed.push_back(d);
+    }
+    for (auto it = doomed.rbegin(); it != doomed.rend(); ++it)
+        stack->remove_sub_decoder(*it);
+    redecode(trace, slot);
+}
+
+void set_decode_range(rust::Str instance_id, bool has_range, uint64_t start, uint64_t end)
+{
+    pv::SigSession *s = core().session.get();
+    if (s->is_working())
+        fail(ErrorCode::CaptureInProgress, "a capture is running");
+    int slot = -1;
+    pv::model::DecodeTrace *trace = require_decoder(std::string(instance_id), &slot);
+    const uint64_t data = s->have_view_data() ? static_cast<uint64_t>(s->get_ring_sample_count()) : 0;
+    if (data == 0)
+        fail(ErrorCode::InvalidState, "there is no capture to decode");
+    const uint64_t last = data - 1;
+    if (has_range) {
+        if (start > end)
+            fail(ErrorCode::InvalidRequest, "the range starts after it ends");
+        if (end > last)
+            fail(ErrorCode::InvalidRequest, "the range ends after the data (last sample " + std::to_string(last) + ")");
+        if (end == 0)
+            fail(ErrorCode::InvalidRequest, "the range must end after the first sample");
+    } else {
+        // The whole capture, as DecodeTrace::frame_ended sets it.
+        start = 0;
+        end = s->cur_samplelimits() > 0 ? s->cur_samplelimits() - 1 : last;
+    }
+    trace->decoder()->stop_decode_work();
+    for (auto *dec : trace->decoder()->stack())
+        dec->set_decode_region(start, end);
+    // A cursor 2 of 0 means the whole capture to DecodeTrace::frame_ended.
+    trace->set_cursor_range(has_range ? start : 0, has_range ? end : 0);
+    redecode(trace, slot);
+}
+
+void set_annotation_format(rust::Str instance_id, rust::Str format)
+{
+    pv::model::DecodeTrace *trace = require_decoder(std::string(instance_id));
+    const std::string name(format);
+    int code = -1;
+    for (int i = 0; i < 5; i++) {
+        if (name == kFormatNames[i])
+            code = i;
+    }
+    if (code < 0)
+        fail(ErrorCode::InvalidRequest, "the format is hex, dec, oct, bin or ascii");
+    auto *status = static_cast<DecoderStatus *>(trace->decoder()->get_key_handel());
+    if (!status)
+        fail(ErrorCode::InternalError, "the decoder has no status");
+    status->m_format = code;
+    push(EventKind::DataUpdated);
+}
+
 rust::Vec<DecoderRaw> decoders()
 {
     rust::Vec<DecoderRaw> out;
@@ -2260,7 +2477,32 @@ rust::Vec<DecoderRaw> decoders()
                 }
             }
             r.options_json = rust::String(decoder_options_json(dec));
+            bool first = true;
+            for (auto *layer : stack->stack()) {
+                if (first) {
+                    first = false;
+                    continue;
+                }
+                StackedRaw st;
+                st.decoder_id = rust::String(layer->decoder()->id ? layer->decoder()->id : "");
+                st.name = rust::String(layer->decoder()->name ? layer->decoder()->name : "");
+                st.options_json = rust::String(decoder_options_json(layer));
+                r.stack.push_back(std::move(st));
+            }
         }
+        pv::SigSession *session = core().session.get();
+        const uint64_t held = session->have_view_data() ? static_cast<uint64_t>(session->get_ring_sample_count()) : 0;
+        const uint64_t samples = std::min<uint64_t>(session->cur_samplelimits(), held);
+        const uint64_t last = samples > 0 ? samples - 1 : 0;
+        const uint64_t from = trace->decode_start();
+        const uint64_t to = trace->decode_end();
+        r.has_range = session->have_view_data() && (from > 0 || (to > 0 && to < last));
+        r.range_start = r.has_range ? from : 0;
+        r.range_end = r.has_range ? to : 0;
+        auto *status = static_cast<DecoderStatus *>(stack->get_key_handel());
+        const int format = status ? status->m_format : 0;
+        r.format = rust::String(kFormatNames[format >= 0 && format < 5 ? format : 0]);
+        r.numeric = annotation_format_matters(stack, status);
         const int rows = stack->list_rows_size();
         for (int i = 0; i < rows; i++) {
             RowRaw row;
@@ -2276,7 +2518,83 @@ rust::Vec<DecoderRaw> decoders()
     return out;
 }
 
-AnnotationPageRaw annotations(rust::Str instance_id, int32_t row,
+namespace {
+
+AnnotationRaw annotation_raw(const pv::data::decode::Annotation &ann, int row)
+{
+    AnnotationRaw a;
+    a.row = row;
+    a.start = ann.start_sample();
+    a.end = ann.end_sample();
+    a.ann_class = ann.type();
+    for (auto &text : ann.annotations())
+        a.texts.push_back(rust::String(text.toStdString()));
+    return a;
+}
+
+/* A decoder's annotations of every row by start sample (ties by row, then
+ * by place in the row). Rows are in the order the decoder emitted them, which
+ * is not the order of their starts, so the order is made once and kept while
+ * the annotations are the same (the fingerprint). Core thread only. */
+struct TimeEntry {
+    uint64_t start, end, index;
+    uint16_t row;
+};
+
+struct TimeIndex {
+    std::string instance;
+    std::vector<uint64_t> print;
+    std::vector<TimeEntry> entries;
+};
+
+TimeIndex g_time_index;
+
+std::vector<uint64_t> time_print(pv::data::DecoderStack *stack)
+{
+    std::vector<uint64_t> print;
+    pv::data::decode::Annotation ann;
+    for (int r = 0; r < stack->list_rows_size(); r++) {
+        const uint64_t n = stack->list_annotation_size(static_cast<uint16_t>(r));
+        print.push_back(n);
+        for (uint64_t at : {uint64_t(0), n ? n - 1 : 0}) {
+            const bool ok = n && stack->list_annotation(&ann, static_cast<uint16_t>(r), at);
+            print.push_back(ok ? ann.start_sample() : 0);
+            print.push_back(ok ? ann.end_sample() : 0);
+        }
+    }
+    return print;
+}
+
+const std::vector<TimeEntry> &time_index(const std::string &instance, pv::data::DecoderStack *stack)
+{
+    std::vector<uint64_t> print = time_print(stack);
+    if (g_time_index.instance == instance && g_time_index.print == print && !stack->IsRunning())
+        return g_time_index.entries;
+    g_time_index.instance = instance;
+    g_time_index.print = print;
+    g_time_index.entries.clear();
+    pv::data::decode::Annotation ann;
+    for (int r = 0; r < stack->list_rows_size(); r++) {
+        const uint64_t n = stack->list_annotation_size(static_cast<uint16_t>(r));
+        for (uint64_t i = 0; i < n; i++) {
+            if (stack->list_annotation(&ann, static_cast<uint16_t>(r), i))
+                g_time_index.entries.push_back({ann.start_sample(), ann.end_sample(), i, static_cast<uint16_t>(r)});
+        }
+    }
+    std::sort(g_time_index.entries.begin(), g_time_index.entries.end(), [](const TimeEntry &a, const TimeEntry &b) {
+        if (a.start != b.start)
+            return a.start < b.start;
+        if (a.row != b.row)
+            return a.row < b.row;
+        return a.index < b.index;
+    });
+    if (stack->IsRunning())
+        g_time_index.instance.clear();
+    return g_time_index.entries;
+}
+} // namespace
+
+static AnnotationPageRaw annotations_by_row(rust::Str instance_id, int32_t row,
                               uint64_t start, uint64_t end,
                               uint64_t offset, uint32_t limit)
 {
@@ -2332,6 +2650,72 @@ AnnotationPageRaw annotations(rust::Str instance_id, int32_t row,
     return page;
 }
 
+AnnotationPageRaw annotations(rust::Str instance_id, int32_t row,
+                              uint64_t start, uint64_t end,
+                              uint64_t offset, uint32_t limit, bool time_order)
+{
+    if (!time_order)
+        return annotations_by_row(instance_id, row, start, end, offset, limit);
+    const std::string id(instance_id);
+    pv::data::DecoderStack *stack = require_decoder(id)->decoder();
+    if (row >= stack->list_rows_size())
+        fail(ErrorCode::InvalidRequest, "the decoder has no row " + std::to_string(row));
+    AnnotationPageRaw page;
+    page.total = 0;
+    pv::data::decode::Annotation ann;
+    for (const TimeEntry &e : time_index(id, stack)) {
+        if ((row >= 0 && e.row != row) || e.start > end || e.end < start)
+            continue;
+        if (page.total >= offset && page.items.size() < limit &&
+            stack->list_annotation(&ann, e.row, e.index))
+            page.items.push_back(annotation_raw(ann, e.row));
+        page.total++;
+    }
+    return page;
+}
+
+AnnotationSearchRaw search_annotations(rust::Str instance_id, rust::Str keyword,
+                                       int32_t row, bool case_sensitive, uint32_t limit)
+{
+    const std::string id(instance_id);
+    pv::data::DecoderStack *stack = require_decoder(id)->decoder();
+    if (keyword.empty())
+        fail(ErrorCode::InvalidRequest, "the keyword is empty");
+    if (row >= stack->list_rows_size())
+        fail(ErrorCode::InvalidRequest, "the decoder has no row " + std::to_string(row));
+    const QString needle = QString::fromUtf8(keyword.data(), static_cast<int>(keyword.size()));
+    const Qt::CaseSensitivity cs = case_sensitive ? Qt::CaseSensitive : Qt::CaseInsensitive;
+    AnnotationSearchRaw result;
+    result.count = 0;
+    result.truncated = false;
+    pv::data::decode::Annotation ann;
+    const std::vector<TimeEntry> &entries = time_index(id, stack);
+    for (size_t at = 0; at < entries.size(); at++) {
+        const TimeEntry &e = entries[at];
+        if (row >= 0 && e.row != row)
+            continue;
+        if (!stack->list_annotation(&ann, e.row, e.index))
+            continue;
+        bool hit = false;
+        for (auto &text : ann.annotations()) {
+            if (text.contains(needle, cs)) {
+                hit = true;
+                break;
+            }
+        }
+        if (!hit)
+            continue;
+        if (result.items.size() >= limit) {
+            result.truncated = true;
+            break;
+        }
+        result.items.push_back(annotation_raw(ann, e.row));
+        // The list of one row is in row order, the list of every row by time.
+        result.positions.push_back(row >= 0 ? e.index : at);
+    }
+    result.count = result.items.size();
+    return result;
+}
 rust::Vec<DecoderLoadRaw> load_decoders(rust::Str json)
 {
     if (core().session->is_working())

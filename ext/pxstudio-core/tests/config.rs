@@ -40,6 +40,7 @@ fn uart(rx: i32) -> DecoderSpec {
         channels: BTreeMap::from([("rx".into(), rx)]),
         options: Some(BTreeMap::from([("baudrate".into(), 9600.into())])),
         label: None,
+        stack_on: None,
     }
 }
 

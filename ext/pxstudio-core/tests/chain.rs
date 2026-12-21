@@ -144,6 +144,7 @@ fn demo_capture_decode_save_export_reopen() {
             channels: BTreeMap::from([("rx".into(), 5)]),
             options: Some(BTreeMap::from([("baudrate".into(), 115200.into())])),
             label: Some("UART".into()),
+            stack_on: None,
         })
         .await
         .expect("add uart_c");
@@ -175,6 +176,7 @@ fn demo_capture_decode_save_export_reopen() {
                 channels: BTreeMap::from([("rx".into(), 7)]),
                 options: Some(BTreeMap::from([("baudrate".into(), 9600.into())])),
                 label: None,
+                stack_on: None,
             },
         )
         .await
@@ -203,6 +205,7 @@ fn demo_capture_decode_save_export_reopen() {
                 channels: BTreeMap::from([("rx".into(), 5)]),
                 options: Some(BTreeMap::from([("baudrate".into(), 115200.into())])),
                 label: None,
+                stack_on: None,
             },
         )
         .await

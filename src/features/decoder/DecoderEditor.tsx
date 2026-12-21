@@ -5,7 +5,7 @@ import { Text, View } from "nsh";
 import type { DecoderInfo, DecoderOption, TraceInfo } from "pxstudio-core";
 import { Checkbox, Field, FieldLabel, Input, NumberInput, Select } from "../../ui";
 import { t } from "../../i18n";
-import { defaultOption, type Draft, missingRequired, plainDesc } from "./spec";
+import { defaultOption, type Draft, missingRequired, plain, plainDesc } from "./spec";
 const NONE = "none";
 function OptionControl(props: {
   option: DecoderOption;
@@ -70,15 +70,45 @@ export function DecoderEditor(props: {
   onChange: (draft: Draft) => void;
   /** Distinguishes test ids when several editors are shown. */
   scope: string;
+  /** For a decoder that reads another decoder's output: the session's decoders it can be stacked on. */
+  stackParents?: readonly { value: string; title: string }[];
 }) {
   const traceItems = () => [
     { value: NONE, title: t("decoder.notAssigned") },
     ...props.traces.map((t) => ({ value: String(t.index), title: `${t.index} · ${t.name}` })),
   ];
   const missing = () => missingRequired(props.info, props.draft);
+  const parentItems = () => [
+    { value: NONE, title: t("decoder.stackChoose") },
+    ...(props.stackParents ?? []),
+  ];
   return (
     <View class="gap-3" testID={`${props.scope}:editor`}>
-      <If when={props.info.channels.length > 0}>
+      <If when={props.stackParents}>
+        {(parents) => (
+          <Field>
+            <FieldLabel label={t("decoder.stackOn")} />
+            <Select
+              accessibilityLabel={t("decoder.stackOn")}
+              testID={`${props.scope}:stack-on`}
+              class="w-full"
+              invalid={props.draft.stackOn === undefined}
+              items={parentItems()}
+              value={props.draft.stackOn ?? NONE}
+              onValueChange={({ value }) => {
+                const { stackOn: _, ...rest } = props.draft;
+                props.onChange(value === null || value === NONE ? rest : { ...rest, stackOn: value });
+              }}
+            />
+            <If when={parents().length === 0}>
+              <Text class="text-xs text-warning" testID={`${props.scope}:stack-none`}>
+                {t("decoder.stackNoParent", { name: plain(props.info.name) })}
+              </Text>
+            </If>
+          </Field>
+        )}
+      </If>
+      <If when={props.info.channels.length > 0 && !props.stackParents}>
         <View class="gap-2">
           <Text class="text-xs font-medium text-muted-foreground">{t("decoder.channels")}</Text>
           <Each of={props.info.channels} key={(c) => c.id}>

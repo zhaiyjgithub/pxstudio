@@ -1122,6 +1122,11 @@ pub struct DecoderInfo {
     pub channels: Vec<DecoderChannel>,
     /// Its options.
     pub options: Vec<DecoderOption>,
+    /// What it reads: `"logic"` for the captured channels, or the name of
+    /// the output of a decoder it can be stacked on.
+    pub inputs: Vec<String>,
+    /// What a decoder stacked on it can read.
+    pub outputs: Vec<String>,
 }
 
 impl From<ffi::DecoderDescRaw> for DecoderInfo {
@@ -1144,6 +1149,8 @@ impl From<ffi::DecoderDescRaw> for DecoderInfo {
                 .map(|c| DecoderChannel { id: c.id, name: c.name, desc: c.desc, optional: c.optional })
                 .collect(),
             options,
+            inputs: d.inputs,
+            outputs: d.outputs,
         }
     }
 }
@@ -1160,6 +1167,11 @@ pub struct DecoderSpec {
     pub options: Option<BTreeMap<String, JsonValue>>,
     /// The name shown for it; left out, the decoder's name.
     pub label: Option<String>,
+    /// The instance id of a decoder to stack this one on: it reads that
+    /// decoder's output (`DecoderInfo.inputs` / `outputs`) instead of the
+    /// channels, which are ignored. `add_decoder` then returns that
+    /// instance id.
+    pub stack_on: Option<String>,
 }
 
 impl DecoderSpec {
@@ -1199,6 +1211,26 @@ pub struct DecoderRow {
     pub count: f64,
 }
 
+/// A decoder stacked on another.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct StackedDecoder {
+    /// The decoder's id.
+    pub decoder_id: String,
+    /// Its name.
+    pub name: String,
+    /// The option values it runs with.
+    pub options: BTreeMap<String, JsonValue>,
+}
+
+/// The samples a decoder decodes, when not the whole capture.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct DecodeRange {
+    /// The first sample.
+    pub start: f64,
+    /// The last sample.
+    pub end: f64,
+}
+
 /// A decoder of the session and its progress.
 #[derive(Debug, Clone, Default, PartialEq, JsObject)]
 pub struct DecoderState {
@@ -1225,6 +1257,16 @@ pub struct DecoderState {
     pub options: BTreeMap<String, JsonValue>,
     /// Its annotation rows.
     pub rows: Vec<DecoderRow>,
+    /// The decoders stacked on it, bottom first.
+    pub stack: Vec<StackedDecoder>,
+    /// The samples it decodes; `null` for the whole capture.
+    pub range: Option<DecodeRange>,
+    /// How numbers read in its annotations: `"hex"`, `"dec"`, `"oct"`,
+    /// `"bin"` or `"ascii"`.
+    pub format: String,
+    /// Whether `format` changes any of its annotations: it has numeric
+    /// annotations whose text takes the number. False while it decodes.
+    pub numeric: bool,
 }
 
 impl From<ffi::DecoderRaw> for DecoderState {
@@ -1244,6 +1286,18 @@ impl From<ffi::DecoderRaw> for DecoderState {
                 .into_iter()
                 .map(|r| DecoderRow { index: r.index, title: r.title, count: r.count as f64 })
                 .collect(),
+            stack: d
+                .stack
+                .into_iter()
+                .map(|s| StackedDecoder {
+                    decoder_id: s.decoder_id,
+                    name: s.name,
+                    options: serde_json::from_str(&s.options_json).unwrap_or_default(),
+                })
+                .collect(),
+            range: d.has_range.then(|| DecodeRange { start: d.range_start as f64, end: d.range_end as f64 }),
+            format: d.format,
+            numeric: d.numeric,
         }
     }
 }
@@ -1263,6 +1317,39 @@ pub struct AnnotationQuery {
     pub offset: Option<f64>,
     /// How many to return (1 to 10000; left out, 1000).
     pub limit: Option<u32>,
+    /// `"row"` (left out): row by row. `"time"`: the rows merged by start
+    /// sample.
+    pub order: Option<String>,
+}
+
+/// A keyword to find in a decoder's annotations.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct AnnotationSearchQuery {
+    /// The decoder's instance id.
+    pub instance_id: String,
+    /// The text to find in any of an annotation's texts.
+    pub keyword: String,
+    /// One row; left out, every row.
+    pub row: Option<i32>,
+    /// Whether upper and lower case differ (left out, no).
+    pub case_sensitive: Option<bool>,
+    /// At most how many matches to return (1 to 100000; left out, 10000).
+    pub limit: Option<u32>,
+}
+
+/// The annotations that match a keyword.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct AnnotationSearchResult {
+    /// How many are in `items`.
+    pub count: f64,
+    /// The matches, in time order.
+    pub items: Vec<Annotation>,
+    /// Where each match is in the list `annotations` gives for the same
+    /// scope: with `row`, its place in that row (row order); without, its
+    /// place among all rows with `order: "time"`.
+    pub positions: Vec<f64>,
+    /// There are more matches than `limit`.
+    pub truncated: bool,
 }
 
 /// A decoded annotation.
@@ -1294,6 +1381,27 @@ impl From<ffi::AnnotationPageRaw> for AnnotationPage {
         Self {
             total: p.total as f64,
             items: p
+                .items
+                .into_iter()
+                .map(|a| Annotation {
+                    row: a.row,
+                    start: a.start as f64,
+                    end: a.end as f64,
+                    ann_class: a.ann_class,
+                    texts: a.texts,
+                })
+                .collect(),
+        }
+    }
+}
+
+impl From<ffi::AnnotationSearchRaw> for AnnotationSearchResult {
+    fn from(r: ffi::AnnotationSearchRaw) -> Self {
+        Self {
+            count: r.count as f64,
+            truncated: r.truncated,
+            positions: r.positions.into_iter().map(|p| p as f64).collect(),
+            items: r
                 .items
                 .into_iter()
                 .map(|a| Annotation {
@@ -1674,6 +1782,7 @@ mod tests {
                 ("invert".into(), JsonValue::from(false)),
             ])),
             label: None,
+            stack_on: None,
         };
         let pairs: Vec<_> = spec.option_pairs().into_iter().map(|kv| (kv.key, kv.value)).collect();
         assert_eq!(

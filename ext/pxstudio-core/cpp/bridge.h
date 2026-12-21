@@ -58,8 +58,10 @@ struct MeasurementRaw;
 struct DecoderDescRaw;
 struct KeyValue;
 struct ChannelBinding;
+struct StackedRaw;
 struct DecoderRaw;
 struct AnnotationPageRaw;
+struct AnnotationSearchRaw;
 struct DecoderLoadRaw;
 struct ExportFormatRaw;
 struct ExportRequestRaw;
@@ -157,14 +159,22 @@ rust::Vec<MeasurementRaw> measurements();
 // ---- decoders ----
 rust::Vec<DecoderDescRaw> available_decoders();
 rust::String add_decoder(rust::Str id, rust::Vec<KeyValue> options,
-                         rust::Vec<ChannelBinding> channels, rust::Str label);
+                         rust::Vec<ChannelBinding> channels, rust::Str label,
+                         rust::Str stack_on);
 void update_decoder(rust::Str instance_id, rust::Vec<KeyValue> options,
                     rust::Vec<ChannelBinding> channels, rust::Str label);
 void remove_decoder(rust::Str instance_id);
+/* Removes the stacked layer `index` (0 is the first above the decoder) and
+ * the layers above it. */
+void remove_stacked_decoder(rust::Str instance_id, uint32_t index);
+void set_decode_range(rust::Str instance_id, bool has_range, uint64_t start, uint64_t end);
+void set_annotation_format(rust::Str instance_id, rust::Str format);
 rust::Vec<DecoderRaw> decoders();
 AnnotationPageRaw annotations(rust::Str instance_id, int32_t row,
                               uint64_t start, uint64_t end,
-                              uint64_t offset, uint32_t limit);
+                              uint64_t offset, uint32_t limit, bool time_order);
+AnnotationSearchRaw search_annotations(rust::Str instance_id, rust::Str keyword,
+                                       int32_t row, bool case_sensitive, uint32_t limit);
 rust::Vec<DecoderLoadRaw> load_decoders(rust::Str json);
 
 // ---- trigger ----

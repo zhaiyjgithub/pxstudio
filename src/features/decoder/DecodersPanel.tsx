@@ -25,7 +25,19 @@ import { act } from "../../store/act";
 import type { Core } from "../../store/core";
 import { DecoderEditor } from "./DecoderEditor";
 import { listedDecoder } from "./selection";
-import { type Draft, draftOf, initialDraft, missingRequired, plain, toSpec, total } from "./spec";
+import {
+  complete,
+  type Draft,
+  draftOf,
+  formatSample,
+  initialDraft,
+  missingRequired,
+  plain,
+  readsLogic,
+  stackParents,
+  toSpec,
+  total,
+} from "./spec";
 function stateBadge(d: DecoderState) {
   if (d.error) return { label: t("decoder.error"), variant: "destructive" as const };
   if (d.missingChannels) return { label: t("decoder.needsChannel"), variant: "outline" as const };
@@ -57,6 +69,14 @@ function DecoderCard(props: { core: Core; state: DecoderState; info: DecoderInfo
     act(session.updateDecoder(id(), toSpec(info, next, props.state.name)));
     draft.set(null);
     open.set(false);
+  };
+  // The first two cursors, in sample order.
+  const cursors = () => (core.viewState()?.cursors ?? []).slice(0, 2).map((c) => c.sample).sort((a, b) => a - b);
+  const rate = () => core.capture()?.sampleRate ?? 0;
+  const decodeBetween = () => {
+    const [from, to] = cursors();
+    if (from === undefined || to === undefined) return;
+    act(core.session()?.setDecodeRange(id(), from, to));
   };
   const remove = () => {
     const old = id();
@@ -94,6 +114,55 @@ function DecoderCard(props: { core: Core; state: DecoderState; info: DecoderInfo
       <If when={props.state.missingChannels && !open()}>
         <Text class="text-xs text-warning" testID={`${scope()}:missing`}>{t("decoder.missing")}</Text>
       </If>
+      <If when={props.state.stack.length > 0}>
+        <View class="gap-0.5" testID={`${scope()}:stack`} accessibilityLabel={t("decoder.stackLayers", { name: plain(props.state.name) })}>
+          <Each of={props.state.stack} key={(layer, i) => `${i}:${layer.decoderId}`}>
+            {(layer, i) => (
+              <View class="h-7 flex-row items-center gap-1 pl-2" testID={`${scope()}:stack:${i()}`}>
+                <Icon name="chevron-right" size="sm" class="text-muted-foreground" />
+                <Text class="flex-1 text-xs line-clamp-1">{plain(layer().name)}</Text>
+                <IconButton
+                  icon="x"
+                  label={t("decoder.removeLayer", { name: plain(layer().name), parent: plain(props.state.name) })}
+                  size="sm"
+                  onPress={() => act(core.session()?.removeStackedDecoder(id(), i()))}
+                />
+              </View>
+            )}
+          </Each>
+        </View>
+      </If>
+      <View class="flex-row flex-wrap items-center gap-1" testID={`${scope()}:range`}>
+        <Button
+          label={t("decoder.rangeCursors")}
+          accessibilityLabel={cursors().length >= 2 ? undefined : t("decoder.rangeCursorsWhy")}
+          testID={`${scope()}:range-cursors`}
+          variant="outline"
+          size="sm"
+          icon="ruler"
+          disabled={cursors().length < 2 || props.state.missingChannels}
+          onPress={decodeBetween}
+        />
+        <If when={props.state.range}>
+          {(range) => (
+            <View class="flex-row items-center gap-1">
+              <Text class="text-xs tabular-nums text-muted-foreground" testID={`${scope()}:range-shown`}>
+                {t("decoder.rangeShown", {
+                  from: formatSample(range().start, rate()),
+                  to: formatSample(range().end, rate()),
+                })}
+              </Text>
+              <Button
+                label={t("decoder.rangeWhole")}
+                testID={`${scope()}:range-whole`}
+                variant="ghost"
+                size="sm"
+                onPress={() => act(core.session()?.setDecodeRange(id(), null, null))}
+              />
+            </View>
+          )}
+        </If>
+      </View>
       <If when={editing() ? props.info : undefined}>
         {(info) => (
           <View class="gap-3">
@@ -131,9 +200,14 @@ function DecoderCard(props: { core: Core; state: DecoderState; info: DecoderInfo
     </View>
   );
 }
-function NewDecoder(props: { core: Core; info: DecoderInfo; onDone: () => void }) {
+function NewDecoder(props: { core: Core; info: DecoderInfo; infos: readonly DecoderInfo[]; onDone: () => void }) {
   const core = props.core;
   const draft = signal<Draft>(initialDraft(props.info, core.traces()));
+  // A decoder that reads another's output is stacked on one of the session's decoders.
+  const parents = () =>
+    readsLogic(props.info)
+      ? undefined
+      : stackParents(props.info, core.decoders(), props.infos).map((d) => ({ value: d.instanceId, title: plain(d.name) }));
   const add = () => {
     const session = core.session();
     if (!session) return;
@@ -147,13 +221,20 @@ function NewDecoder(props: { core: Core; info: DecoderInfo; onDone: () => void }
         <Text class="text-sm font-medium">{plain(props.info.name)}</Text>
         <Text class="flex-1 text-xs text-muted-foreground line-clamp-1">{plain(props.info.longName)}</Text>
       </View>
-      <DecoderEditor info={props.info} traces={core.traces()} scope="decoder:new" draft={draft()} onChange={draft.set} />
+      <DecoderEditor
+        info={props.info}
+        traces={core.traces()}
+        scope="decoder:new"
+        draft={draft()}
+        onChange={draft.set}
+        stackParents={parents()}
+      />
       <View class="flex-row justify-end gap-2">
         <Button label={t("common.cancel")} variant="ghost" testID="decoder:new:cancel" onPress={props.onDone} />
         <Button
           label={t("decoder.add")}
           testID="decoder:new:add"
-          disabled={missingRequired(props.info, draft()).length > 0}
+          disabled={!complete(props.info, draft())}
           onPress={add}
         />
       </View>
@@ -212,7 +293,7 @@ export function DecodersPanel(props: { core: Core }) {
       <ScrollArea class="flex-1">
         <View class="gap-2 p-3">
           <If when={drafting()}>
-            {(info) => <NewDecoder core={core} info={info()} onDone={() => drafting.set(null)} />}
+            {(info) => <NewDecoder core={core} info={info()} infos={list() ?? []} onDone={() => drafting.set(null)} />}
           </If>
           <Each of={core.decoders()} key={(d) => d.instanceId}>
             {(d) => <DecoderCard core={core} state={d()} info={infoOf(d().decoderId)} />}
