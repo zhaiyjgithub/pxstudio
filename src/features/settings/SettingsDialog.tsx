@@ -24,6 +24,7 @@ import {
   ToggleGroupItem,
 } from "../../ui";
 import { t } from "../../i18n";
+import { type Language, language, languages, setLanguage } from "../../i18n/language";
 import { type Command, isBindable, type ShellActions } from "../../shell/commands";
 import { checkShortcut, type Settings } from "./settings";
 const hintOf = (keys: string | undefined) => {
@@ -171,6 +172,25 @@ export function SettingsDialog(props: {
                 <ToggleGroupItem value="dark" label={t("appearance.dark")} />
               </ToggleGroup>
               <FieldDescription label={t("appearance.help")} />
+            </Field>
+            <Field class="pt-4">
+              <FieldLabel label={t("language.title")} />
+              <ToggleGroup
+                type="single"
+                size="sm"
+                variant="outline"
+                spacing={0}
+                value={[language()]}
+                accessibilityLabel={t("language.title")}
+                onValueChange={({ value }) => {
+                  const next = value[0] as Language | undefined;
+                  if (next) setLanguage(next);
+                }}
+              >
+                <ToggleGroupItem value="system" label={t("language.system")} testID="language:system" />
+                <Each of={languages}>{(l) => <ToggleGroupItem value={l().value} label={l().name} testID={`language:${l().value}`} />}</Each>
+              </ToggleGroup>
+              <FieldDescription label={t("language.help")} />
             </Field>
           </TabsContent>
           <TabsContent value="keyboard" class="pt-3">

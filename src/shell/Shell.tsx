@@ -18,6 +18,7 @@ import {
   type ToolbarAction,
 } from "../ui";
 import { t } from "../i18n";
+import { loadLanguage } from "../i18n/language";
 import { CaptureControls } from "../features/capture/CaptureControls";
 import { FilesHost } from "../features/files/FilesHost";
 import { AboutHost } from "../features/about/AboutHost";
@@ -230,14 +231,15 @@ function ShellBody(props: { core: Core; prefs: Prefs }) {
 }
 export function Shell() {
   const core = createCore();
-  const prefs = resource(() =>
-    loadPrefs(dockPanelIds, {
+  const prefs = resource(async () => {
+    await loadLanguage();
+    return loadPrefs(dockPanelIds, {
       ids: sidebarSpecs.map((p) => p.id),
       initial: { active: firstSidebar, width: sidebarWidth.initial },
       min: sidebarWidth.min,
       max: sidebarWidth.max,
-    }),
-  );
+    });
+  });
   return (
     <View class="flex-1 bg-background text-foreground">
       <If when={prefs()}>{(p) => <ShellBody core={core} prefs={p()} />}</If>

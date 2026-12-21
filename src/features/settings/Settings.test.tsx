@@ -5,6 +5,7 @@ import { expect, open, test } from "nsh/test";
 import { checkShortcut, normalizeKeystroke, parseOverrides } from "./settings";
 const appearanceKey = "pxstudio.appearance.v1";
 const settingsKey = "pxstudio.settings.v1";
+const languageKey = "pxstudio.language.v1";
 const fixture = (storage: Record<string, string> = {}) =>
   open("./testing/Fixture.tsx", { platform: "macos", width: 900, height: 700, storage });
 type App = Awaited<ReturnType<typeof fixture>>;
@@ -41,6 +42,34 @@ test("choosing an appearance applies and saves it", async () => {
   await app.press("Light");
   await app.waitFor("Appearance: light");
   expect(app.storage()[appearanceKey]).toBe("light");
+}, 180000);
+test("choosing a language shows it at once and saves it", async () => {
+  const app = await fixture();
+  await shown(app);
+  expect(app.storage()[languageKey]).toBeUndefined();
+  await app.press("id:language:zh-CN");
+  await app.waitFor("label:设置分类");
+  await app.waitUntil(() => app.storage()[languageKey] === "zh-CN", { timeout: 5000 });
+  await app.press("id:language:en");
+  await app.waitFor("label:Settings sections");
+  await app.waitUntil(() => app.storage()[languageKey] === "en", { timeout: 5000 });
+  // System forgets the choice; the system's language here is English.
+  await app.press("id:language:system");
+  await app.waitUntil(() => app.storage()[languageKey] === undefined, { timeout: 5000 });
+  expect(app.count("label:Settings sections")).toBe(1);
+}, 180000);
+test("the saved language is read back at start", async () => {
+  const app = await fixture({ [languageKey]: "zh-CN" });
+  await app.waitFor("Appearance: system", { timeout: 150000 });
+  await new Promise((r) => setTimeout(r, 500));
+  await app.keyboard.press("mod+,");
+  await app.waitFor("label:设置分类");
+  expect(app.count("label:Settings sections")).toBe(0);
+}, 180000);
+test("a text that is not a language falls back to the system's", async () => {
+  const app = await fixture({ [languageKey]: "klingon" });
+  await shown(app);
+  expect(app.count("label:Settings sections")).toBe(1);
 }, 180000);
 test("a command's keys are rebound, saved and reset", async () => {
   const app = await fixture();

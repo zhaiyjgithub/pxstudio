@@ -441,3 +441,21 @@ test("in oscilloscope mode the zoom items say they change the time per division"
     }
   }
 }, 180000);
+test("the shell shows the language saved in the settings, in the window and in the menu", async () => {
+  // Windows draws the application menu in the title bar, so the test can read it.
+  const app = await open("../../App.tsx", {
+    platform: "windows",
+    width: 1280,
+    height: 800,
+    storage: { "pxstudio.language.v1": "zh-CN" },
+  });
+  await app.waitFor("id:status-bar", { timeout: 150000 });
+  await app.waitFor("label:开始采集", { timeout: 150000 });
+  expect(app.accessibility("role:tab[波形]")?.selected).toBe(true);
+  expect(app.accessibility("role:tablist[侧边栏面板]")).not.toBeNull();
+  await app.waitFor("0 个采样点");
+  await app.press("text:视图");
+  await app.waitFor("role:menuitem[放大 F8]");
+  await app.keyboard.press("escape");
+  expect(app.count("role:menuitem[Zoom In F8]")).toBe(0);
+}, 180000);
