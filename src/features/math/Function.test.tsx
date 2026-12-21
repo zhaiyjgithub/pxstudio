@@ -5,7 +5,7 @@
 import { expect, open, test } from "nsh/test";
 import { App, type TraceInfo } from "pxstudio-core";
 import { defaultLaneSizes, layoutLanes } from "../../waveform/lanes";
-import { channelName, formatDbv, formatMathVdiv, opTitles, unitTitle, windowTitles, yModeTitles } from "./format";
+import { channelName, formatCount, formatDbv, formatMathVdiv, opTitles, unitTitle, windowTitles, yModeTitles } from "./format";
 
 const shell = () => open("../../../App.tsx", { platform: "macos", width: 1280, height: 1000 });
 type Shell = Awaited<ReturnType<typeof shell>>;
@@ -194,6 +194,147 @@ test("Lissajous replaces the time view and disabling restores it", async () => {
     expect(app.count("id:xy")).toBe(0);
     expect(app.count("label:Trace headers")).toBe(1);
   } finally {
+    await off(session);
+    await session.setWorkMode("logic");
+    await app.waitUntil(() => config().workMode === "logic", { timeout: 10000 });
+  }
+}, 180000);
+// Opens the select `label` and picks the option named `title`.
+const pick = async (app: Shell, label: string, title: string) => {
+  await app.press(`label:${label}`);
+  await app.press(`role:option[${title}]`);
+};
+test("math: both sources are chosen through the UI", async () => {
+  const app = await shell();
+  const { session, config, functions } = await ready(app);
+  try {
+    await toDso(app, session, config);
+    await openFunction(app);
+    await app.waitFor("id:function:panel", { timeout: 10000 });
+    await app.waitUntil(() => functions().math.available, { timeout: 10000 });
+    const traces = await session.traces();
+    await app.press("label:Enable math");
+    await app.waitUntil(() => functions().math.enabled, { timeout: 10000 });
+    const m = functions().math;
+    const other1 = m.sources.find((i) => i !== m.source1)!;
+    await pick(app, "Math source 1", channelName(traces(), other1));
+    await app.waitUntil(() => functions().math.source1 === other1, { timeout: 5000 });
+    const other2 = m.sources.find((i) => i !== m.source2)!;
+    await pick(app, "Math source 2", channelName(traces(), other2));
+    await app.waitUntil(() => functions().math.source2 === other2, { timeout: 5000 });
+  } finally {
+    await off(session);
+    await session.setWorkMode("logic");
+    await app.waitUntil(() => config().workMode === "logic", { timeout: 10000 });
+  }
+}, 180000);
+test("FFT: source, sample interval and dBV range are chosen through the UI", async () => {
+  const app = await shell();
+  const { session, config, functions } = await ready(app);
+  try {
+    await toDso(app, session, config);
+    await openFunction(app);
+    await app.waitFor("id:function:panel", { timeout: 10000 });
+    await app.waitUntil(() => functions().fft.available, { timeout: 10000 });
+    const traces = await session.traces();
+    await app.press("label:Enable FFT");
+    await app.waitUntil(() => functions().fft.enabled, { timeout: 10000 });
+    const f = functions().fft;
+    const source = f.sources.find((i) => i !== f.source)!;
+    await pick(app, "FFT source", channelName(traces(), source));
+    await app.waitUntil(() => functions().fft.source === source, { timeout: 5000 });
+    // The intervals shrink with the length: take the smallest transform.
+    const length = Math.min(...functions().fft.lengths);
+    if (functions().fft.length !== length) {
+      await pick(app, "FFT length", String(length));
+      await app.waitUntil(() => functions().fft.length === length, { timeout: 5000 });
+    }
+    const interval = functions().fft.intervals.find((n) => n !== functions().fft.interval)!;
+    await pick(app, "FFT sample interval", formatCount(interval));
+    await app.waitUntil(() => functions().fft.interval === interval, { timeout: 5000 });
+    if (functions().fft.yMode !== "dbv") {
+      await pick(app, "FFT Y axis", "dBV RMS");
+      await app.waitUntil(() => functions().fft.yMode === "dbv", { timeout: 5000 });
+    }
+    await app.waitUntil(() => app.accessibility("label:FFT dBV range")?.disabled === false, { timeout: 5000 });
+    const range = functions().fft.dbvRanges.find((n) => n !== functions().fft.dbvRange)!;
+    await pick(app, "FFT dBV range", formatDbv(range));
+    await app.waitUntil(() => functions().fft.dbvRange === range, { timeout: 5000 });
+  } finally {
+    await off(session);
+    await session.setWorkMode("logic");
+    await app.waitUntil(() => config().workMode === "logic", { timeout: 10000 });
+  }
+}, 180000);
+test("FFT: wheel zooms, Shift+wheel and drag pan, double click fits", async () => {
+  const app = await shell();
+  const { session, config, functions } = await ready(app);
+  try {
+    await toDso(app, session, config);
+    await openFunction(app);
+    await app.waitFor("id:function:panel", { timeout: 10000 });
+    await app.waitUntil(() => functions().fft.available, { timeout: 10000 });
+    await app.press("label:Enable FFT");
+    await app.waitUntil(() => functions().fft.enabled, { timeout: 10000 });
+    await app.waitFor("id:spectrum", { timeout: 5000 });
+    expect(functions().fft.scale).toBe(1);
+    await app.wheel("id:spectrum", { y: -120 });
+    await app.waitUntil(() => functions().fft.scale < 1, { timeout: 5000 });
+    const zoomed = functions().fft;
+    await app.keyboard.down("shift");
+    await app.wheel("id:spectrum", { x: 60 });
+    await app.keyboard.up("shift");
+    await app.waitUntil(() => functions().fft.offset !== zoomed.offset, { timeout: 5000 });
+    const panned = functions().fft.offset;
+    await app.drag("id:spectrum", { x: 80, y: 0 });
+    await app.waitUntil(() => functions().fft.offset !== panned, { timeout: 5000 });
+    await app.press("id:spectrum");
+    await app.press("id:spectrum");
+    await app.waitUntil(() => functions().fft.scale === 1, { timeout: 5000 });
+  } finally {
+    await off(session);
+    await session.setWorkMode("logic");
+    await app.waitUntil(() => config().workMode === "logic", { timeout: 10000 });
+  }
+}, 180000);
+test("Lissajous: X and Y channels and the percent slider through the UI", async () => {
+  const app = await shell();
+  const { session, config, functions } = await ready(app);
+  const limit = config().sampleLimit;
+  try {
+    await toDso(app, session, config);
+    // The slider has a range only above 16 K samples, deeper than the demo
+    // oscilloscope's depth list (10 K at most), which the core still takes.
+    const deepest = 65536;
+    await session.setSampleLimit(deepest);
+    await app.waitUntil(() => config().sampleLimit === deepest, { timeout: 5000 });
+    await openFunction(app);
+    await app.waitFor("id:function:panel", { timeout: 10000 });
+    await app.waitUntil(() => functions().xy.available, { timeout: 10000 });
+    const traces = await session.traces();
+    await app.press("label:Enable Lissajous");
+    await app.waitUntil(() => functions().xy.enabled, { timeout: 10000 });
+    const xy = functions().xy;
+    const x = xy.sources.find((i) => i !== xy.x)!;
+    await pick(app, "Lissajous X channel", channelName(traces(), x));
+    await app.waitUntil(() => functions().xy.x === x, { timeout: 5000 });
+    const y = functions().xy.sources.find((i) => i !== functions().xy.y)!;
+    await pick(app, "Lissajous Y channel", channelName(traces(), y));
+    await app.waitUntil(() => functions().xy.y === y, { timeout: 5000 });
+    // The drag starts at the middle of the slider: put the thumb there first.
+    const middle = Math.round((functions().xy.percentMin + 100) / 2);
+    await session.setXy({ percent: middle });
+    await app.waitUntil(() => functions().xy.percent === middle, { timeout: 5000 });
+    // While held, the label follows the thumb and the core keeps its value;
+    // the release commits it.
+    await app.dragAndHold("label:Lissajous percent", { x: -30, y: 0 });
+    expect(functions().xy.percent).toBe(middle);
+    expect(app.count(`text:Percent of the capture: ${middle} %`)).toBe(0);
+    await app.drop();
+    await app.waitUntil(() => functions().xy.percent < middle, { timeout: 5000 });
+    await app.waitFor(`text:Percent of the capture: ${functions().xy.percent} %`, { timeout: 5000 });
+  } finally {
+    await session.setSampleLimit(limit).catch(() => {});
     await off(session);
     await session.setWorkMode("logic");
     await app.waitUntil(() => config().workMode === "logic", { timeout: 10000 });
