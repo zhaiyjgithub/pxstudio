@@ -7,6 +7,7 @@ import { act } from "../store/act";
 import { requestStep } from "../features/search/steps";
 import type { Core } from "../store/core";
 import { aboutOf } from "../features/about/about";
+import { exportBlockedReason, requestExportOpen } from "../features/decoder/exportRequest";
 import { filesOf } from "../features/files/files";
 import { labelsOf } from "../features/files/names";
 import { settingsOf } from "../features/settings/settings";
@@ -36,6 +37,8 @@ export interface Command {
 export interface ShellActions {
   panelVisible: (id: string) => boolean;
   togglePanel: (id: string) => void;
+  /** Shows a panel of the bottom dock (a hidden one comes back, the dock opens) and selects it. */
+  showPanel: (id: string) => void;
   /** The bottom dock (the lists). */
   listsOpen: () => boolean;
   toggleLists: () => void;
@@ -122,6 +125,16 @@ export function createCommands(core: Core, shell: ShellActions): Record<string, 
     { id: "file.open", label: "Open…", shortcut: "mod+o", icon: "folder-open", enabled: files.canOpen, run: files.showOpen },
     { id: "file.save", label: "Save Data…", shortcut: "mod+s", icon: "save", enabled: files.canWrite, run: files.showSave },
     { id: "file.export", label: "Export Data…", shortcut: "mod+e", icon: "download", enabled: files.canWrite, run: files.showExport },
+    {
+      id: "file.exportProtocol",
+      label: "Export Protocol List…",
+      icon: "download",
+      enabled: () => ready() && exportBlockedReason(core) === null,
+      run: () => {
+        shell.showPanel("protocol");
+        requestExportOpen();
+      },
+    },
     // The recent files, a slot each: the menu shows the ones in use.
     ...Array.from({ length: recentSlots }, (_, i): Command => ({
       id: `file.recent.${i}`,

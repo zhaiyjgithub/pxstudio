@@ -18,6 +18,7 @@ import { fixtureHome } from "./constants";
 const shell: ShellActions = {
   panelVisible: () => true,
   togglePanel: () => {},
+  showPanel: () => {},
   listsOpen: () => false,
   toggleLists: () => {},
   sidebarPanel: () => null,

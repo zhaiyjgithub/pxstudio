@@ -2,12 +2,13 @@
 // header with the decoder's rows to write and the file type; Export asks
 // for the file in the system's save dialog and writes it on the files
 // feature's progress card (`Files.writeExternal`, `Session.exportProtocol`).
-import { signal, Text, View } from "nsh";
+import { cleanup, signal, Text, View } from "nsh";
 import type { DecoderState, ProtocolExportFormat } from "pxstudio-core";
 import { Button, Checkbox, DropdownMenuTrigger, Icon, Popover, PopoverContent, Select } from "../../ui";
 import type { Core } from "../../store/core";
 import { filesOf } from "../files/files";
 import { stamp } from "../files/names";
+import { registerExportOpen } from "./exportRequest";
 import { plain } from "./spec";
 const formats: { value: ProtocolExportFormat; title: string; extension: string; name: string }[] = [
   { value: "csv", title: "Comma-separated values (.csv)", extension: "csv", name: "Comma-separated values" },
@@ -24,6 +25,8 @@ export function ProtocolExport(props: { core: Core; decoder: DecoderState; prefe
   const core = props.core;
   const files = filesOf(core);
   const open = signal(false);
+  // "Export Protocol List…" in the File menu opens the popover while it can be used.
+  cleanup(registerExportOpen(() => !off() && open.set(true)));
   const chosen = signal<{ id: string; rows: number[] } | null>(null);
   const format = signal<ProtocolExportFormat>("csv");
   const rows = () => {

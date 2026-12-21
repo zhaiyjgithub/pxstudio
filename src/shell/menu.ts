@@ -39,6 +39,7 @@ export function buildMenu(commands: Record<string, Command>, shell: ShellActions
         { type: "separator" },
         item(c["file.save"]),
         item(c["file.export"]),
+        item(c["file.exportProtocol"]),
         { type: "separator" },
         item(c["app.settings"]),
         ...(platform.os === "macos" ? [] : [{ type: "separator" } as MenuItem, { role: "quit" } as MenuItem]),

@@ -97,6 +97,14 @@ function ShellBody(props: { core: Core; prefs: Prefs }) {
         dock?.selectPanel(id);
       }
     },
+    showPanel: (id) => {
+      if (hidden().includes(id)) {
+        hidden.set(hidden().filter((h) => h !== id));
+        saveHidden(hidden());
+      }
+      dock?.setDockOpen("bottom", true);
+      dock?.selectPanel(id);
+    },
     listsOpen: () => layout().bottom?.open !== false,
     toggleLists: () => dock?.toggleDock("bottom"),
     sidebarPanel: sidePanel,
