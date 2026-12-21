@@ -109,6 +109,9 @@ pub async fn set_timebase(ns: u64) -> Result<(), PxError> {
 pub async fn set_collect_mode(mode: CollectMode) -> Result<(), PxError> {
     core::try_call(move || cxx(ffi::set_collect_mode(mode.raw()))).await
 }
+pub async fn set_repeat_interval(seconds: f64) -> Result<(), PxError> {
+    core::try_call(move || cxx(ffi::set_repeat_interval(seconds))).await
+}
 pub async fn set_demo_pattern(pattern: String) -> Result<(), PxError> {
     core::try_call(move || cxx(ffi::set_demo_pattern(&pattern))).await
 }
@@ -308,6 +311,24 @@ pub async fn update_decoder(instance_id: String, spec: DecoderSpec) -> Result<()
     .await
 }
 
+// ---- glitch filter ----
+pub async fn glitch_state() -> Result<GlitchFilterState, PxError> {
+    core::call(read_glitch_state).await
+}
+/// Reads the glitch filter state; on the core thread.
+pub fn read_glitch_state() -> GlitchFilterState {
+    ffi::glitch_state().into()
+}
+/// Applies the settings of `channels` (PXTOOL's Apply): glitch removal and
+/// invert, replacing the filter already applied. Returns the regions flipped.
+pub async fn glitch_apply(channels: Vec<GlitchChannel>) -> Result<f64, PxError> {
+    let raw: Vec<ffi::GlitchChannelRaw> = channels.iter().map(Into::into).collect();
+    core::try_call(move || cxx(ffi::glitch_apply(&raw)).map(|n| n as f64)).await
+}
+/// Takes the filter out of the data and resets the settings.
+pub async fn glitch_clear() -> Result<(), PxError> {
+    core::try_call(move || cxx(ffi::glitch_clear())).await
+}
 // ---- trigger ----
 
 /// The trigger settings and what the device allows.
@@ -386,9 +407,10 @@ async fn store(
     save: bool,
     path: String,
     format: String,
+    request: ffi::ExportRequestRaw,
     mut progress: impl FnMut(f64),
 ) -> Result<(), PxError> {
-    core::try_call(move || cxx(ffi::store_start(save, &path, &format))).await?;
+    core::try_call(move || cxx(ffi::store_start(save, &path, &format, &request))).await?;
     let (tx, rx) = futures_channel::oneshot::channel();
     std::thread::spawn(move || {
         ffi::store_wait();
@@ -407,21 +429,39 @@ async fn store(
             }
         }
     }
+    // Before finish: it takes the session away.
+    let cancelled = core::call(ffi::store_cancelled).await?;
     let result = core::try_call(|| cxx(ffi::store_finish())).await;
+    if result.is_ok() && cancelled {
+        return Err(PxError::new(PxErrorCode::Cancelled, "cancelled"));
+    }
     if result.is_ok() {
         progress(1.0);
     }
     result
 }
+/// Asks the running save or export to stop. It resolves with
+/// `PxErrorCode::Cancelled` and the partly written file is removed. Does
+/// nothing when none runs.
+pub async fn cancel_store() -> Result<(), PxError> {
+    crate::protocol_export::cancel();
+    core::call(ffi::store_cancel).await
+}
+/// Writes a decoder's annotations to a file (PXTOOL's protocol list export).
+pub async fn export_protocol(options: ProtocolExportOptions, progress: impl FnMut(f64)) -> Result<(), PxError> {
+    crate::protocol_export::export(options, progress).await
+}
 
 /// Saves the session (data and decoders) to `path` (`.dsl`).
 pub async fn save(path: String, progress: impl FnMut(f64)) -> Result<(), PxError> {
-    store(true, path, String::new(), progress).await
+    let request = ExportOptions::default().request()?;
+    store(true, path, String::new(), request, progress).await
 }
 
 /// Exports the data to `options.path`.
 pub async fn export(options: ExportOptions, progress: impl FnMut(f64)) -> Result<(), PxError> {
-    store(false, options.path, options.format.unwrap_or_default(), progress).await
+    let request = options.request()?;
+    store(false, options.path, options.format.unwrap_or_default(), request, progress).await
 }
 
 // ---- search ----

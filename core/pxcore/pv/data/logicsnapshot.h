@@ -113,7 +113,7 @@ public:
 
     // Bulk in-place modification: write `value` into samples [start_index, end_index).
     // Single mutex acquisition for the entire range. Must NOT be called during
-    // active capture and must NOT be called when is_loop() is true.
+    // active capture and must NOT be called unless is_linear() is true.
     // Used by the glitch filter post-process and its undo path.
     void set_sample_block(uint64_t start_index, uint64_t end_index,
                           int sig_index, bool value);
@@ -152,6 +152,11 @@ public:
         _is_loop = bLoop;
     }
 
+    // The samples lie in order from index 0: not a loop capture, or one that
+    // has not wrapped yet. Bulk in-place edits (the glitch filter) need this.
+    inline bool is_linear(){
+        return !_is_loop || _loop_offset == 0;
+    }
     inline bool is_loop(){
         return _is_loop;
     }

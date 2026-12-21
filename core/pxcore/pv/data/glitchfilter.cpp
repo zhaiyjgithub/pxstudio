@@ -23,7 +23,7 @@ std::vector<FlippedRegion> GlitchFilter::apply(LogicSnapshot *snap,
     assert(snap);
     std::vector<FlippedRegion> undo_log;
 
-    if (snap->is_loop()) return undo_log;       // refuse loop captures
+    if (!snap->is_linear()) return undo_log;   // refuse wrapped loop captures
     if (!cfg.any_enabled()) return undo_log;
 
     const uint64_t total_samples = snap->get_ring_sample_count();

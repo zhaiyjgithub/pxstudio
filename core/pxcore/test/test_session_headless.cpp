@@ -28,6 +28,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -341,6 +342,80 @@ int main(int argc, char **argv)
     CHECK(edges.valid);
     CHECK(edges.rising + edges.falling > 0);
 
+    // ---- export: range, channel subset, original or compressed ----
+    {
+        struct Csv {
+            bool ok = false;
+            QStringList header;   // the column names after the comment lines
+            int rows = 0;
+            double first_time = -1;
+        };
+        const QString csv_file = QDir::temp().filePath(
+            QString("pxcore_export_test_%1.csv").arg(QCoreApplication::applicationPid()));
+        auto export_csv = [&](uint64_t start, uint64_t end, const std::set<int> &channels, int original) {
+            Csv r;
+            QFile::remove(csv_file);
+            pv::StoreSession ex(&session);
+            ex.setSelectedOutputFormatId("csv");
+            ex.setOutputFileName(csv_file);
+            ex.SetDataRange(start, end);
+            ex.setExportChannels(channels);
+            if (original >= 0)
+                ex.setExportOriginalData(original != 0);
+            if (!ex.export_start())
+                return r;
+            ex.wait();
+            if (!ex.error().isEmpty())
+                return r;
+            QFile f(csv_file);
+            if (!f.open(QIODevice::ReadOnly))
+                return r;
+            for (const QByteArray &raw : f.readAll().split('\n')) {
+                const QString line = QString::fromUtf8(raw).trimmed();
+                if (line.isEmpty() || line.startsWith(';'))
+                    continue;
+                if (r.header.isEmpty()) {
+                    for (const QString &c : line.split(','))
+                        r.header << c.trimmed();
+                    continue;
+                }
+                if (r.rows == 0)
+                    r.first_time = line.section(',', 0, 0).toDouble();
+                r.rows++;
+            }
+            r.ok = true;
+            return r;
+        };
+        // Every sample, every channel.
+        Csv all = export_csv(0, 0, {}, 1);
+        CHECK(all.ok);
+        CHECK(all.header.size() == 1 + (int)sigs.size());
+        CHECK(all.rows == (int)n);
+        // A range: exactly the samples from 1000 up to (not including) 3000,
+        // the first row at the time of sample 1000 (1 MHz).
+        Csv ranged = export_csv(1000, 3000, {}, 1);
+        CHECK(ranged.ok);
+        CHECK(ranged.rows == 2000);
+        CHECK(ranged.first_time > 0.000999 && ranged.first_time < 0.001001);
+        // A range inside the first block, and one that starts in the middle of a block.
+        Csv head = export_csv(0, 500, {}, 1);
+        CHECK(head.ok && head.rows == 500);
+        Csv tail = export_csv(60000, 0, {}, 1);
+        CHECK(tail.ok && tail.rows == (int)n - 60000);
+        // A channel subset: exactly those columns.
+        Csv two = export_csv(0, 0, {0, 2}, 1);
+        CHECK(two.ok);
+        CHECK(two.header.size() == 3);
+        CHECK(two.rows == (int)n);
+        // Original writes every sample; compressed only where the data changes.
+        Csv compressed = export_csv(0, 0, {0}, 0);
+        CHECK(compressed.ok);
+        CHECK(compressed.rows > 0 && compressed.rows < all.rows);
+        // A start past the data is refused.
+        Csv bad = export_csv((uint64_t)n + 10, 0, {}, 1);
+        CHECK(!bad.ok);
+        QFile::remove(csv_file);
+    }
     // ---- decoders from a PXTOOL session file (legacy ids) ----
     pv::StoreSession store(&session);
     const char *legacy_json = R"([

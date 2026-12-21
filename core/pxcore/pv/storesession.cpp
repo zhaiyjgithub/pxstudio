@@ -25,6 +25,7 @@
 
 #include "storesession.h"
 #include "sigsession.h"
+#include "libsigrok-internal.h"
 
 #include "data/logicsnapshot.h"
 #include "data/dsosnapshot.h"
@@ -51,7 +52,10 @@
 #include <cmath>
 #include <limits>
 #include <math.h>
+#include <algorithm>
 #include <list>
+#include <set>
+#include <vector>
 
 #include <libsigrokdecode.h>
 #include "config/appconfig.h"
@@ -90,6 +94,37 @@ private:
     const sr_output *value_ = nullptr;
 };
 
+/* The device instance with its logic channels limited to `subset` (all when
+ * empty): what the output module takes its columns from. */
+class SubsetInstance final {
+public:
+    SubsetInstance(const sr_dev_inst *src, const std::set<int> &subset)
+        : inst_(*src)
+    {
+        for (const GSList *l = src->channels; l; l = l->next)
+            channels_.push_back(*static_cast<const sr_channel *>(l->data));
+        for (sr_channel &ch : channels_) {
+            if (ch.type == SR_CHANNEL_LOGIC && !subset.empty() && !subset.count(ch.index))
+                ch.enabled = FALSE;
+            list_ = g_slist_append(list_, &ch);
+        }
+        inst_.channels = list_;
+    }
+    ~SubsetInstance()
+    {
+        g_slist_free(list_);
+    }
+    SubsetInstance(const SubsetInstance &) = delete;
+    SubsetInstance &operator=(const SubsetInstance &) = delete;
+    const sr_dev_inst *get() const
+    {
+        return &inst_;
+    }
+private:
+    sr_dev_inst inst_;
+    std::vector<sr_channel> channels_;
+    GSList *list_ = nullptr;
+};
 bool format_requires_standard_analog(const sr_output_module *module)
 {
     return module && (!strcmp(module->id, "analog") ||
@@ -280,6 +315,8 @@ void StoreSession::abort_save(const QString &error)
         _has_error = true;
     if (!error.isEmpty())
         _error = error;
+    if (_canceled)
+        _cancel_honoured = true;
     m_zipDoc.Release();
     QFile::remove(_file_name);
 }
@@ -418,6 +455,8 @@ void StoreSession::save_logic(pv::data::LogicSnapshot *logic_snapshot, bool fina
     progress_updated();
 
     if (_canceled || num == 0){
+        if (_canceled)
+            _cancel_honoured = true;
         QFile::remove(_file_name);
     }
     else if (finalize) {
@@ -499,6 +538,8 @@ void StoreSession::save_analog(pv::data::AnalogSnapshot *analog_snapshot, bool f
     progress_updated();
 
     if (_canceled || num == 0){
+        if (_canceled)
+            _cancel_honoured = true;
         QFile::remove(_file_name);
     }
     else if (finalize) {
@@ -556,6 +597,8 @@ void StoreSession::save_dso(pv::data::DsoSnapshot *dso_snapshot)
     progress_updated();
 
     if (_canceled || size == 0 || ch_num == 0){
+        if (_canceled)
+            _cancel_honoured = true;
         QFile::remove(_file_name);
     }
     else {
@@ -604,6 +647,10 @@ void StoreSession::save_proc(data::Snapshot *snapshot)
     dsv_info("save task end.");
 
     std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    if (_canceled && !_cancel_honoured && !_has_error) {
+        QFile::remove(_file_name);
+        _cancel_honoured = true;
+    }
     _is_busy = false;   
 }
 
@@ -1089,6 +1136,11 @@ void StoreSession::export_proc(data::Snapshot *snapshot)
 
     dsv_info("export task end.");
     std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    // Cancel pressed while the work was ending: the file is taken back too.
+    if (_canceled && !_cancel_honoured && !_has_error) {
+        QFile::remove(_file_name);
+        _cancel_honoured = true;
+    }
     
     _is_busy = false;
 }
@@ -1099,7 +1151,7 @@ void StoreSession::export_exec(data::Snapshot *snapshot)
 
         //set export all data flag
     AppConfig &app = AppConfig::Instance();
-    int origin_flag = app.appOptions.originalData ? 1 : 0;
+    int origin_flag = (_export_original >= 0 ? _export_original != 0 : app.appOptions.originalData) ? 1 : 0;
 
     data::LogicSnapshot *logic_snapshot = NULL;
     data::AnalogSnapshot *analog_snapshot = NULL;
@@ -1180,8 +1232,9 @@ void StoreSession::export_exec(data::Snapshot *snapshot)
     GHashTable *params = output_options.toGHashTable();
     const uint64_t start_sample_index =
         channel_type == SR_CHANNEL_LOGIC ? _start_index : 0;
-    OutputInstance output(_outModule, params, _session->get_device()->inst(),
-                          start_sample_index);
+    SubsetInstance subset(_session->get_device()->inst(),
+                          channel_type == SR_CHANNEL_LOGIC ? _export_channels : std::set<int>());
+    OutputInstance output(_outModule, params, subset.get(), start_sample_index);
     g_hash_table_destroy(params);
 
     if (!output.get()) {
@@ -1367,14 +1420,23 @@ void StoreSession::export_exec(data::Snapshot *snapshot)
 
             if (blk < start_block)
                 continue;
-            if (blk > end_block && end_block > 0)
+            if (blk > end_block && end_index > 0)
                 break;
+            // Only the samples inside the range: from the start inside its
+            // block to the end inside its block.
+            const uint64_t lo = (start_index > 0 && blk == start_block) ? start_offset : 0;
+            const uint64_t hi = (end_index > 0 && blk == end_block)
+                                    ? std::min(end_offset, buf_sample_num) : buf_sample_num;
+            if (lo >= hi)
+                continue;
 
             for(auto s : _session->get_signals()) {
                 int ch_type = s->get_type();
                 if (ch_type == SR_CHANNEL_LOGIC) {
                     int ch_index = s->get_index();
                     if (!logic_snapshot->has_data(ch_index))
+                        continue;
+                    if (!_export_channels.empty() && !_export_channels.count(ch_index))
                         continue;
                     uint8_t *buf = logic_snapshot->get_block_buf(blk, ch_index, sample);
                     buf_vec.push_back(buf);
@@ -1387,9 +1449,8 @@ void StoreSession::export_exec(data::Snapshot *snapshot)
             unsigned int size = usize;
             struct sr_datafeed_logic lp;
 
-            for(uint64_t i = 0; !_canceled && i < buf_sample_num; i+=usize){
-                if(buf_sample_num - i < usize)
-                    size = buf_sample_num - i;
+            for(uint64_t i = lo; !_canceled && i < hi; i+=usize){
+                size = (hi - i < usize) ? (unsigned int)(hi - i) : usize;
                 uint8_t *xbuf = (uint8_t *)malloc(size * unitsize);
                 if (xbuf == NULL) {
                     fail_export(tr("Failed to allocate export buffer."));
@@ -1401,7 +1462,7 @@ void StoreSession::export_exec(data::Snapshot *snapshot)
                     for (unsigned int k = 0; k < buf_vec.size(); k++) {
                         if (buf_vec[k] == NULL && buf_sample[k])
                             xbuf[j*unitsize+k/8] +=  1 << k%8;
-                        else if (buf_vec[k] && (buf_vec[k][(i+j)/8] & (1 << j%8)))
+                        else if (buf_vec[k] && (buf_vec[k][(i+j)/8] & (1 << (i+j)%8)))
                             xbuf[j*unitsize+k/8] +=  1 << k%8;
                     }
                 }
@@ -1614,6 +1675,7 @@ void StoreSession::export_exec(data::Snapshot *snapshot)
     }
 
     if (_canceled) {
+        _cancel_honoured = true;
         cleanup_partial_export();
         return;
     }

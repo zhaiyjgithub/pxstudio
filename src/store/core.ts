@@ -14,6 +14,7 @@ import {
   type DeviceInfo,
   type DeviceOption,
   type DsoMeasurement,
+  type GlitchFilterState,
   type Message,
   type SampleConfig,
   type Session,
@@ -34,6 +35,8 @@ export interface Core {
   decoders: Accessor<DecoderState[]>;
   /** The trigger settings and what the device allows. */
   trigger: Accessor<TriggerState | undefined>;
+  /** The glitch filter and signal invert: the settings per logic channel and whether they are in the data. */
+  glitchFilter: Accessor<GlitchFilterState | undefined>;
   /** The settings the device's driver lists, each with its kind and value. */
   deviceOptions: Accessor<DeviceOption[]>;
   /** The vertical settings of each oscilloscope or analog channel; empty in logic mode. */
@@ -60,6 +63,7 @@ export function createCore(): Core {
   const viewState = live((s) => s.viewState());
   const decoders = live((s) => s.decoders());
   const trigger = live((s) => s.trigger());
+  const glitchFilter = live((s) => s.glitchFilter());
   const deviceOptions = live((s) => s.deviceOptions());
   const channelConfigs = live((s) => s.channelConfigs());
   const dsoMeasurements = live((s) => s.dsoMeasurements());
@@ -78,6 +82,7 @@ export function createCore(): Core {
     viewState: () => viewState()?.(),
     decoders: () => decoders()?.() ?? [],
     trigger: () => trigger()?.(),
+    glitchFilter: () => glitchFilter()?.(),
     deviceOptions: () => deviceOptions()?.() ?? [],
     channelConfigs: () => channelConfigs()?.() ?? [],
     dsoMeasurements: () => dsoMeasurements()?.() ?? [],

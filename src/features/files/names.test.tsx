@@ -26,6 +26,7 @@ const fmt = (id: string, extensions: string[], logic = true, analog = false): Ex
   extensions,
   logic,
   analog,
+  options: [],
 });
 const formats = [fmt("csv", ["csv"]), fmt("vcd", ["vcd"]), fmt("wav", ["wav"], false, true)];
 

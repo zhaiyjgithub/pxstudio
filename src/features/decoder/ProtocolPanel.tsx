@@ -14,6 +14,7 @@ import {
 } from "../../ui";
 import { act } from "../../store/act";
 import type { Core } from "../../store/core";
+import { ProtocolExport } from "./ProtocolExport";
 import { listedDecoder } from "./selection";
 import { formatSample, formatTime, plain, total } from "./spec";
 const ALL = "all";
@@ -157,6 +158,7 @@ export function ProtocolPanel(props: { core: Core }) {
               <Text class="flex-1 text-right text-xs tabular-nums text-muted-foreground" testID="protocol:count">
                 {d().running ? `${count()} annotations, decoding` : `${count()} annotations`}
               </Text>
+              <ProtocolExport core={core} decoder={d()} preferredRow={row() === ALL ? null : Number(row())} />
             </View>
             <View class="flex-1 px-3 pb-3">
               <DataTable<Line>

@@ -24,6 +24,7 @@
 #define DSVIEW_PV_STORESESSION_H
 
 #include <stdint.h>
+#include <set>
 #include <string>
 #include <thread>
 #include <QObject>
@@ -125,6 +126,19 @@ public:
         _end_index = end_index;
     }
 
+    // Per export, instead of the app's setting: export every sample (true)
+    // or only where the data changes (false).
+    inline void setExportOriginalData(bool original){
+        _export_original = original ? 1 : 0;
+    }
+    // Logic export: only these channels (empty: all enabled ones).
+    inline void setExportChannels(const std::set<int> &channels){
+        _export_channels = channels;
+    }
+    // The save or export stopped because cancel() was called (no file is left).
+    inline bool was_canceled() const{
+        return _cancel_honoured;
+    }
     inline bool is_busy(){
         return _is_busy;
     }
@@ -161,6 +175,9 @@ private:
     uint64_t        _start_index;
     uint64_t        _end_index;
     volatile bool   _is_busy;
+    volatile bool   _cancel_honoured = false;
+    int             _export_original = -1; // -1: follow the app's setting
+    std::set<int>   _export_channels;
 };
 
 } // pv

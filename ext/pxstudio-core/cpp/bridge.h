@@ -42,6 +42,8 @@ struct DeviceEntry;
 struct DeviceDetail;
 struct CaptureRaw;
 struct SampleConfigRaw;
+struct GlitchChannelRaw;
+struct GlitchStateRaw;
 struct TraceRaw;
 struct ChannelConfigRaw;
 struct DsoMeasurementRaw;
@@ -54,6 +56,7 @@ struct DecoderRaw;
 struct AnnotationPageRaw;
 struct DecoderLoadRaw;
 struct ExportFormatRaw;
+struct ExportRequestRaw;
 struct StoreProgressRaw;
 struct DataInfoRaw;
 struct LogicColumnsRaw;
@@ -87,6 +90,7 @@ void set_sample_limit(uint64_t limit);
 void set_timebase(uint64_t ns);
 void set_work_mode(int32_t mode);
 void set_collect_mode(int32_t mode);
+void set_repeat_interval(double seconds);
 void set_demo_pattern(rust::Str pattern);
 // ---- device options ----
 rust::Vec<DeviceOptionRaw> list_device_options();
@@ -141,6 +145,10 @@ void set_logic_trigger(const LogicTriggerRaw &trigger);
 DsoTriggerRaw dso_trigger();
 void set_dso_trigger(const DsoTriggerRaw &trigger);
 
+// ---- glitch filter ----
+GlitchStateRaw glitch_state();
+uint64_t glitch_apply(const rust::Vec<GlitchChannelRaw> &channels);
+void glitch_clear();
 // ---- search ----
 /* The next (forward) or previous match of `pattern` (one of 0 1 X R F C per
  * channel) after or before sample `from`; -1 when there is none. */
@@ -149,7 +157,9 @@ int64_t search(uint64_t from, bool forward, rust::Str pattern);
 SearchRaw search_all(rust::Str pattern, uint32_t limit);
 // ---- files ----
 rust::Vec<ExportFormatRaw> export_formats();
-void store_start(bool save, rust::Str path, rust::Str format);
+void store_start(bool save, rust::Str path, rust::Str format, const ExportRequestRaw &request);
+void store_cancel();
+bool store_cancelled();
 void store_wait();
 StoreProgressRaw store_progress();
 void store_finish();

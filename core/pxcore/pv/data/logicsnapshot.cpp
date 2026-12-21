@@ -1881,11 +1881,12 @@ void LogicSnapshot::set_sample_block(uint64_t start_index, uint64_t end_index,
     if (order == -1) return;
     if (_ch_data.empty() || (size_t)order >= _ch_data.size()) return;
 
-    // Glitch filter is only valid for non-loop captures.
-    if (_is_loop) return;
+    // Glitch filter is only valid for captures that lie in order from 0
+    // (not loop captures that wrapped).
+    if (!is_linear()) return;
 
     // Note: index0/index1 calculations below assume _loop_offset == 0
-    // (guaranteed because we reject _is_loop captures above). If this
+    // (guaranteed because we reject wrapped loop captures above). If this
     // function is ever extended to support loop mode, mirror the
     // `index += _loop_offset` adjustment from get_sample_unlock.
 

@@ -126,6 +126,10 @@ pub mod ffi {
         work_modes: Vec<i32>,
         /// `pv::api::CollectMode`.
         collect_mode: i32,
+        /// Seconds between repeated captures.
+        repeat_interval: f64,
+        /// The interval is fixed (demo, stream mode): no choice to offer.
+        repeat_fixed: bool,
         /// The demo's pattern; empty for other devices.
         pattern: String,
         patterns: Vec<String>,
@@ -307,6 +311,19 @@ pub mod ffi {
         error: String,
     }
 
+    /// An output module's own option (`sr_option`).
+    #[derive(Debug, Clone)]
+    struct ExportOptionRaw {
+        id: String,
+        name: String,
+        description: String,
+        /// 0 bool, 1 choice, 2 number, 3 text.
+        kind: i32,
+        bool_default: bool,
+        number_default: f64,
+        text_default: String,
+        choice_ids: Vec<String>,
+    }
     #[derive(Debug, Clone)]
     struct ExportFormatRaw {
         id: String,
@@ -314,6 +331,29 @@ pub mod ffi {
         extensions: Vec<String>,
         logic: bool,
         analog: bool,
+        options: Vec<ExportOptionRaw>,
+    }
+    /// A value for one export option; the field of its `kind` is read.
+    #[derive(Debug, Clone)]
+    struct ExportOptionValueRaw {
+        id: String,
+        /// 0 bool, 2 number, 3 text (a choice is text).
+        kind: i32,
+        bool_value: bool,
+        number_value: f64,
+        text_value: String,
+    }
+    /// What an export is limited to; the `has_` fields say which are set.
+    #[derive(Debug, Clone)]
+    struct ExportRequestRaw {
+        has_range: bool,
+        start: f64,
+        end: f64,
+        has_channels: bool,
+        channels: Vec<i32>,
+        has_original: bool,
+        original: bool,
+        options: Vec<ExportOptionValueRaw>,
     }
 
     #[derive(Debug, Clone)]
@@ -389,6 +429,26 @@ pub mod ffi {
         logic: u8,
         contiguous: bool,
         count: u32,
+    }
+
+    #[derive(Debug, Clone)]
+    struct GlitchChannelRaw {
+        index: i32,
+        invert: bool,
+        enabled: bool,
+        /// Samples, 1 to 9999.
+        threshold: u32,
+        /// 0 both, 1 high only, 2 low only.
+        mode: i32,
+    }
+
+    #[derive(Debug, Clone)]
+    struct GlitchStateRaw {
+        channels: Vec<GlitchChannelRaw>,
+        applied: bool,
+        regions: u64,
+        /// 0 usable, 1 no data, 2 capturing, 3 loop capture, 4 not logic.
+        block: i32,
     }
 
     #[derive(Debug, Clone)]
@@ -482,6 +542,7 @@ pub mod ffi {
         fn set_timebase(ns: u64) -> Result<()>;
         fn set_work_mode(mode: i32) -> Result<()>;
         fn set_collect_mode(mode: i32) -> Result<()>;
+        fn set_repeat_interval(seconds: f64) -> Result<()>;
         fn set_demo_pattern(pattern: &str) -> Result<()>;
         // ---- device options ----
         fn list_device_options() -> Vec<DeviceOptionRaw>;
@@ -557,6 +618,10 @@ pub mod ffi {
         fn set_logic_trigger(trigger: &LogicTriggerRaw) -> Result<()>;
         fn dso_trigger() -> DsoTriggerRaw;
         fn set_dso_trigger(trigger: &DsoTriggerRaw) -> Result<()>;
+        // ---- glitch filter ----
+        fn glitch_state() -> GlitchStateRaw;
+        fn glitch_apply(channels: &Vec<GlitchChannelRaw>) -> Result<u64>;
+        fn glitch_clear() -> Result<()>;
         // ---- search ----
         fn search(from: u64, forward: bool, pattern: &str) -> Result<i64>;
         fn search_all(pattern: &str, limit: u32) -> Result<SearchRaw>;
@@ -565,7 +630,11 @@ pub mod ffi {
         fn export_formats() -> Vec<ExportFormatRaw>;
         /// Starts saving (`save`) or exporting; the work runs on a thread
         /// of StoreSession's.
-        fn store_start(save: bool, path: &str, format: &str) -> Result<()>;
+        fn store_start(save: bool, path: &str, format: &str, request: &ExportRequestRaw) -> Result<()>;
+        /// Asks the running save or export to stop; it removes its file.
+        fn store_cancel();
+        /// The save or export stopped because of `store_cancel`.
+        fn store_cancelled() -> bool;
         /// Waits for the save or export (any thread but the core's).
         fn store_wait();
         fn store_progress() -> StoreProgressRaw;

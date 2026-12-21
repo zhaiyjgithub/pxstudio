@@ -18,9 +18,11 @@ import {
   Select,
 } from "../../ui";
 import { View } from "nsh";
+import type { Core } from "../../store/core";
+import { ExportOptionsFields } from "./ExportOptionsFields";
 import type { Files } from "./files";
 
-export function TransferDialog(props: { files: Files; kind: "save" | "export" }) {
+export function TransferDialog(props: { core: Core; files: Files; kind: "save" | "export" }) {
   const files = props.files;
   const save = props.kind === "save";
   const draft = files.draft;
@@ -55,6 +57,9 @@ export function TransferDialog(props: { files: Files; kind: "save" | "export" })
             />
           </Field>
         </If>
+        <If when={!save}>
+          <ExportOptionsFields core={props.core} files={files} format={files.formats().find((f) => f.id === draft().formatId)} />
+        </If>
         <Field invalid={draft().error !== null}>
           <FieldLabel label="Save to" />
           <View class="flex-row items-center gap-2">
@@ -79,7 +84,7 @@ export function TransferDialog(props: { files: Files; kind: "save" | "export" })
           <Button
             label={draft().replace && draft().error !== null ? "Replace" : save ? "Save" : "Export"}
             icon={save ? "save" : "download"}
-            disabled={draft().path.trim() === "" || (!save && draft().formatId === "")}
+            disabled={draft().path.trim() === "" || (!save && (draft().formatId === "" || files.exportError() !== null))}
             onPress={() => void files.submit()}
           />
         </DialogFooter>

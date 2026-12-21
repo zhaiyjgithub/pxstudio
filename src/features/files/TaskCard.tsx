@@ -8,6 +8,7 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
+  Button,
   IconButton,
   Progress,
 } from "../../ui";
@@ -31,11 +32,14 @@ export function TaskCard(props: { files: Files }) {
         >
           <CardHeader
             action={
-              <If when={task().state !== "running"}>
-                <CardAction>
-                  <IconButton icon="x" label="Dismiss" size="sm" onPress={files.dismissTask} />
-                </CardAction>
-              </If>
+              <CardAction>
+                <If
+                  when={task().state === "running"}
+                  else={<IconButton icon="x" label="Dismiss" size="sm" onPress={files.dismissTask} />}
+                >
+                  <Button label="Cancel" variant="outline" size="sm" testID="files:cancel" onPress={files.cancel} />
+                </If>
+              </CardAction>
             }
           >
             <CardTitle title={titleOf(task())} />
