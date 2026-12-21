@@ -52,9 +52,9 @@ Total 147 rows. Many "done" rows in the logic workflow are listed once here and 
 | 2 | Device types shown: hardware, Demo, File (`IDS_TOOLBAR_DEVICE_TYPE_*`) | partial | `DeviceTab` lists names only | UI | No Demo/File tag in the list. |
 | 3 | Switch work mode: Logic / Data Acquisition / Oscilloscope (`devmode.cpp`) | done | `CaptureControls.tsx` mode `Select` (only when the device has >1 mode) | – | `Session.setWorkMode`. |
 | 4 | Sample rate selector (`samplingbar.cpp` `update_sample_rate_selector`) | done | `CaptureControls.tsx` rate `Select` from `sampleConfig().sampleRates` | – | Values from the device. |
-| 5 | Buffer / capture depth selector (1-2-5 duration list from HW depth and rate) | partial | `CaptureControls.tsx` depth `Select`, presets in `options.ts:13` | bridge (in progress: `p5-core-gaps`) | Different semantics, see §4 B2. |
+| 5 | Buffer / capture depth selector (1-2-5 duration list from HW depth and rate) | partial | `CaptureControls.tsx` depth `Select`, presets in `options.ts:13` | bridge (in progress: `p5-core-gaps`) | Different semantics, see §4 B2. | **Update:** done (P5 core gaps): the device's own depths, aligned to 1024; shown as sample counts, not durations (a recorded redesign).
 | 6 | DSO horizontal timebase ("Buffer" shows time/div; `hori_knob`) | needs core | none | bridge | `SessionService::set_time_base` exists, not on the bridge; `ViewState::hori_knob` is never assigned (B1). | **Update:** done (P5 DSO): `Session.setTimebase`; the capture toolbar's time per division; zoom steps it.
-| 7 | RLE flag derived from the buffer entry (`samplingbar.cpp:1266`) | needs core | none | bridge | Part of the SR_CONF work. |
+| 7 | RLE flag derived from the buffer entry (`samplingbar.cpp:1266`) | needs core | none | bridge | Part of the SR_CONF work. | **Update:** done (P5 core gaps): RLE set past the hardware depth.
 | 8 | Collect mode Single / Repetitive / Loop | done | `CaptureControls.tsx`, `Session.setCollectMode` | – | Loop is labelled "Rolling" (`options.ts:35`). |
 | 9 | Repetitive interval dialog, 0.1 s for demo/stream (`samplingbar.cpp:1526-1536`, `interval.cpp`) | needs core | none | bridge | `SigSession::set_repeat_intvl` exists. B3. | **Update:** done (P5 post-processing): B3.
 | 10 | Start / Stop (`samplingbar.cpp` `action_run_stop`) | done | `commands.ts` `capture.toggle`, toolbar, `mod+r` | – | "No channels" toast replaces the modal. |
@@ -62,7 +62,7 @@ Total 147 rows. Many "done" rows in the logic workflow are listed once here and 
 | 12 | Capture status text: waiting for trigger, triggered, % captured, samples captured | redesigned | `StatusBar.tsx`, `TriggerPanel` `phaseLabel` | – | DESIGN. |
 | 13 | "Data overflow" and USB speed warnings (`check_usb_device_speed`, `mainwindow.cpp:3344`) | partial | core messages become toasts (`Shell.tsx:showMessages`) | UI | Depends on which messages the core posts; not checked per message. |
 | 14 | Device lost, reconnect prompt, firmware load errors | partial | messages as toasts | UI | No reconnect dialog; unchecked with hardware. |
-| 15 | Device options panel (operation mode, channel mode, threshold, filter, RLE, ext clock, clock negedge, stream buffer, max height, PWM, trigger out, bandwidth limit) (`deviceoptions.cpp`, `prop/binding/deviceoptions.cpp`) | needs core | none; `DevicePanel.tsx` header says it joins "when the core exposes them" | bridge (in progress: `p5-core-gaps`) | `ISessionService` has typed `get/set_config_*`; no generic list of a device's options. |
+| 15 | Device options panel (operation mode, channel mode, threshold, filter, RLE, ext clock, clock negedge, stream buffer, max height, PWM, trigger out, bandwidth limit) (`deviceoptions.cpp`, `prop/binding/deviceoptions.cpp`) | needs core | none; `DevicePanel.tsx` header says it joins "when the core exposes them" | bridge (in progress: `p5-core-gaps`) | `ISessionService` has typed `get/set_config_*`; no generic list of a device's options. | **Update:** done (P5 core gaps): Device panel Options group from SR_CONF_DEVICE_OPTIONS.
 | 16 | Demo pattern | done | `DevicePanel.tsx` | – | |
 | 17 | Auto zero / zero calibration prompt on mode or device change (`samplingbar.cpp:614-622, 1309-1320`) | needs core | none | bridge | With calibration (§3.7). |
 | 18 | Disk cache settings (enable, RAM window, depth, directory) (`diskcachedialog.cpp`, File menu) | needs core | none | bridge | `SigSession::set/disk_cache_settings` exist. Footer status (`mainwindow.cpp:520-563`) also missing. |
@@ -92,7 +92,7 @@ All rows confirmed against `src/features/trigger/*`, `bridge.cpp` and PXTOOL `tr
 | 30 | Serial trigger data as hex (`triggerdock.cpp:830`) | not done | `PatternField` only | UI | |
 | 31 | DSO trigger: position 1–99, source, slope, channel, hold-off, margin | redesigned | `DsoTriggerForm.tsx`, `setDsoTrigger` | – | Hold-off limit 10 s in both (`dsotriggerdock.cpp:243-262`). |
 | 32 | DSO trigger **level** (voltage; `SR_CONF_TRIGGER_VALUE`, dragged on the waveform) (`dsosignal.cpp`) | needs core | none | bridge | `DsoTrigger` has no level field. | **Update:** done (P5 DSO): `DsoTrigger` level, a NumberInput in mV in the Trigger panel (dragging on the waveform not done).
-| 33 | Trigger in session files | needs core | none | bridge (in progress: `p5-core-gaps`) | |
+| 33 | Trigger in session files | needs core | none | bridge (in progress: `p5-core-gaps`) | | **Update:** done (P5 core gaps): trigger saved in the .dsl session entry and restored.
 | 34 | Auto-trigger on DSO channel (`auto_trig`, `auto_start`) | needs core | none | bridge | `DsoSignal::auto_start` exists in core. | **Update:** done (P5 DSO): `Session.dsoAutoSet`, "Auto set" in the Trigger panel.
 | 35 | Trigger time / trigger-relative time in ruler and cursors | not done | times are `sample/rate` from sample 0 (`measure/format.ts:25`) | bridge | PXTOOL labels a `T` marker (`ruler.cpp:558`) and shifts DSO cursor times by the trigger (`cursor.cpp has_hoff`). |
 | 36 | Trigger mark on waveform | done | renderer, `ViewState.triggerSample` | – | |
@@ -204,8 +204,8 @@ DESIGN.md has the full table (24 rows). I confirmed the status of each against `
 | 105 | Per-channel enable | done | Device panel | – | |
 | 106 | V/div (knob, keys 0/1 + Up/Down, `Set V/div...` menu), Auto range | needs core | none | bridge | `SessionService::set_probe_config` (`ProbeConfig.vdiv`) exists. | **Update:** done (P5 DSO): V/div Select per channel in the Scope panel (Auto range: Auto set).
 | 107 | Vertical offset / position | needs core | none | bridge | `DsoSignal::set_zero_ratio`. | **Update:** done (P5 DSO): offset NumberInput per channel (device counts).
-| 108 | Coupling AC / DC / GND (`SR_CONF_PROBE_COUPLING`) | needs core | none | bridge | `ProbeConfig.coupling`. |
-| 109 | Probe factor 1x/10x… | needs core | none | bridge | `ProbeConfig.vfactor`. |
+| 108 | Coupling AC / DC / GND (`SR_CONF_PROBE_COUPLING`) | needs core | none | bridge | `ProbeConfig.coupling`. | **Update:** done (P5 DSO): Coupling per channel in the Scope panel.
+| 109 | Probe factor 1x/10x… | needs core | none | bridge | `ProbeConfig.vfactor`. | **Update:** done (P5 DSO): Probe factor per channel in the Scope panel.
 | 110 | Bandwidth limit | needs core | none | bridge | SR_CONF. |
 | 111 | Horizontal timebase and zoom as timebase knob | needs core | none | bridge | B1. | **Update:** done (P5 DSO): B1 fixed.
 | 112 | Run / Stop, Single | partial | Start / Stop; no DSO Single button | UI | |
@@ -242,11 +242,11 @@ DESIGN.md has the full table (24 rows). I confirmed the status of each against `
 | 128 | Font size | redesigned | NSH type scale | – | |
 | 129 | Display options dialog (quick scroll, auto scroll, used abort data, trig pos in middle, profile in bar) | needs core | none (in progress: `p5-app`) | bridge for the first four | |
 | 130 | Window layout and sidebar persisted | done | `src/store/prefs.ts` | – | |
-| 131 | Keyboard shortcut editor, conflict warning (`shortcutdlg.cpp`) | not done | fixed `commands.ts` shortcuts | UI | |
-| 132 | Log panel: level, search, exact, prev/next, clear | not done | placeholder (`panels.tsx`: `log`) (in progress: `p5-app`) | bridge | Core log in `pv/log.cpp` is not on the bridge. |
+| 131 | Keyboard shortcut editor, conflict warning (`shortcutdlg.cpp`) | not done | fixed `commands.ts` shortcuts | UI | | **Update:** done (P5 settings): Settings > Keyboard, per-command rebinding with the refusal shown inline.
+| 132 | Log panel: level, search, exact, prev/next, clear | not done | placeholder (`panels.tsx`: `log`) (in progress: `p5-app`) | bridge | Core log in `pv/log.cpp` is not on the bridge. | **Update:** done (P5 log): Log panel with level filter, search and clear (prev/next not done).
 | 133 | Log options: level 0–5, save to file, append, open, clear (`logobar.cpp`) | not done | none (in progress: `p5-app`) | bridge | |
-| 134 | MCP service panel: status, restart, copy commands, open web console (`mcpcontroldock.cpp`) | not done | none (in progress: `p5-app`) | core | `core/pxcore/pv/api/` has no `mcp_transport` (PXTOOL has it). |
-| 135 | About dialog with version and changelog | not done | none (in progress: `p5-app`) | UI | |
+| 134 | MCP service panel: status, restart, copy commands, open web console (`mcpcontroldock.cpp`) | not done | none (in progress: `p5-app`) | core | `core/pxcore/pv/api/` has no `mcp_transport` (PXTOOL has it). | **Update:** partial (P5 MCP): MCP panel UI; the server needs core.
+| 135 | About dialog with version and changelog | not done | none (in progress: `p5-app`) | UI | | **Update:** partial (P5 about): About with version and the GPL text; no changelog (needs a NEWS file).
 | 136 | Manual, bug report, update (open URLs) | not done | none | UI | PXTOOL opens `ug.pdf`, the GitHub issues page and the vendor download page (`logobar.cpp:211-228`); no auto-update. |
 | 137 | Language: English, 简体中文, 繁體中文 | not done | none | UI | PXStudio text is hard-coded English. `nsh` has `t()`, `setLocale`, `addTranslations` (`.nsh/types/nsh/i18n.d.ts`). `scripts/` (i18n conversion in AGENTS.md) does not exist. Source: 342 strings in `lang/en/{dlg,msg,toolbar}.json` plus `lang/cn`, `lang/tw` and decoder tables `lang/*/dec/`. | **Update:** partial (P5 i18n): English and 简体中文 with Settings > Language; 繁體中文 open (needs a native writer); core texts stay English.
 | 138 | Decoder option text localisation | partial | `plainDesc` strips the Chinese gloss (`spec.ts`) | core | DESIGN: core should expose a locale. |
