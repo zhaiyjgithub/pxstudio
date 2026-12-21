@@ -555,6 +555,23 @@ pub async fn set_fft(patch: FftPatch) -> Result<(), PxError> {
     })
     .await
 }
+/// Changes the XY plot.
+pub async fn set_xy(patch: XyPatch) -> Result<(), PxError> {
+    let a = patch.to_args()?;
+    core::try_call(move || {
+        cxx(ffi::set_xy(
+            a.enabled.is_some(),
+            a.enabled.unwrap_or(false),
+            a.x.is_some(),
+            a.x.unwrap_or(0),
+            a.y.is_some(),
+            a.y.unwrap_or(0),
+            a.percent.is_some(),
+            a.percent.unwrap_or(0),
+        ))
+    })
+    .await
+}
 /// Zooms the spectrum by `steps` around `anchor` (0 to 1 across the view).
 pub async fn fft_zoom(steps: f64, anchor: f64) -> Result<(), PxError> {
     core::try_call(move || cxx(ffi::fft_zoom(steps, anchor))).await

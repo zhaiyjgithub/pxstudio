@@ -16,6 +16,7 @@ pub mod ruler;
 pub mod scene;
 pub mod source;
 pub mod spectrum;
+pub mod xy;
 
 use nsh_core::prelude::*;
 use nsh_gpu::GpuRegistry;

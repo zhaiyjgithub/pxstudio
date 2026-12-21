@@ -231,11 +231,26 @@ pub mod ffi {
         bin_hz: f64,
         nyquist_hz: f64,
     }
+    /// The Lissajous (XY) plot of two oscilloscope channels.
+    #[derive(Debug, Clone)]
+    struct XyStateRaw {
+        /// Oscilloscope mode with two enabled channels.
+        available: bool,
+        enabled: bool,
+        x: i32,
+        y: i32,
+        /// Share of the capture plotted, `percent_min` to 100.
+        percent: i32,
+        percent_min: i32,
+        /// The enabled oscilloscope channels' indexes.
+        sources: Vec<i32>,
+    }
     /// The functions of oscilloscope mode (`functions_state`).
     #[derive(Debug, Clone)]
     struct FunctionStateRaw {
         math: MathStateRaw,
         fft: FftStateRaw,
+        xy: XyStateRaw,
     }
     /// One automatic measurement of an oscilloscope channel.
     #[derive(Debug, Clone)]
@@ -487,6 +502,13 @@ pub mod ffi {
         first_bin: f64,
         bins_per_column: f64,
     }
+    /// The XY plot's points (a render query): `x, y` byte pairs.
+    #[derive(Debug, Clone)]
+    struct XyPointsRaw {
+        /// 0 ok, 1 busy, 2 no data.
+        status: i32,
+        points: Vec<u8>,
+    }
     /// An annotation, or a run of annotations narrower than a column.
     #[derive(Debug, Clone)]
     struct AnnSpanRaw {
@@ -697,6 +719,17 @@ pub mod ffi {
         fn fft_zoom(steps: f64, anchor: f64) -> Result<()>;
         fn fft_pan(delta: f64) -> Result<()>;
         fn fft_zoom_fit() -> Result<()>;
+        #[allow(clippy::too_many_arguments)]
+        fn set_xy(
+            has_enabled: bool,
+            enabled: bool,
+            has_x: bool,
+            x: i32,
+            has_y: bool,
+            y: i32,
+            has_percent: bool,
+            percent: i32,
+        ) -> Result<()>;
 
         // ---- view state ----
         fn view_state() -> ViewRaw;
@@ -774,6 +807,7 @@ pub mod ffi {
         fn render_analog_columns(channel: i32, start: f64, samples_per_column: f64, columns: u32) -> AnalogColumnsRaw;
         fn render_math_columns(start: f64, samples_per_column: f64, columns: u32) -> MathColumnsRaw;
         fn render_spectrum(columns: u32) -> SpectrumRaw;
+        fn render_xy_points(max_points: u32) -> XyPointsRaw;
         fn render_decode_spans(
             instance_id: &str,
             row: i32,

@@ -1,7 +1,7 @@
 //! Where the renderer's data comes from: the core (`pxstudio_core::render`)
 //! in the app, a synthetic source in the pixel tests.
 
-pub use pxstudio_core::render::{AnalogColumns, AnnSpan, Busy, LogicColumns, MathColumns, RenderView, SpectrumColumns, column};
+pub use pxstudio_core::render::{AnalogColumns, AnnSpan, Busy, LogicColumns, MathColumns, RenderView, SpectrumColumns, XyPoints, column};
 
 /// What a frame reads. Called on the render thread; every call returns at
 /// once (a busy core answers [`Busy`]).
@@ -25,6 +25,10 @@ pub trait Source: Send {
     }
     /// See [`pxstudio_core::render::spectrum`]. No data by default.
     fn spectrum(&self, _columns: u32) -> Result<Option<SpectrumColumns>, Busy> {
+        Ok(None)
+    }
+    /// See [`pxstudio_core::render::xy_points`]. No data by default.
+    fn xy_points(&self, _max_points: u32) -> Result<Option<XyPoints>, Busy> {
         Ok(None)
     }
     /// See [`pxstudio_core::render::decode_spans`].
@@ -71,6 +75,9 @@ impl Source for CoreSource {
     }
     fn spectrum(&self, columns: u32) -> Result<Option<SpectrumColumns>, Busy> {
         pxstudio_core::render::spectrum(columns)
+    }
+    fn xy_points(&self, max_points: u32) -> Result<Option<XyPoints>, Busy> {
+        pxstudio_core::render::xy_points(max_points)
     }
     fn decode_spans(
         &self,

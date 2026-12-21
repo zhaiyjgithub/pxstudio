@@ -12,7 +12,7 @@ use futures_executor::block_on;
 use nsh_gpu::{GpuContext, GpuFrame, GpuFrameParts, GpuRenderer, wgpu};
 use pxstudio_wave::{
     Waveform,
-    source::{AnalogColumns, AnnSpan, Busy, LogicColumns, MathColumns, RenderView, Source, SpectrumColumns, column},
+    source::{AnalogColumns, AnnSpan, Busy, LogicColumns, MathColumns, RenderView, Source, SpectrumColumns, XyPoints, column},
 };
 use serde_json::json;
 
@@ -20,6 +20,7 @@ use serde_json::json;
 /// Annotations: `spans`, by decoder row.
 #[derive(Clone)]
 struct Fake {
+    xy: Arc<Mutex<Option<Vec<(u8, u8)>>>>,
     spectrum: Arc<Mutex<Option<Spec>>>,
     view: Arc<Mutex<RenderView>>,
     half: Vec<u64>,
@@ -138,6 +139,13 @@ impl Source for Fake {
             bins_per_column: 1024.0 * spec.scale / columns as f64,
         }))
     }
+    fn xy_points(&self, max_points: u32) -> Result<Option<XyPoints>, Busy> {
+        if self.busy.load(Ordering::SeqCst) {
+            return Err(Busy);
+        }
+        let points = self.xy.lock().unwrap().clone();
+        Ok(points.map(|p| XyPoints { points: p.into_iter().take(max_points as usize).collect() }))
+    }
     fn decode_spans(&self, decoder: &str, _row: i32, _s: f64, _spc: f64, _c: u32, _m: u32) -> Result<Option<Vec<AnnSpan>>, Busy> {
         Ok((decoder == "uart").then(|| self.spans.clone()))
     }
@@ -148,6 +156,7 @@ impl Source for Fake {
 
 fn fake(width: f64, spp: f64) -> Fake {
     Fake {
+        xy: Arc::new(Mutex::new(None)),
         spectrum: Arc::new(Mutex::new(None)),
         view: Arc::new(Mutex::new(RenderView {
             width,
@@ -630,4 +639,168 @@ fn spectrum_hidpi_scale_2_geometry() {
     // The divisions: 0.2 at 238 - 38 = 200.
     assert_eq!(img.at(300, 200), GRID);
     assert_eq!(img.at(300, 201), GRID);
+}
+
+fn xy_renderer(g: &Gpu, points: Option<Vec<(u8, u8)>>) -> (Waveform, Arc<Mutex<Option<Vec<(u8, u8)>>>>, Arc<AtomicBool>) {
+    let src = fake(300.0, 1.0);
+    *src.xy.lock().unwrap() = points;
+    let (shared, busy) = (src.xy.clone(), src.busy.clone());
+    let mut r = renderer(g, src, json!([]), 24.0);
+    r.set_prop("view", Some(&json!("xy")));
+    r.set_prop("traceColor", Some(&json!("#ff0000ff")));
+    (r, shared, busy)
+}
+const FG: [u8; 4] = [0xc0, 0xc0, 0xc0, 255];
+/// A circle of radius 127 around (128, 128), `n` points, closed.
+fn circle(n: usize) -> Vec<(u8, u8)> {
+    (0..=n)
+        .map(|i| {
+            let a = i as f64 / n as f64 * std::f64::consts::TAU;
+            ((128.0 + 127.0 * a.cos()).round() as u8, (128.0 + 127.0 * a.sin()).round() as u8)
+        })
+        .collect()
+}
+fn red_count(img: &Image) -> usize {
+    img.data.chunks(4).filter(|p| *p == RED).count()
+}
+
+#[test]
+fn xy_square_border_and_grid_are_centred_for_a_wide_view() {
+    let g = gpu_or_skip!();
+    let (mut r, _, _) = xy_renderer(&g, None);
+    // 300 x 120: the square is 100 points with a 10 point margin, at x 100..200, y 10..110.
+    let img = render(&g, &mut r, 300, 120, 1.0);
+    for (x, y) in [(100, 10), (199, 10), (100, 109), (199, 109), (150, 10), (100, 60), (199, 60), (150, 109)] {
+        assert_eq!(img.at(x, y), FG, "border at {x},{y}");
+    }
+    // Nothing outside the square.
+    assert_eq!(img.at(99, 60), BG);
+    assert_eq!(img.at(200, 60), BG);
+    assert_eq!(img.at(150, 9), BG);
+    assert_eq!(img.at(150, 110), BG);
+    // 10 x 10 divisions: grid columns every 10 pixels inside, rows too (away from the caption).
+    assert_eq!(img.columns(15, GRID).into_iter().filter(|x| (100..200).contains(x)).collect::<Vec<_>>(), (1..10).map(|i| 100 + i * 10).collect::<Vec<_>>());
+    assert_eq!(img.at(105, 70), GRID);
+    assert_eq!(img.at(105, 80), GRID);
+    assert_eq!(img.at(105, 75), BG);
+    // The caption sits inside the top left corner.
+    assert!(ink(&img, 110..198, 20..32) > 20, "Lissajous Figure");
+    assert_eq!(ink(&img, 0..99, 0..120), 0);
+    // The ruler's frequency ticks of the other views are not here.
+    assert_eq!(img.at(0, 0), BG);
+}
+
+#[test]
+fn xy_square_is_centred_for_a_tall_view_and_scales_with_hidpi() {
+    let g = gpu_or_skip!();
+    let (mut r, _, _) = xy_renderer(&g, None);
+    // 120 x 300 view: x 10..110, y 100..200.
+    let img = render(&g, &mut r, 120, 300, 1.0);
+    assert_eq!(img.at(10, 100), FG);
+    assert_eq!(img.at(109, 199), FG);
+    assert_eq!(img.at(9, 150), BG);
+    assert_eq!(img.at(110, 150), BG);
+    assert_eq!(img.at(60, 99), BG);
+    assert_eq!(img.at(60, 200), BG);
+    // Scale 2: 600 x 240 px, a 200 px square at x 200..400, y 20..220, 2 px lines.
+    let img = render(&g, &mut r, 600, 240, 2.0);
+    for (x, y) in [(200, 20), (201, 21), (399, 219), (398, 218), (200, 120)] {
+        assert_eq!(img.at(x, y), FG, "border at {x},{y}");
+    }
+    assert_eq!(img.at(199, 120), BG);
+    assert_eq!(img.at(402, 120), BG);
+    // Grid every 20 px.
+    assert_eq!(img.at(220, 110), GRID);
+    assert_eq!(img.at(221, 110), GRID);
+    assert_eq!(img.at(230, 110), BG);
+}
+
+#[test]
+fn xy_a_circle_lands_on_its_pixels() {
+    let g = gpu_or_skip!();
+    let (mut r, _, _) = xy_renderer(&g, Some(circle(360)));
+    let img = render(&g, &mut r, 300, 120, 1.0);
+    // The cardinal points: x 255 / y 128 is the right edge, 0 the left, y 255 the top, 0 the bottom.
+    assert_eq!(img.at(199, 59), RED, "right");
+    assert_eq!(img.at(100, 59), RED, "left");
+    assert_eq!(img.at(150, 10), RED, "top");
+    assert_eq!(img.at(150, 109), RED, "bottom");
+    // A 45 degree point: 128 + 127 * 0.7071 = 217.8 -> 218, y up: x = 100 + round(218/255*99) = 185,
+    // y = 10 + round(37/255*99) = 24.
+    assert_eq!(img.at(185, 24), RED, "upper right");
+    // Inside the ring and outside it nothing is drawn, except the grid.
+    assert_eq!(img.at(135, 75), BG);
+    assert_eq!(img.at(105, 15), BG);
+    // The ring is a closed line: about two pixels per step around it, far below the cap.
+    let n = red_count(&img);
+    assert!((250..1000).contains(&n), "{n} red pixels");
+    assert!(r.last_stats().rects < 1000, "{:?}", r.last_stats());
+}
+
+#[test]
+fn xy_a_diagonal_ramp_fills_the_diagonal() {
+    let g = gpu_or_skip!();
+    let ramp: Vec<(u8, u8)> = (0..=255u16).map(|i| (i as u8, i as u8)).collect();
+    let (mut r, _, _) = xy_renderer(&g, Some(ramp));
+    let img = render(&g, &mut r, 300, 120, 1.0);
+    // Bottom left to top right, one pixel in each column (the caption covers the top left of the
+    // square, rows 20 to 32, so the columns it hides are not checked).
+    assert_eq!(img.at(100, 109), RED);
+    assert_eq!(img.at(199, 10), RED);
+    for k in (0..100u32).filter(|k| 109 - k > 34 || *k > 90) {
+        let reds = rows(&img, 100 + k, RED);
+        assert!(!reds.is_empty(), "column {k}");
+        let expect = 109 - k;
+        assert!(reds.iter().any(|y| y.abs_diff(expect) <= 1), "column {k}: {reds:?} near {expect}");
+    }
+    // Off the diagonal: empty.
+    assert_eq!(img.at(115, 35), BG);
+    assert_eq!(img.at(185, 95), BG);
+}
+
+#[test]
+fn xy_busy_keeps_the_last_frame_and_no_data_draws_the_square_only() {
+    let g = gpu_or_skip!();
+    let (mut r, shared, busy) = xy_renderer(&g, Some(circle(120)));
+    let first = render(&g, &mut r, 300, 120, 1.0);
+    assert!(red_count(&first) > 100);
+    assert!(!r.animating());
+    busy.store(true, Ordering::SeqCst);
+    let second = render(&g, &mut r, 300, 120, 1.0);
+    assert!(r.animating(), "a busy frame asks for another");
+    assert_eq!(first.data, second.data);
+    busy.store(false, Ordering::SeqCst);
+    let third = render(&g, &mut r, 300, 120, 1.0);
+    assert!(!r.animating());
+    assert_eq!(first.data, third.data);
+    // No data: the frame has no points.
+    *shared.lock().unwrap() = None;
+    let none = render(&g, &mut r, 300, 120, 1.0);
+    assert_eq!(red_count(&none), 0);
+    assert_eq!(none.at(100, 10), FG);
+    // Back to the time view: the square is gone.
+    r.set_prop("view", Some(&json!("time")));
+    let time = render(&g, &mut r, 300, 120, 1.0);
+    assert_ne!(time.at(100, 10), FG);
+}
+
+#[test]
+fn xy_the_rect_budget_caps_a_noisy_capture() {
+    let g = gpu_or_skip!();
+    // Pseudo-random points (a linear congruential generator): nearly every pixel of the
+    // square is hit, with long joins between them.
+    let mut state = 12345u32;
+    let mut next = || {
+        state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+        (state >> 24) as u8
+    };
+    let noise: Vec<(u8, u8)> = (0..200_000).map(|_| (next(), next())).collect();
+    let (mut r, _, _) = xy_renderer(&g, Some(noise));
+    let img = render(&g, &mut r, 300, 120, 1.0);
+    let stats = r.last_stats();
+    // The frame's own rectangles (border, grid) are a few dozen; the points stop at the budget
+    // (one join may overshoot it by its length).
+    assert!(stats.rects <= pxstudio_wave::xy::RECT_BUDGET + 200, "{stats:?}");
+    assert!(stats.rects > 1000, "{stats:?}");
+    assert!(red_count(&img) > 1000);
 }

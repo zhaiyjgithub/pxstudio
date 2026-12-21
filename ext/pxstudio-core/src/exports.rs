@@ -510,6 +510,18 @@ impl Session {
         settle(FUNCTIONS_ONLY).await?;
         Ok(())
     }
+    /// Changes the XY plot (see `functions`), also while it captures. Every
+    /// given value is checked before one is applied. Rejects with
+    /// `invalidState` outside oscilloscope mode, with fewer than two enabled
+    /// channels and for an axis that is off; with `channelNotFound` for an
+    /// axis that is no oscilloscope channel; with `invalidRequest` for a
+    /// percent outside `percentMin` to 100 or not a whole number.
+    pub async fn set_xy(this: Instance<Self>, patch: XyPatch) -> Result<(), JsError> {
+        let _ = this;
+        api::set_xy(patch).await?;
+        settle(FUNCTIONS_ONLY).await?;
+        Ok(())
+    }
     /// Zooms the spectrum by `steps` (3/2 per step, negative zooms out)
     /// around `anchor`, 0 (left) to 1 (right) across the visible part. The
     /// view stays inside the spectrum. Rejects with `invalidState` while the

@@ -87,6 +87,8 @@ pub struct LaneCache {
     lanes: HashMap<String, (Vec<Rect>, Vec<Label>)>,
     /// The spectrum's last answer (and the columns it was for).
     pub(crate) spectrum: Option<(u32, crate::source::SpectrumColumns)>,
+    /// The XY plot's last points.
+    pub(crate) xy: Option<crate::source::XyPoints>,
 }
 
 /// Text size (points) of the ruler and annotations.
@@ -117,8 +119,7 @@ pub fn build(input: &Input<'_>, source: &dyn Source, cache: &mut LaneCache) -> S
     match input.view_kind {
         View::Time => {}
         View::Spectrum => return crate::spectrum::build(input, source, cache),
-        // The XY plot is drawn by its own scene; until it exists the view is empty.
-        View::Xy => return Scene::default(),
+        View::Xy => return crate::xy::build(input, source, cache),
     }
     let mut scene = Scene::default();
     let s = input.scale.max(0.01);

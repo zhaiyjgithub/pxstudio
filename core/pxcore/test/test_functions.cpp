@@ -25,6 +25,7 @@
 #include <vector>
 #include "../pv/data/mathstack.h"
 #include "../pv/data/spectrumstack.h"
+#include "../pv/model/lissajoustrace.h"
 #include "../pv/model/spectrumtrace.h"
 
 using pv::data::MathStack;
@@ -256,6 +257,49 @@ BOOST_AUTO_TEST_CASE(a_new_stack_is_empty_and_resets_its_length)
     // Nothing to calculate for length 0 (no session needed).
     stack.calc_fft();
     BOOST_CHECK(!stack.has_spectrum());
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+BOOST_AUTO_TEST_SUITE(FunctionsXyTest)
+
+BOOST_AUTO_TEST_CASE(decimation_keeps_everything_below_the_cap)
+{
+    using pv::model::decimate_xy;
+    BOOST_CHECK_EQUAL(decimate_xy(0, 100), 1u);
+    BOOST_CHECK_EQUAL(decimate_xy(100, 100), 1u);
+    BOOST_CHECK_EQUAL(decimate_xy(99, 100), 1u);
+    BOOST_CHECK_EQUAL(decimate_xy(100, 0), 100u);
+}
+
+BOOST_AUTO_TEST_CASE(decimation_spaces_evenly_above_the_cap)
+{
+    using pv::model::decimate_xy;
+    BOOST_CHECK_EQUAL(decimate_xy(101, 100), 2u);
+    BOOST_CHECK_EQUAL(decimate_xy(1000, 100), 10u);
+    for (uint64_t count : {101u, 999u, 1000u, 4097u, 1000003u}) {
+        const uint64_t step = decimate_xy(count, 100);
+        BOOST_CHECK_LE((count + step - 1) / step, 100u);
+        // The largest allowed step count: one step less would exceed the cap.
+        if (step > 1)
+            BOOST_CHECK_GT((count + step - 2) / (step - 1), 100u);
+    }
+}
+
+BOOST_AUTO_TEST_CASE(percent_is_clamped_and_has_a_minimum)
+{
+    using namespace pv::model;
+    BOOST_CHECK_EQUAL(lissajous_percent_min(0), 100);
+    BOOST_CHECK_EQUAL(lissajous_percent_min(16 * 1024), 100);
+    BOOST_CHECK_EQUAL(lissajous_percent_min(32 * 1024), 50);
+    BOOST_CHECK_EQUAL(lissajous_percent_min(100 * 1024), 16);
+    BOOST_CHECK_EQUAL(lissajous_percent_min(1ull << 40), 1);
+    BOOST_CHECK_EQUAL(lissajous_clamp_percent(0, 16), 16);
+    BOOST_CHECK_EQUAL(lissajous_clamp_percent(50, 16), 50);
+    BOOST_CHECK_EQUAL(lissajous_clamp_percent(500, 16), 100);
+    BOOST_CHECK_EQUAL(lissajous_sample_count(1000, 50), 500u);
+    BOOST_CHECK_EQUAL(lissajous_sample_count(1000, 100), 1000u);
+    BOOST_CHECK_EQUAL(lissajous_sample_count(1000, 0), 10u);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

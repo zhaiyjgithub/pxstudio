@@ -402,6 +402,23 @@ pub fn spectrum(columns: u32) -> Result<Option<SpectrumColumns>, Busy> {
     }
 }
 
+/// The XY plot's points: `x, y` sample bytes (0 to 255), evenly decimated.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct XyPoints {
+    pub points: Vec<(u8, u8)>,
+}
+
+/// At most `max_points` points of the enabled XY plot. `Ok(None)`: the plot is
+/// off or the capture has no data of both channels.
+pub fn xy_points(max_points: u32) -> Result<Option<XyPoints>, Busy> {
+    let r = ffi::render_xy_points(max_points);
+    match r.status {
+        1 => Err(Busy),
+        0 => Ok(Some(XyPoints { points: r.points.chunks_exact(2).map(|p| (p[0], p[1])).collect() })),
+        _ => Ok(None),
+    }
+}
+
 /// An annotation, or a run narrower than a column (`dense`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct AnnSpan {

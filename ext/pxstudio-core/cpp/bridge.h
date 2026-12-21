@@ -65,6 +65,7 @@ struct LogicColumnsRaw;
 struct AnalogColumnsRaw;
 struct MathColumnsRaw;
 struct SpectrumRaw;
+struct XyPointsRaw;
 struct AnnSpansRaw;
 struct TriggerStageRaw;
 struct LogicTriggerRaw;
@@ -123,6 +124,8 @@ void set_fft(bool has_enabled, bool enabled, bool has_source, int32_t source, bo
 void fft_zoom(double steps, double anchor);
 void fft_pan(double delta);
 void fft_zoom_fit();
+void set_xy(bool has_enabled, bool enabled, bool has_x, int32_t x, bool has_y, int32_t y, bool has_percent,
+            int32_t percent);
 
 // ---- view state ----
 ViewRaw view_state();
@@ -186,6 +189,7 @@ AnalogColumnsRaw render_analog_columns(int32_t channel, double start, double sam
                                        uint32_t columns);
 MathColumnsRaw render_math_columns(double start, double samples_per_column, uint32_t columns);
 SpectrumRaw render_spectrum(uint32_t columns);
+XyPointsRaw render_xy_points(uint32_t max_points);
 AnnSpansRaw render_decode_spans(rust::Str instance_id, int32_t row, double start,
                                 double samples_per_column, uint32_t columns, uint32_t max_spans);
 

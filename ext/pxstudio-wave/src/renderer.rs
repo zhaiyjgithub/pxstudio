@@ -35,8 +35,8 @@ pub struct FrameStats {
 ///   out); lanes draw below the ruler only.
 /// - `view`: `"time"` (the default, lanes on the time axis), `"spectrum"`
 ///   (the FFT on its own frequency axis, `ruler` is the frequency ruler's
-///   height) or `"xy"`.
-/// - `traceColor`: the spectrum's color (`#rrggbbaa`); the palette's
+///   height) or `"xy"` (the Lissajous plot in a centred square).
+/// - `traceColor`: the spectrum's and the XY plot's color (`#rrggbbaa`); the palette's
 ///   foreground when left out.
 /// - `viewMix`: the animated value an animated zoom moves
 ///   (`Session.viewMix()`).

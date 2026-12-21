@@ -740,11 +740,36 @@ impl From<ffi::FftStateRaw> for FftState {
         }
     }
 }
-/// The Lissajous (XY) plot (filled in with its own accessors).
+/// The Lissajous (XY) plot of two oscilloscope channels, drawn by the
+/// waveform view with `view: "xy"`.
 #[derive(Debug, Clone, Default, PartialEq, JsObject)]
 pub struct XyState {
+    /// Oscilloscope mode with two enabled channels. `setXy` rejects with
+    /// `invalidState` otherwise.
     pub available: bool,
     pub enabled: bool,
+    /// The channel on the horizontal axis (an index of `sources`).
+    pub x: i32,
+    /// The channel on the vertical axis.
+    pub y: i32,
+    /// The channels an axis can be: the enabled oscilloscope channels.
+    pub sources: Vec<i32>,
+    /// Share of the capture plotted, `percentMin` to 100.
+    pub percent: f64,
+    pub percent_min: f64,
+}
+impl From<ffi::XyStateRaw> for XyState {
+    fn from(x: ffi::XyStateRaw) -> Self {
+        Self {
+            available: x.available,
+            enabled: x.enabled,
+            x: x.x,
+            y: x.y,
+            sources: x.sources,
+            percent: f64::from(x.percent),
+            percent_min: f64::from(x.percent_min),
+        }
+    }
 }
 /// Math, FFT and the XY plot: the oscilloscope's functions.
 #[derive(Debug, Clone, Default, PartialEq, JsObject)]
@@ -755,7 +780,7 @@ pub struct FunctionState {
 }
 impl From<ffi::FunctionStateRaw> for FunctionState {
     fn from(f: ffi::FunctionStateRaw) -> Self {
-        Self { math: f.math.into(), fft: f.fft.into(), xy: XyState::default() }
+        Self { math: f.math.into(), fft: f.fft.into(), xy: f.xy.into() }
     }
 }
 /// Changes to the math channel; what is left out stays. Changing `op` or the
@@ -848,6 +873,35 @@ impl FftPatch {
             dc_ignored: self.dc_ignored,
             y_mode: self.y_mode.map(FftYMode::raw),
             dbv_range: whole("dbvRange", self.dbv_range, f64::from(i32::MAX))?.map(|v| v as i32),
+        })
+    }
+}
+/// Changes to the XY plot; what is left out stays. Every value is checked
+/// before one is applied.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct XyPatch {
+    pub enabled: Option<bool>,
+    /// An enabled oscilloscope channel.
+    pub x: Option<i32>,
+    /// An enabled oscilloscope channel.
+    pub y: Option<i32>,
+    /// A whole number from `percentMin` to 100.
+    pub percent: Option<f64>,
+}
+/// A patch as the core takes it: a flag and a value per setting.
+pub(crate) struct XyArgs {
+    pub enabled: Option<bool>,
+    pub x: Option<i32>,
+    pub y: Option<i32>,
+    pub percent: Option<i32>,
+}
+impl XyPatch {
+    pub(crate) fn to_args(&self) -> Result<XyArgs, PxError> {
+        Ok(XyArgs {
+            enabled: self.enabled,
+            x: self.x,
+            y: self.y,
+            percent: whole("percent", self.percent, 100.0)?.map(|v| v as i32),
         })
     }
 }

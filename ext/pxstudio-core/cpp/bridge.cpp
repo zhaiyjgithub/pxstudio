@@ -71,6 +71,7 @@
 #include "pv/model/analogsignal.h"
 #include "pv/model/dial.h"
 #include "pv/model/dsosignal.h"
+#include "pv/model/lissajoustrace.h"
 #include "pv/model/mathtrace.h"
 #include "pv/model/spectrumtrace.h"
 #include "pv/model/signal.h"
@@ -1026,12 +1027,17 @@ void set_trace_enabled(int32_t index, bool enabled)
 {
     require_idle();
     check(core().service->set_channel_enabled(static_cast<int16_t>(index), enabled));
-    // Math cannot run on a channel that is off: it goes off with its source
+    // Math and the XY plot cannot run on a channel that is off: they go off with their source
     // (a signal reload that rebuilds the channels removes it as well).
     if (!enabled) {
         pv::model::MathTrace *math = core().session->get_math_trace();
         if (math && math->enabled() && (math->src1() == index || math->src2() == index)) {
             math->set_enable(false);
+            push(EventKind::FunctionsChanged);
+        }
+        pv::model::LissajousTrace *xy = core().session->get_lissajous_trace();
+        if (xy && xy->enabled() && (xy->xIndex() == index || xy->yIndex() == index)) {
+            xy->set_enable(false);
             push(EventKind::FunctionsChanged);
         }
         for (auto *fft : core().session->get_spectrum_traces()) {
@@ -1381,6 +1387,39 @@ void fft_state(FftStateRaw &f, const std::vector<pv::model::DsoSignal *> &dsos)
     f.nyquist_hz = f.bin_hz * static_cast<double>(f.length) / 2.0;
 }
 
+void xy_defaults(XyStateRaw &x)
+{
+    x.available = false;
+    x.enabled = false;
+    x.x = -1;
+    x.y = -1;
+    x.percent = 100;
+    x.percent_min = 100;
+}
+
+void xy_state(XyStateRaw &x, const std::vector<pv::model::DsoSignal *> &dsos)
+{
+    pv::SigSession *session = core().session.get();
+    for (auto *d : dsos)
+        x.sources.push_back(d->get_index());
+    x.available = dsos.size() >= 2;
+    if (!x.available)
+        return;
+    x.percent_min = pv::model::lissajous_percent_min(session->cur_samplelimits());
+    pv::model::LissajousTrace *t = session->get_lissajous_trace();
+    if (t) {
+        x.enabled = t->enabled();
+        x.x = t->xIndex();
+        x.y = t->yIndex();
+        x.percent = pv::model::lissajous_clamp_percent(t->percent(), x.percent_min);
+    } else {
+        x.x = dsos[0]->get_index();
+        x.y = dsos[1]->get_index();
+        // PXTOOL's slider starts at its minimum.
+        x.percent = x.percent_min;
+    }
+}
+
 } // namespace
 
 FunctionStateRaw functions_state()
@@ -1398,10 +1437,12 @@ FunctionStateRaw functions_state()
     pv::SigSession *session = core().session.get();
     DeviceAgent *dev = session->get_device();
     fft_defaults(r.fft);
+    xy_defaults(r.xy);
     if (!dev->have_instance() || dev->get_work_mode() != DSO)
         return r;
     const auto dsos = enabled_dso();
     fft_state(r.fft, dsos);
+    xy_state(r.xy, dsos);
     for (auto *d : dsos)
         m.sources.push_back(d->get_index());
     m.available = dsos.size() >= 2;
@@ -1635,6 +1676,59 @@ void fft_zoom_fit()
     if (!t)
         fail(ErrorCode::InvalidState, "the FFT is off");
     t->init_zoom();
+    push(EventKind::FunctionsChanged);
+}
+
+void set_xy(bool has_enabled, bool enabled, bool has_x, int32_t x, bool has_y, int32_t y, bool has_percent,
+            int32_t percent)
+{
+    pv::SigSession *session = core().session.get();
+    DeviceAgent *dev = session->get_device();
+    if (!dev->have_instance())
+        fail(ErrorCode::MissingDevice, "no device");
+    if (dev->get_work_mode() != DSO)
+        fail(ErrorCode::InvalidState, "the XY plot applies in oscilloscope mode");
+    if (core().store && core().store->is_busy())
+        fail(ErrorCode::SessionBusy, "a save or export is running");
+    if (!(has_enabled || has_x || has_y || has_percent))
+        return;
+    const auto dsos = enabled_dso();
+    if (dsos.size() < 2)
+        fail(ErrorCode::InvalidState, "the XY plot needs two enabled oscilloscope channels");
+    XyStateRaw cur;
+    xy_defaults(cur);
+    xy_state(cur, dsos);
+    // The state the patch leads to, every value checked before one is applied.
+    int32_t nx = cur.x, ny = cur.y;
+    for (int pass = 0; pass < 2; pass++) {
+        const bool given = pass == 0 ? has_x : has_y;
+        const int32_t v = pass == 0 ? x : y;
+        if (!given)
+            continue;
+        pv::model::DsoSignal *d = dso_by_index(v);
+        if (!d)
+            fail(ErrorCode::ChannelNotFound, "no oscilloscope channel has the index " + std::to_string(v));
+        if (!d->enabled())
+            fail(ErrorCode::InvalidState, "channel " + std::to_string(v) + " is off");
+        (pass == 0 ? nx : ny) = v;
+    }
+    int32_t np = cur.percent;
+    if (has_percent) {
+        if (percent < cur.percent_min || percent > 100)
+            fail(ErrorCode::InvalidRequest,
+                 "the percent must be from " + std::to_string(cur.percent_min) + " to 100");
+        np = percent;
+    }
+    const bool now_enabled = has_enabled ? enabled : cur.enabled;
+    pv::model::LissajousTrace *trace = session->get_lissajous_trace();
+    const bool same = trace && trace->xIndex() == nx && trace->yIndex() == ny && trace->percent() == np;
+    if (same) {
+        trace->set_enable(now_enabled);
+    } else {
+        // The render lock is held (this runs on the core thread), so no query
+        // reads the trace while it is replaced.
+        session->lissajous_rebuild(now_enabled, nx, ny, np);
+    }
     push(EventKind::FunctionsChanged);
 }
 
@@ -3719,6 +3813,46 @@ SpectrumRaw render_spectrum(uint32_t columns)
     for (const auto &c : cols) {
         r.min.push_back(static_cast<float>(c.min));
         r.max.push_back(static_cast<float>(c.max));
+    }
+    r.status = RENDER_OK;
+    return r;
+}
+
+XyPointsRaw render_xy_points(uint32_t max_points)
+{
+    XyPointsRaw r;
+    r.status = RENDER_BUSY;
+    if (max_points == 0 || max_points > (1u << 24)) {
+        r.status = RENDER_NO_DATA;
+        return r;
+    }
+    RenderGuard guard;
+    if (!guard.ok())
+        return r;
+    pv::SigSession *s = g_core->session.get();
+    std::shared_lock<std::shared_mutex> view(s->view_data_lock());
+    r.status = RENDER_NO_DATA;
+    pv::model::LissajousTrace *t = s->get_lissajous_trace();
+    if (!t || !t->enabled())
+        return r;
+    auto *dso = static_cast<pv::data::DsoSnapshot *>(s->get_snapshot(SR_CHANNEL_DSO));
+    if (!dso || dso->empty() || dso->get_channel_num() < 2)
+        return r;
+    const int xi = t->xIndex(), yi = t->yIndex();
+    if (!dso->has_data(xi) || !dso->has_data(yi))
+        return r;
+    const uint64_t n = pv::model::lissajous_sample_count(dso->get_sample_count(), t->percent());
+    if (n == 0)
+        return r;
+    const uint8_t *dx = dso->get_samples(0, static_cast<int64_t>(n - 1), static_cast<uint16_t>(xi));
+    const uint8_t *dy = dso->get_samples(0, static_cast<int64_t>(n - 1), static_cast<uint16_t>(yi));
+    if (!dx || !dy)
+        return r;
+    const uint64_t step = pv::model::decimate_xy(n, max_points);
+    r.points.reserve(static_cast<size_t>(((n + step - 1) / step) * 2));
+    for (uint64_t i = 0; i < n; i += step) {
+        r.points.push_back(dx[i]);
+        r.points.push_back(dy[i]);
     }
     r.status = RENDER_OK;
     return r;

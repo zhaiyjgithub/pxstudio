@@ -5,7 +5,9 @@ use futures_executor::block_on;
 use pxstudio_core::{
     api,
     error::PxErrorCode,
-    model::{FftPatch, FftState, FftWindow, FftYMode, FunctionState, MathOp, MathPatch, TracePatch, WorkMode},
+    model::{
+        FftPatch, FftState, FftWindow, FftYMode, FunctionState, MathOp, MathPatch, TracePatch, WorkMode, XyPatch, XyState,
+    },
     render,
 };
 
@@ -60,6 +62,21 @@ async fn expect_fft_rejected(p: FftPatch, code: PxErrorCode) {
 }
 fn spectrum() -> Option<render::SpectrumColumns> {
     off_core(|| query(|| render::spectrum(300)))
+}
+fn xy_patch() -> XyPatch {
+    XyPatch::default()
+}
+async fn xy() -> XyState {
+    state().await.xy
+}
+async fn expect_xy_rejected(p: XyPatch, code: PxErrorCode) {
+    let before = state().await;
+    let error = api::set_xy(p.clone()).await.unwrap_err();
+    assert_eq!(error.code, code, "{p:?}: {error:?}");
+    assert_eq!(state().await, before, "a rejected {p:?} changed the state");
+}
+fn xy_points(max: u32) -> Option<render::XyPoints> {
+    off_core(move || query(|| render::xy_points(max)))
 }
 fn close(a: f64, b: f64) -> bool {
     (a - b).abs() <= 1e-9 * a.abs().max(b.abs()).max(1.0)
@@ -212,6 +229,100 @@ async fn fft_section() {
     api::wait_for_capture(TIMEOUT).await.unwrap();
 }
 
+/// The XY section of the test: state, round trip, rejections, the points and
+/// their decimation. Runs in oscilloscope mode with both channels on and a
+/// capture in the buffer.
+async fn xy_section() {
+    // ---- off, with the defaults ----
+    let x = xy().await;
+    assert!(x.available && !x.enabled, "{x:?}");
+    assert_eq!((x.x, x.y, x.sources.clone()), (0, 1, vec![0, 1]));
+    assert!(x.percent_min >= 1.0 && x.percent_min <= 100.0, "{x:?}");
+    assert_eq!(x.percent, x.percent_min, "the slider starts at its minimum");
+    assert_eq!(xy_points(1000), None, "no points while it is off");
+    assert_eq!(xy_points(0), None, "no points for zero points");
+    api::set_xy(xy_patch()).await.expect("an empty patch");
+    assert_eq!(xy().await, x);
+    // ---- on ----
+    api::set_xy(XyPatch { enabled: Some(true), ..xy_patch() }).await.expect("xy on");
+    let on = xy().await;
+    assert!(on.enabled && (on.x, on.y, on.percent) == (0, 1, x.percent), "{on:?}");
+    let all = xy_points(1 << 22).expect("points of the capture");
+    assert!(all.points.len() > 100, "{}", all.points.len());
+    let distinct: std::collections::HashSet<_> = all.points.iter().collect();
+    assert!(distinct.len() > 10, "the demo's waves move: {} distinct points", distinct.len());
+    // ---- decimation: at most max, evenly spaced from the first sample ----
+    let few = xy_points(100).expect("decimated");
+    assert!(!few.points.is_empty() && few.points.len() <= 100, "{}", few.points.len());
+    assert!(few.points.len() >= 50, "an even stride keeps more than half the cap: {}", few.points.len());
+    assert_eq!(few.points[0], all.points[0]);
+    let step = all.points.len().div_ceil(100);
+    assert!(few.points.iter().enumerate().all(|(i, p)| *p == all.points[i * step]), "evenly spaced by {step}");
+    assert_eq!(xy_points(1).expect("one point").points, vec![all.points[0]]);
+    // ---- axes swap ----
+    api::set_xy(XyPatch { x: Some(1), y: Some(0), ..xy_patch() }).await.expect("swap the axes");
+    let swapped = xy().await;
+    assert!(swapped.enabled && (swapped.x, swapped.y) == (1, 0), "{swapped:?}");
+    let sw = xy_points(1 << 22).expect("swapped points");
+    assert_eq!(sw.points.len(), all.points.len());
+    assert!(sw.points.iter().zip(&all.points).all(|(a, b)| (a.0, a.1) == (b.1, b.0)), "x and y trade places");
+    // One channel on both axes plots the diagonal.
+    api::set_xy(XyPatch { x: Some(0), y: Some(0), ..xy_patch() }).await.expect("same channel");
+    assert!(xy_points(1000).expect("diagonal").points.iter().all(|p| p.0 == p.1));
+    api::set_xy(XyPatch { x: Some(0), y: Some(1), ..xy_patch() }).await.unwrap();
+    // ---- percent ----
+    if x.percent_min < 100.0 {
+        api::set_xy(XyPatch { percent: Some(100.0), ..xy_patch() }).await.expect("whole capture");
+        let whole = xy_points(1 << 22).unwrap().points.len();
+        api::set_xy(XyPatch { percent: Some(x.percent_min), ..xy_patch() }).await.expect("the minimum");
+        assert_eq!(xy().await.percent, x.percent_min);
+        let part = xy_points(1 << 22).unwrap().points.len();
+        assert!(part < whole && part > 0, "{part} of {whole}");
+        let expected = (whole as f64 * x.percent_min / 100.0) as usize;
+        assert!(part.abs_diff(expected) <= 1, "{part} near {expected}");
+    } else {
+        api::set_xy(XyPatch { percent: Some(100.0), ..xy_patch() }).await.expect("100 is the only value");
+        assert_eq!(xy().await.percent, 100.0);
+    }
+    // ---- rejections change nothing ----
+    expect_xy_rejected(XyPatch { x: Some(7), ..xy_patch() }, PxErrorCode::ChannelNotFound).await;
+    expect_xy_rejected(XyPatch { y: Some(-1), ..xy_patch() }, PxErrorCode::ChannelNotFound).await;
+    expect_xy_rejected(XyPatch { percent: Some(101.0), ..xy_patch() }, PxErrorCode::InvalidRequest).await;
+    expect_xy_rejected(XyPatch { percent: Some(0.0), ..xy_patch() }, PxErrorCode::InvalidRequest).await;
+    expect_xy_rejected(XyPatch { percent: Some(99.5), ..xy_patch() }, PxErrorCode::InvalidRequest).await;
+    expect_xy_rejected(XyPatch { percent: Some(-5.0), ..xy_patch() }, PxErrorCode::InvalidRequest).await;
+    expect_xy_rejected(XyPatch { percent: Some(f64::NAN), ..xy_patch() }, PxErrorCode::InvalidRequest).await;
+    if x.percent_min > 1.0 {
+        expect_xy_rejected(XyPatch { percent: Some(x.percent_min - 1.0), ..xy_patch() }, PxErrorCode::InvalidRequest).await;
+    }
+    // One bad value stops the whole patch.
+    expect_xy_rejected(XyPatch { x: Some(1), y: Some(7), enabled: Some(false), ..xy_patch() }, PxErrorCode::ChannelNotFound).await;
+    expect_xy_rejected(XyPatch { y: Some(0), percent: Some(1000.0), ..xy_patch() }, PxErrorCode::InvalidRequest).await;
+    assert!(xy_points(100).is_some(), "still plotting after the rejections");
+    // ---- off keeps the setup ----
+    api::set_xy(XyPatch { x: Some(1), y: Some(0), ..xy_patch() }).await.unwrap();
+    api::set_xy(XyPatch { enabled: Some(false), ..xy_patch() }).await.expect("xy off");
+    let off = xy().await;
+    assert!(off.available && !off.enabled && (off.x, off.y) == (1, 0), "{off:?}");
+    assert_eq!(xy_points(100), None);
+    // A change while off stays off.
+    api::set_xy(XyPatch { x: Some(0), y: Some(1), ..xy_patch() }).await.expect("axes while off");
+    assert!(!xy().await.enabled);
+    api::set_xy(XyPatch { enabled: Some(true), ..xy_patch() }).await.expect("on again");
+    assert!(xy().await.enabled && xy_points(100).is_some());
+    // ---- a channel off ends the plot ----
+    api::set_trace(1, TracePatch { enabled: Some(false), ..TracePatch::default() }).await.expect("channel 1 off");
+    let g = xy().await;
+    assert!(!g.available && !g.enabled && g.sources == vec![0], "{g:?}");
+    assert_eq!(xy_points(100), None);
+    expect_xy_rejected(XyPatch { enabled: Some(true), ..xy_patch() }, PxErrorCode::InvalidState).await;
+    api::set_trace(1, TracePatch { enabled: Some(true), ..TracePatch::default() }).await.expect("channel 1 on");
+    let back = xy().await;
+    assert!(back.available && !back.enabled, "the plot stays off when the channel is back: {back:?}");
+    api::start_capture(true).await.unwrap();
+    api::wait_for_capture(TIMEOUT).await.unwrap();
+}
+
 #[test]
 fn demo_dso_math() {
     block_on(async {
@@ -350,16 +461,22 @@ fn demo_dso_math() {
 
         // ---- the FFT ----
         fft_section().await;
+        // ---- the XY plot ----
+        xy_section().await;
         // ---- the mode ends math and the FFT ----
         api::set_fft(FftPatch { enabled: Some(true), length: Some(1024.0), ..fft_patch() }).await.expect("fft on");
         api::set_math(MathPatch { enabled: Some(true), ..patch() }).await.expect("math on");
-        assert!(state().await.math.enabled && fft().await.enabled);
+        api::set_xy(XyPatch { enabled: Some(true), ..xy_patch() }).await.expect("xy on");
+        assert!(state().await.math.enabled && fft().await.enabled && xy().await.enabled);
         api::set_work_mode(WorkMode::Logic).await.unwrap();
         let f = state().await;
         assert!(!f.math.available && !f.math.enabled, "{f:?}");
         assert!(!f.fft.available && !f.fft.enabled, "{f:?}");
+        assert!(!f.xy.available && !f.xy.enabled, "{f:?}");
         assert_eq!(columns(), None);
         assert_eq!(spectrum(), None);
+        assert_eq!(xy_points(100), None);
+        expect_xy_rejected(XyPatch { enabled: Some(true), ..xy_patch() }, PxErrorCode::InvalidState).await;
         expect_rejected(MathPatch { enabled: Some(true), ..patch() }, PxErrorCode::InvalidState).await;
         expect_fft_rejected(FftPatch { enabled: Some(true), ..fft_patch() }, PxErrorCode::InvalidState).await;
     });
