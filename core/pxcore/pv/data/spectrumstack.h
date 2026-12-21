@@ -24,7 +24,10 @@
 
 #include "signaldata.h"
 
+#include <atomic>
 #include <list>
+#include <mutex>
+#include <vector>
 
 #include <boost/optional.hpp> 
   
@@ -42,6 +45,34 @@ class DsoSignal;
 }
 
 namespace data {
+
+/** The FFT window `type` (0 Rectangle, 1 Hann, 2 Hamming, 3 Blackman,
+ *  4 Flat_top) at sample `i` of `n`. */
+double fft_window(uint64_t i, uint64_t n, int type);
+
+/** Full-scale magnitude of the linear Y axis, in volts: the channel's volts
+ *  per division (in mV, times its probe factor) over `hdivs` divisions, as an
+ *  amplitude (PXTOOL's `vdiv * HDIVS * factor / 2000`). */
+double fft_vmax(double vdiv_mv, double factor, int hdivs);
+
+/** A magnitude in dBV; at or below the axis floor `vmin_db` it is the floor. */
+double fft_to_db(double mag, double vmin_db);
+
+/** The lowest and highest bin magnitude of one display column; NaN for
+ *  both where the column covers no bin. */
+struct SpectrumColumn
+{
+    double min;
+    double max;
+};
+
+/** Reduces `bins` to `columns` display columns. Column c covers the bins from
+ *  `first_bin + c * bins_per_col` up to the next column's start: with a bin or
+ *  more per column every bin belongs to one column, with less a column shows
+ *  the bin it is in. Bin 0 (DC) is skipped when `dc_ignored`. */
+std::vector<SpectrumColumn> reduce_columns(const std::vector<double> &bins, double first_bin,
+                                           double bins_per_col, uint32_t columns, bool dc_ignored);
+
 
 class DsoSnapshot;
 
@@ -82,6 +113,14 @@ public:
     void calc_fft();
 
     double window(uint64_t i, int type); 
+    /** True once a spectrum has been calculated and is still valid. */
+    bool has_spectrum() const { return _spectrum_state == Stopped; }
+    /**
+     * Copies bins [first, first + count) (cut to the spectrum) into `out`.
+     * False when the spectrum is being calculated or changed (nothing is
+     * waited for) or there is none yet.
+     */
+    bool read_bins(uint64_t first, uint64_t count, std::vector<double> &out);
 
 private:
     pv::SigSession *_session;
@@ -91,7 +130,8 @@ private:
     int _windows_index;
     bool _dc_ignore;
     int _sample_interval;
-    spectrum_state _spectrum_state;
+    std::atomic<spectrum_state> _spectrum_state;
+    std::mutex _fft_mutex;
 
     fftw_plan _fft_plan;
     std::vector<double> _xn;

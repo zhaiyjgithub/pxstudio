@@ -632,11 +632,113 @@ impl From<ffi::MathStateRaw> for MathState {
         }
     }
 }
-/// The FFT spectrum (filled in with its own accessors).
+/// The window the FFT applies to the samples.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum)]
+pub enum FftWindow {
+    #[default]
+    Rectangle,
+    Hann,
+    Hamming,
+    Blackman,
+    FlatTop,
+}
+impl FftWindow {
+    fn from_raw(value: i32) -> Self {
+        match value {
+            1 => FftWindow::Hann,
+            2 => FftWindow::Hamming,
+            3 => FftWindow::Blackman,
+            4 => FftWindow::FlatTop,
+            _ => FftWindow::Rectangle,
+        }
+    }
+    fn raw(self) -> i32 {
+        match self {
+            FftWindow::Rectangle => 0,
+            FftWindow::Hann => 1,
+            FftWindow::Hamming => 2,
+            FftWindow::Blackman => 3,
+            FftWindow::FlatTop => 4,
+        }
+    }
+}
+/// The spectrum's vertical axis.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum)]
+pub enum FftYMode {
+    /// Volts (RMS), 0 to full scale.
+    #[default]
+    Linear,
+    /// dBV (RMS) over `dbvRange` below full scale.
+    Dbv,
+}
+impl FftYMode {
+    fn from_raw(value: i32) -> Self {
+        if value == 1 { FftYMode::Dbv } else { FftYMode::Linear }
+    }
+    fn raw(self) -> i32 {
+        match self {
+            FftYMode::Linear => 0,
+            FftYMode::Dbv => 1,
+        }
+    }
+}
+/// The FFT spectrum of one oscilloscope channel, drawn by the waveform view
+/// with `view: "spectrum"`.
 #[derive(Debug, Clone, Default, PartialEq, JsObject)]
 pub struct FftState {
+    /// Oscilloscope mode with an enabled channel. `setFft` rejects with
+    /// `invalidState` otherwise.
     pub available: bool,
     pub enabled: bool,
+    /// The channel the options belong to: the enabled one, else the first
+    /// enabled channel. One source runs at a time.
+    pub source: i32,
+    /// The channels a source can be: the enabled oscilloscope channels.
+    pub sources: Vec<i32>,
+    /// Samples per transform, one of `lengths`.
+    pub length: f64,
+    pub lengths: Vec<f64>,
+    /// Every n-th sample is used, one of `intervals` (they depend on `length`).
+    pub interval: f64,
+    pub intervals: Vec<f64>,
+    pub window: FftWindow,
+    /// Leave the DC bin out of the picture.
+    pub dc_ignored: bool,
+    pub y_mode: FftYMode,
+    /// Decibels shown below full scale in `Dbv` mode, one of `dbvRanges`.
+    pub dbv_range: f64,
+    pub dbv_ranges: Vec<f64>,
+    /// The visible fraction of the spectrum, 0 to 1 (1: all of it).
+    pub scale: f64,
+    /// The visible part's left edge, 0 to `1 - scale`.
+    pub offset: f64,
+    /// Frequency step of one bin in Hz.
+    pub bin_hz: f64,
+    /// The highest frequency in Hz (the right edge at `scale` 1).
+    pub nyquist_hz: f64,
+}
+impl From<ffi::FftStateRaw> for FftState {
+    fn from(f: ffi::FftStateRaw) -> Self {
+        Self {
+            available: f.available,
+            enabled: f.enabled,
+            source: f.source,
+            sources: f.sources,
+            length: f.length as f64,
+            lengths: f.lengths.iter().map(|v| *v as f64).collect(),
+            interval: f64::from(f.interval),
+            intervals: f.intervals.iter().map(|v| f64::from(*v)).collect(),
+            window: FftWindow::from_raw(f.window),
+            dc_ignored: f.dc_ignored,
+            y_mode: FftYMode::from_raw(f.y_mode),
+            dbv_range: f64::from(f.dbv_range),
+            dbv_ranges: f.dbv_ranges.iter().map(|v| f64::from(*v)).collect(),
+            scale: f.scale,
+            offset: f.offset,
+            bin_hz: f.bin_hz,
+            nyquist_hz: f.nyquist_hz,
+        }
+    }
 }
 /// The Lissajous (XY) plot (filled in with its own accessors).
 #[derive(Debug, Clone, Default, PartialEq, JsObject)]
@@ -653,7 +755,7 @@ pub struct FunctionState {
 }
 impl From<ffi::FunctionStateRaw> for FunctionState {
     fn from(f: ffi::FunctionStateRaw) -> Self {
-        Self { math: f.math.into(), fft: FftState::default(), xy: XyState::default() }
+        Self { math: f.math.into(), fft: f.fft.into(), xy: XyState::default() }
     }
 }
 /// Changes to the math channel; what is left out stays. Changing `op` or the
@@ -697,6 +799,56 @@ impl MathPatch {
             return Err(PxError::invalid(format!("`zero` must be from 0 to 1, got {z}")));
         }
         Ok(MathArgs { enabled: self.enabled, op: self.op.map(MathOp::raw), sources, vdiv, zero: self.zero })
+    }
+}
+/// Changes to the FFT; what is left out stays. Every value is checked against
+/// the lists in `FftState` before one is applied.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct FftPatch {
+    pub enabled: Option<bool>,
+    /// An enabled channel; the FFT moves to it (and turns the others off).
+    pub source: Option<i32>,
+    /// One of `lengths`.
+    pub length: Option<f64>,
+    /// One of `intervals` for the (new) length.
+    pub interval: Option<f64>,
+    pub window: Option<FftWindow>,
+    pub dc_ignored: Option<bool>,
+    pub y_mode: Option<FftYMode>,
+    /// One of `dbvRanges`.
+    pub dbv_range: Option<f64>,
+}
+/// A patch as the core takes it: a flag and a value per setting.
+pub(crate) struct FftArgs {
+    pub enabled: Option<bool>,
+    pub source: Option<i32>,
+    pub length: Option<u64>,
+    pub interval: Option<i32>,
+    pub window: Option<i32>,
+    pub dc_ignored: Option<bool>,
+    pub y_mode: Option<i32>,
+    pub dbv_range: Option<i32>,
+}
+/// A whole number from 0 up to `max`, or an `InvalidRequest` naming `what`.
+fn whole(what: &str, value: Option<f64>, max: f64) -> Result<Option<f64>, PxError> {
+    match value {
+        None => Ok(None),
+        Some(v) if v.is_finite() && v >= 0.0 && v.fract() == 0.0 && v <= max => Ok(Some(v)),
+        Some(v) => Err(PxError::invalid(format!("`{what}` must be a whole number, got {v}"))),
+    }
+}
+impl FftPatch {
+    pub(crate) fn to_args(&self) -> Result<FftArgs, PxError> {
+        Ok(FftArgs {
+            enabled: self.enabled,
+            source: self.source,
+            length: whole("length", self.length, MAX_SAMPLE)?.map(|v| v as u64),
+            interval: whole("interval", self.interval, f64::from(i32::MAX))?.map(|v| v as i32),
+            window: self.window.map(FftWindow::raw),
+            dc_ignored: self.dc_ignored,
+            y_mode: self.y_mode.map(FftYMode::raw),
+            dbv_range: whole("dbvRange", self.dbv_range, f64::from(i32::MAX))?.map(|v| v as i32),
+        })
     }
 }
 /// Changes to a trace; what is left out stays.

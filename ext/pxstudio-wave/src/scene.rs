@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use bytemuck::{Pod, Zeroable};
 
 use crate::{
-    props::{Color, Lane, LaneKind, Palette},
+    props::{Color, Lane, LaneKind, Palette, View},
     ruler,
     source::{RenderView, Source, column},
 };
@@ -27,6 +27,8 @@ pub struct Rect {
 pub enum Align {
     Left,
     Center,
+    /// `x` is the right edge.
+    Right,
 }
 
 /// A line of text.
@@ -72,12 +74,19 @@ pub struct Input<'a> {
     /// How far the lanes are scrolled up (points). Lanes draw below the
     /// ruler only; the cache keeps their unscrolled geometry.
     pub scroll_y: f32,
+    /// What the whole view draws; `lanes` are for [`View::Time`].
+    pub view_kind: View,
+    /// The spectrum's trace color (from the trace data); `None`: the
+    /// palette's foreground.
+    pub trace_color: Option<Color>,
 }
 
 /// A lane's last geometry, for frames when the core is busy.
 #[derive(Default)]
 pub struct LaneCache {
     lanes: HashMap<String, (Vec<Rect>, Vec<Label>)>,
+    /// The spectrum's last answer (and the columns it was for).
+    pub(crate) spectrum: Option<(u32, crate::source::SpectrumColumns)>,
 }
 
 /// Text size (points) of the ruler and annotations.
@@ -85,7 +94,7 @@ pub const TEXT_POINTS: f32 = 11.0;
 /// Most spans a decode lane asks for per frame.
 const MAX_SPANS: u32 = 4096;
 
-fn push(rects: &mut Vec<Rect>, x: f32, y: f32, w: f32, h: f32, color: Color) {
+pub(crate) fn push(rects: &mut Vec<Rect>, x: f32, y: f32, w: f32, h: f32, color: Color) {
     if w > 0.0 && h > 0.0 && color.0[3] > 0.0 {
         rects.push(Rect { rect: [x, y, w, h], color: color.0 });
     }
@@ -105,6 +114,12 @@ fn clip_rect(mut r: Rect, min: f32, max: f32) -> Option<Rect> {
 
 /// Builds the frame.
 pub fn build(input: &Input<'_>, source: &dyn Source, cache: &mut LaneCache) -> Scene {
+    match input.view_kind {
+        View::Time => {}
+        View::Spectrum => return crate::spectrum::build(input, source, cache),
+        // The XY plot is drawn by its own scene; until it exists the view is empty.
+        View::Xy => return Scene::default(),
+    }
     let mut scene = Scene::default();
     let s = input.scale.max(0.01);
     let (w, h) = (input.width as f32, input.height as f32);
@@ -507,6 +522,8 @@ mod tests {
             hover_x: None,
             ruler: 24.0,
             scroll_y,
+            view_kind: View::Time,
+            trace_color: None,
         };
         build(&input, &High, &mut LaneCache::default()).rects
     }

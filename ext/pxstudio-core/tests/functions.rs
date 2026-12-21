@@ -1,11 +1,11 @@
-//! The oscilloscope's math channel on the demo device: availability, the
-//! state round trip, every operation, rejections that change nothing, and
-//! the render query. One test, because the core is one per process.
+//! The oscilloscope's math channel and FFT on the demo device: availability,
+//! the state round trip, every operation, rejections that change nothing,
+//! and the render queries. One test, because the core is one per process.
 use futures_executor::block_on;
 use pxstudio_core::{
     api,
     error::PxErrorCode,
-    model::{FunctionState, MathOp, MathPatch, TracePatch, WorkMode},
+    model::{FftPatch, FftState, FftWindow, FftYMode, FunctionState, MathOp, MathPatch, TracePatch, WorkMode},
     render,
 };
 
@@ -44,6 +44,172 @@ async fn expect_rejected(p: MathPatch, code: PxErrorCode) {
 
 fn columns() -> Option<render::MathColumns> {
     off_core(|| query(|| render::math_columns(0.0, 1.0, 200)))
+}
+
+fn fft_patch() -> FftPatch {
+    FftPatch::default()
+}
+async fn fft() -> FftState {
+    state().await.fft
+}
+async fn expect_fft_rejected(p: FftPatch, code: PxErrorCode) {
+    let before = state().await;
+    let error = api::set_fft(p.clone()).await.unwrap_err();
+    assert_eq!(error.code, code, "{p:?}: {error:?}");
+    assert_eq!(state().await, before, "a rejected {p:?} changed the state");
+}
+fn spectrum() -> Option<render::SpectrumColumns> {
+    off_core(|| query(|| render::spectrum(300)))
+}
+fn close(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 1e-9 * a.abs().max(b.abs()).max(1.0)
+}
+
+/// The FFT section of the test: options, source switching, rejections, the
+/// spectrum and its zoom. Runs in oscilloscope mode with both channels on.
+async fn fft_section() {
+    api::start_capture(true).await.unwrap();
+    api::wait_for_capture(TIMEOUT).await.unwrap();
+    // ---- off, with PXTOOL's option lists ----
+    let f = fft().await;
+    assert!(f.available && !f.enabled, "{f:?}");
+    assert_eq!((f.source, f.sources.clone()), (0, vec![0, 1]));
+    assert!(f.lengths.len() >= 2 && f.lengths[0] == 1024.0, "{:?}", f.lengths);
+    assert!(f.lengths.windows(2).all(|w| w[1] == w[0] * 2.0), "{:?}", f.lengths);
+    assert_eq!(f.length, *f.lengths.last().unwrap(), "the dialog starts at the longest length");
+    assert_eq!(f.intervals[0], 1.0);
+    assert!(f.intervals.windows(2).all(|w| w[1] == w[0] * 2.0), "{:?}", f.intervals);
+    assert_eq!(f.interval, 1.0);
+    assert_eq!((f.window, f.dc_ignored, f.y_mode, f.dbv_range), (FftWindow::Rectangle, true, FftYMode::Linear, 100.0));
+    assert_eq!(f.dbv_ranges, vec![100.0, 120.0, 150.0, 200.0]);
+    assert_eq!((f.scale, f.offset), (1.0, 0.0));
+    assert!(f.bin_hz > 0.0 && close(f.nyquist_hz, f.bin_hz * f.length / 2.0), "{f:?}");
+    assert_eq!(spectrum(), None, "no spectrum while it is off");
+    // The view needs the FFT on, and so does a scale or offset change.
+    assert_eq!(api::fft_zoom(1.0, 0.5).await.unwrap_err().code, PxErrorCode::InvalidState);
+    assert_eq!(api::fft_pan(0.5).await.unwrap_err().code, PxErrorCode::InvalidState);
+    assert_eq!(api::fft_zoom_fit().await.unwrap_err().code, PxErrorCode::InvalidState);
+    api::set_fft(fft_patch()).await.expect("an empty patch");
+    assert_eq!(fft().await, f);
+    // ---- on, with a short transform so the demo's buffer is enough ----
+    let len = f.lengths[0];
+    api::set_fft(FftPatch { enabled: Some(true), length: Some(len), ..fft_patch() }).await.expect("fft on");
+    let on = fft().await;
+    assert!(on.enabled && on.length == len && on.source == 0, "{on:?}");
+    assert!(on.intervals.contains(&on.interval), "{:?}", on.intervals);
+    assert!(on.intervals.len() > f.intervals.len(), "a shorter length allows more intervals");
+    let sp = spectrum().expect("a spectrum of the stopped capture");
+    assert_eq!((sp.min.len(), sp.max.len()), (300, 300));
+    let peak = sp.max.iter().cloned().filter(|v| v.is_finite()).fold(0.0f32, f32::max);
+    assert!(peak > 0.0 && peak.is_finite(), "{peak}");
+    assert!(sp.min.iter().zip(&sp.max).all(|(a, b)| a.is_nan() && b.is_nan() || a <= b));
+    assert!(sp.vmax > 0.0 && sp.dc_ignored && sp.y_mode == 0);
+    assert!(close(sp.bin_hz, on.bin_hz) && close(sp.nyquist_hz, on.nyquist_hz), "{sp:?} {on:?}");
+    assert!(close(sp.nyquist_hz, sp.bin_hz * len / 2.0));
+    assert_eq!((sp.scale, sp.offset), (1.0, 0.0));
+    // ---- every option round trips ----
+    let all = FftPatch {
+        window: Some(FftWindow::Hann),
+        dc_ignored: Some(false),
+        y_mode: Some(FftYMode::Dbv),
+        dbv_range: Some(150.0),
+        interval: Some(2.0),
+        ..fft_patch()
+    };
+    api::set_fft(all).await.expect("every option");
+    let s = fft().await;
+    assert!(s.enabled && s.window == FftWindow::Hann && !s.dc_ignored, "{s:?}");
+    assert_eq!((s.y_mode, s.dbv_range, s.interval, s.length), (FftYMode::Dbv, 150.0, 2.0, len));
+    assert!(close(s.bin_hz, on.bin_hz / 2.0), "half the bin step at interval 2: {} {}", s.bin_hz, on.bin_hz);
+    let dbv = spectrum().expect("dbv spectrum");
+    assert_eq!((dbv.y_mode, dbv.dbv_range, dbv.dc_ignored), (1, 150, false));
+    for w in [FftWindow::Hamming, FftWindow::Blackman, FftWindow::FlatTop, FftWindow::Rectangle] {
+        api::set_fft(FftPatch { window: Some(w), ..fft_patch() }).await.unwrap();
+        assert_eq!(fft().await.window, w);
+        assert!(spectrum().is_some());
+    }
+    // A longer length keeps the interval when it still fits.
+    let longest = *f.lengths.last().unwrap();
+    api::set_fft(FftPatch { length: Some(longest), ..fft_patch() }).await.expect("the longest length");
+    let l = fft().await;
+    assert_eq!(l.length, longest);
+    assert!(l.intervals.contains(&l.interval), "{} in {:?}", l.interval, l.intervals);
+    api::set_fft(FftPatch { length: Some(len), interval: Some(1.0), ..fft_patch() }).await.unwrap();
+    // ---- one source at a time ----
+    api::set_fft(FftPatch { source: Some(1), ..fft_patch() }).await.expect("move to channel 1");
+    let moved = fft().await;
+    assert!(moved.enabled && moved.source == 1, "{moved:?}");
+    assert!(spectrum().is_some(), "the spectrum of channel 1");
+    api::set_fft(FftPatch { enabled: Some(false), ..fft_patch() }).await.expect("off");
+    assert!(!fft().await.enabled);
+    assert_eq!(spectrum(), None, "channel 0 was turned off when channel 1 came on");
+    api::set_fft(FftPatch { enabled: Some(true), source: Some(0), ..fft_patch() }).await.expect("back to channel 0");
+    assert!(fft().await.enabled && fft().await.source == 0);
+    // ---- rejections change nothing ----
+    let lengths = f.lengths.clone();
+    expect_fft_rejected(FftPatch { length: Some(1000.0), ..fft_patch() }, PxErrorCode::InvalidRequest).await;
+    expect_fft_rejected(FftPatch { length: Some(lengths.last().unwrap() * 2.0), ..fft_patch() }, PxErrorCode::InvalidRequest).await;
+    expect_fft_rejected(FftPatch { length: Some(1024.5), ..fft_patch() }, PxErrorCode::InvalidRequest).await;
+    expect_fft_rejected(FftPatch { length: Some(f64::NAN), ..fft_patch() }, PxErrorCode::InvalidRequest).await;
+    expect_fft_rejected(FftPatch { length: Some(-1024.0), ..fft_patch() }, PxErrorCode::InvalidRequest).await;
+    let current = fft().await;
+    let too_large = current.intervals.last().unwrap() * 2.0;
+    expect_fft_rejected(FftPatch { interval: Some(too_large), ..fft_patch() }, PxErrorCode::InvalidRequest).await;
+    expect_fft_rejected(FftPatch { interval: Some(3.0), ..fft_patch() }, PxErrorCode::InvalidRequest).await;
+    expect_fft_rejected(FftPatch { interval: Some(0.0), ..fft_patch() }, PxErrorCode::InvalidRequest).await;
+    expect_fft_rejected(FftPatch { interval: Some(f64::INFINITY), ..fft_patch() }, PxErrorCode::InvalidRequest).await;
+    // An interval that fits the old length but not the new one.
+    let long_max = *l.intervals.last().unwrap();
+    expect_fft_rejected(FftPatch { length: Some(longest), interval: Some(long_max * 2.0), ..fft_patch() }, PxErrorCode::InvalidRequest).await;
+    expect_fft_rejected(FftPatch { dbv_range: Some(130.0), ..fft_patch() }, PxErrorCode::InvalidRequest).await;
+    expect_fft_rejected(FftPatch { dbv_range: Some(-100.0), ..fft_patch() }, PxErrorCode::InvalidRequest).await;
+    expect_fft_rejected(FftPatch { source: Some(7), ..fft_patch() }, PxErrorCode::ChannelNotFound).await;
+    // One bad value stops the whole patch.
+    expect_fft_rejected(
+        FftPatch { window: Some(FftWindow::FlatTop), y_mode: Some(FftYMode::Dbv), dbv_range: Some(99.0), ..fft_patch() },
+        PxErrorCode::InvalidRequest,
+    )
+    .await;
+    // ---- zoom, pan and fit ----
+    api::fft_zoom_fit().await.unwrap();
+    api::fft_zoom(1.0, 0.5).await.expect("zoom in");
+    let z = fft().await;
+    assert!(close(z.scale, 2.0 / 3.0) && close(z.offset, 1.0 / 6.0), "{z:?}");
+    let sz = spectrum().unwrap();
+    assert!(close(sz.scale, z.scale) && close(sz.offset, z.offset));
+    assert!(close(sz.first_bin, len / 2.0 * z.offset) && close(sz.bins_per_column, len / 2.0 * z.scale / 300.0), "{sz:?}");
+    api::fft_zoom(100.0, 0.0).await.expect("zoom in to the limit");
+    let narrow = fft().await;
+    assert!(narrow.scale < 0.2 && narrow.scale >= 100.0 / len - 1e-12, "{narrow:?}");
+    assert!(narrow.offset >= 0.0 && narrow.offset <= 1.0 - narrow.scale + 1e-12);
+    api::fft_pan(1000.0).await.expect("pan right");
+    let right = fft().await;
+    assert!(close(right.offset, 1.0 - right.scale), "{right:?}");
+    api::fft_pan(-1000.0).await.expect("pan left");
+    assert_eq!(fft().await.offset, 0.0);
+    api::fft_pan(0.5).await.unwrap();
+    assert!(close(fft().await.offset, 0.5 * narrow.scale));
+    api::fft_zoom(-100.0, 0.5).await.expect("zoom out");
+    let out = fft().await;
+    assert_eq!((out.scale, out.offset), (1.0, 0.0));
+    api::fft_zoom(2.0, 0.5).await.unwrap();
+    api::fft_zoom_fit().await.expect("fit");
+    let fit = fft().await;
+    assert_eq!((fit.scale, fit.offset), (1.0, 0.0));
+    // ---- off clears the spectrum ----
+    api::set_fft(FftPatch { enabled: Some(false), ..fft_patch() }).await.expect("off");
+    assert!(!fft().await.enabled && fft().await.available);
+    assert_eq!(spectrum(), None);
+    // ---- a channel off ends the FFT ----
+    api::set_fft(FftPatch { enabled: Some(true), source: Some(1), ..fft_patch() }).await.expect("on, channel 1");
+    api::set_trace(1, TracePatch { enabled: Some(false), ..TracePatch::default() }).await.expect("channel 1 off");
+    let g = fft().await;
+    assert!(g.available && !g.enabled && g.sources == vec![0], "{g:?}");
+    expect_fft_rejected(FftPatch { source: Some(1), ..fft_patch() }, PxErrorCode::InvalidState).await;
+    api::set_trace(1, TracePatch { enabled: Some(true), ..TracePatch::default() }).await.expect("channel 1 on");
+    assert!(!fft().await.enabled, "the FFT stays off when the channel is back");
+    api::start_capture(true).await.unwrap();
+    api::wait_for_capture(TIMEOUT).await.unwrap();
 }
 
 #[test]
@@ -182,13 +348,19 @@ fn demo_dso_math() {
         let m = state().await.math;
         assert!(m.available && !m.enabled, "math stays off when the channel is back: {m:?}");
 
-        // ---- the mode ends math ----
+        // ---- the FFT ----
+        fft_section().await;
+        // ---- the mode ends math and the FFT ----
+        api::set_fft(FftPatch { enabled: Some(true), length: Some(1024.0), ..fft_patch() }).await.expect("fft on");
         api::set_math(MathPatch { enabled: Some(true), ..patch() }).await.expect("math on");
-        assert!(state().await.math.enabled);
+        assert!(state().await.math.enabled && fft().await.enabled);
         api::set_work_mode(WorkMode::Logic).await.unwrap();
         let f = state().await;
         assert!(!f.math.available && !f.math.enabled, "{f:?}");
+        assert!(!f.fft.available && !f.fft.enabled, "{f:?}");
         assert_eq!(columns(), None);
+        assert_eq!(spectrum(), None);
         expect_rejected(MathPatch { enabled: Some(true), ..patch() }, PxErrorCode::InvalidState).await;
+        expect_fft_rejected(FftPatch { enabled: Some(true), ..fft_patch() }, PxErrorCode::InvalidState).await;
     });
 }

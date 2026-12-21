@@ -1,7 +1,7 @@
 //! Where the renderer's data comes from: the core (`pxstudio_core::render`)
 //! in the app, a synthetic source in the pixel tests.
 
-pub use pxstudio_core::render::{AnalogColumns, AnnSpan, Busy, LogicColumns, MathColumns, RenderView, column};
+pub use pxstudio_core::render::{AnalogColumns, AnnSpan, Busy, LogicColumns, MathColumns, RenderView, SpectrumColumns, column};
 
 /// What a frame reads. Called on the render thread; every call returns at
 /// once (a busy core answers [`Busy`]).
@@ -21,6 +21,10 @@ pub trait Source: Send {
     }
     /// See [`pxstudio_core::render::math_columns`]. No data by default.
     fn math_columns(&self, _start: f64, _spc: f64, _columns: u32) -> Result<Option<MathColumns>, Busy> {
+        Ok(None)
+    }
+    /// See [`pxstudio_core::render::spectrum`]. No data by default.
+    fn spectrum(&self, _columns: u32) -> Result<Option<SpectrumColumns>, Busy> {
         Ok(None)
     }
     /// See [`pxstudio_core::render::decode_spans`].
@@ -64,6 +68,9 @@ impl Source for CoreSource {
 
     fn math_columns(&self, start: f64, spc: f64, columns: u32) -> Result<Option<MathColumns>, Busy> {
         pxstudio_core::render::math_columns(start, spc, columns)
+    }
+    fn spectrum(&self, columns: u32) -> Result<Option<SpectrumColumns>, Busy> {
+        pxstudio_core::render::spectrum(columns)
     }
     fn decode_spans(
         &self,

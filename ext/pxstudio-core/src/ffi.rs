@@ -202,10 +202,40 @@ pub mod ffi {
         /// The zero line from the bottom of the lane, 0 to 1.
         zero: f64,
     }
+    /// The FFT spectrum of one oscilloscope channel.
+    #[derive(Debug, Clone)]
+    struct FftStateRaw {
+        /// Oscilloscope mode with an enabled channel (and a sample limit the
+        /// FFT lengths fit in).
+        available: bool,
+        enabled: bool,
+        /// The channel the options belong to (the enabled one).
+        source: i32,
+        /// The enabled oscilloscope channels' indexes.
+        sources: Vec<i32>,
+        length: u64,
+        lengths: Vec<u64>,
+        interval: i32,
+        intervals: Vec<i32>,
+        /// 0 Rectangle, 1 Hann, 2 Hamming, 3 Blackman, 4 Flat_top.
+        window: i32,
+        dc_ignored: bool,
+        /// 0 Linear RMS, 1 DBV RMS.
+        y_mode: i32,
+        dbv_range: i32,
+        dbv_ranges: Vec<i32>,
+        /// The visible fraction of the spectrum and its left edge, 0 to 1.
+        scale: f64,
+        offset: f64,
+        /// Frequency step of one bin and the highest frequency, in Hz.
+        bin_hz: f64,
+        nyquist_hz: f64,
+    }
     /// The functions of oscilloscope mode (`functions_state`).
     #[derive(Debug, Clone)]
     struct FunctionStateRaw {
         math: MathStateRaw,
+        fft: FftStateRaw,
     }
     /// One automatic measurement of an oscilloscope channel.
     #[derive(Debug, Clone)]
@@ -436,6 +466,27 @@ pub mod ffi {
         min: Vec<f32>,
         max: Vec<f32>,
     }
+    /// The spectrum per column (a render query): the lowest and highest bin
+    /// magnitude in each (volts, linear), NaN where a column has no bin.
+    #[derive(Debug, Clone)]
+    struct SpectrumRaw {
+        /// 0 ok, 1 busy, 2 no data.
+        status: i32,
+        min: Vec<f32>,
+        max: Vec<f32>,
+        /// Full scale of the linear axis, in volts.
+        vmax: f64,
+        y_mode: i32,
+        dbv_range: i32,
+        nyquist_hz: f64,
+        bin_hz: f64,
+        offset: f64,
+        scale: f64,
+        dc_ignored: bool,
+        /// The first visible bin (fractional) and the bins one column spans.
+        first_bin: f64,
+        bins_per_column: f64,
+    }
     /// An annotation, or a run of annotations narrower than a column.
     #[derive(Debug, Clone)]
     struct AnnSpanRaw {
@@ -624,6 +675,28 @@ pub mod ffi {
             has_zero: bool,
             zero: f64,
         ) -> Result<()>;
+        #[allow(clippy::too_many_arguments)]
+        fn set_fft(
+            has_enabled: bool,
+            enabled: bool,
+            has_source: bool,
+            source: i32,
+            has_length: bool,
+            length: u64,
+            has_interval: bool,
+            interval: i32,
+            has_window: bool,
+            window: i32,
+            has_dc: bool,
+            dc_ignored: bool,
+            has_y_mode: bool,
+            y_mode: i32,
+            has_dbv: bool,
+            dbv_range: i32,
+        ) -> Result<()>;
+        fn fft_zoom(steps: f64, anchor: f64) -> Result<()>;
+        fn fft_pan(delta: f64) -> Result<()>;
+        fn fft_zoom_fit() -> Result<()>;
 
         // ---- view state ----
         fn view_state() -> ViewRaw;
@@ -700,6 +773,7 @@ pub mod ffi {
         fn render_logic_columns(channel: i32, start: f64, samples_per_column: f64, columns: u32) -> LogicColumnsRaw;
         fn render_analog_columns(channel: i32, start: f64, samples_per_column: f64, columns: u32) -> AnalogColumnsRaw;
         fn render_math_columns(start: f64, samples_per_column: f64, columns: u32) -> MathColumnsRaw;
+        fn render_spectrum(columns: u32) -> SpectrumRaw;
         fn render_decode_spans(
             instance_id: &str,
             row: i32,

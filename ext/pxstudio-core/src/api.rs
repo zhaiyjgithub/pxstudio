@@ -530,3 +530,40 @@ pub async fn set_math(patch: MathPatch) -> Result<(), PxError> {
     })
     .await
 }
+/// Changes the FFT.
+pub async fn set_fft(patch: FftPatch) -> Result<(), PxError> {
+    let a = patch.to_args()?;
+    core::try_call(move || {
+        cxx(ffi::set_fft(
+            a.enabled.is_some(),
+            a.enabled.unwrap_or(false),
+            a.source.is_some(),
+            a.source.unwrap_or(0),
+            a.length.is_some(),
+            a.length.unwrap_or(0),
+            a.interval.is_some(),
+            a.interval.unwrap_or(0),
+            a.window.is_some(),
+            a.window.unwrap_or(0),
+            a.dc_ignored.is_some(),
+            a.dc_ignored.unwrap_or(false),
+            a.y_mode.is_some(),
+            a.y_mode.unwrap_or(0),
+            a.dbv_range.is_some(),
+            a.dbv_range.unwrap_or(0),
+        ))
+    })
+    .await
+}
+/// Zooms the spectrum by `steps` around `anchor` (0 to 1 across the view).
+pub async fn fft_zoom(steps: f64, anchor: f64) -> Result<(), PxError> {
+    core::try_call(move || cxx(ffi::fft_zoom(steps, anchor))).await
+}
+/// Pans the spectrum by `delta` visible widths.
+pub async fn fft_pan(delta: f64) -> Result<(), PxError> {
+    core::try_call(move || cxx(ffi::fft_pan(delta))).await
+}
+/// Shows the whole spectrum.
+pub async fn fft_zoom_fit() -> Result<(), PxError> {
+    core::try_call(move || cxx(ffi::fft_zoom_fit())).await
+}

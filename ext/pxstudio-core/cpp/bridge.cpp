@@ -65,12 +65,14 @@
 #include "pv/data/analogsnapshot.h"
 #include "pv/data/dsosnapshot.h"
 #include "pv/data/mathstack.h"
+#include "pv/data/spectrumstack.h"
 #include "pv/data/formatcapability.h"
 #include "pv/model/decodetrace.h"
 #include "pv/model/analogsignal.h"
 #include "pv/model/dial.h"
 #include "pv/model/dsosignal.h"
 #include "pv/model/mathtrace.h"
+#include "pv/model/spectrumtrace.h"
 #include "pv/model/signal.h"
 #include "pv/model/viewstate.h"
 
@@ -1032,6 +1034,12 @@ void set_trace_enabled(int32_t index, bool enabled)
             math->set_enable(false);
             push(EventKind::FunctionsChanged);
         }
+        for (auto *fft : core().session->get_spectrum_traces()) {
+            if (fft->enabled() && fft->get_index() == index) {
+                fft->set_enable(false);
+                push(EventKind::FunctionsChanged);
+            }
+        }
     }
     // SigSession::OnMessage reloads the signal list.
     core().session->broadcast_msg(DSV_MSG_DEVICE_OPTIONS_UPDATED);
@@ -1258,6 +1266,121 @@ MathDial math_dial(pv::model::DsoSignal *a, pv::model::DsoSignal *b, int type)
     return out;
 }
 
+/* The FFT's options as the dialog of PXTOOL lists them. */
+constexpr int kFftWindows = 5;
+
+/* SR_CONF_MAX_DSO_SAMPLELIMITS / 2, or 0 when the device has none. */
+uint64_t fft_sample_limit()
+{
+    DeviceAgent *dev = core().session->get_device();
+    uint64_t limit = 0;
+    // Like PXTOOL's dialog: ask the device, whether or not it lists the key.
+    if (!dev->get_config_uint64(SR_CONF_MAX_DSO_SAMPLELIMITS, limit))
+        return 0;
+    return limit / 2;
+}
+
+std::vector<uint64_t> fft_lengths(uint64_t limit)
+{
+    std::vector<uint64_t> out;
+    for (uint64_t l : pv::model::SpectrumTrace::get_length_support()) {
+        if (l >= limit)
+            break;
+        out.push_back(l);
+    }
+    return out;
+}
+
+/* The intervals a length allows: powers of two up to limit / length. */
+std::vector<int32_t> fft_intervals(uint64_t limit, uint64_t length)
+{
+    std::vector<int32_t> out;
+    if (length == 0)
+        return out;
+    const uint64_t max = limit / length;
+    for (uint64_t i = 1; i <= max && i <= (1u << 30); i *= 2)
+        out.push_back(static_cast<int32_t>(i));
+    return out;
+}
+
+pv::model::SpectrumTrace *fft_trace(int32_t index)
+{
+    for (auto *t : core().session->get_spectrum_traces())
+        if (t && t->get_index() == index)
+            return t;
+    return nullptr;
+}
+
+pv::model::SpectrumTrace *fft_enabled_trace()
+{
+    for (auto *t : core().session->get_spectrum_traces())
+        if (t && t->enabled())
+            return t;
+    return nullptr;
+}
+
+/* The trace the FFT options belong to: the enabled one, else the first
+ * enabled oscilloscope channel's. */
+pv::model::SpectrumTrace *fft_current(const std::vector<pv::model::DsoSignal *> &dsos)
+{
+    if (auto *t = fft_enabled_trace())
+        return t;
+    for (auto *d : dsos)
+        if (auto *t = fft_trace(d->get_index()))
+            return t;
+    return nullptr;
+}
+
+void fft_defaults(FftStateRaw &f)
+{
+    f.available = false;
+    f.enabled = false;
+    f.source = -1;
+    f.length = 0;
+    f.interval = 1;
+    f.window = 0;
+    f.dc_ignored = true;
+    f.y_mode = 0;
+    f.dbv_range = 100;
+    f.scale = 1;
+    f.offset = 0;
+    f.bin_hz = 0;
+    f.nyquist_hz = 0;
+    for (int r : pv::model::SpectrumTrace::get_dbv_ranges())
+        f.dbv_ranges.push_back(r);
+}
+
+void fft_state(FftStateRaw &f, const std::vector<pv::model::DsoSignal *> &dsos)
+{
+    for (auto *d : dsos)
+        f.sources.push_back(d->get_index());
+    const uint64_t limit = fft_sample_limit();
+    const auto lengths = fft_lengths(limit);
+    for (uint64_t l : lengths)
+        f.lengths.push_back(l);
+    pv::model::SpectrumTrace *t = fft_current(dsos);
+    if (!t || lengths.empty())
+        return;
+    f.available = true;
+    pv::data::SpectrumStack *stack = t->get_spectrum_stack();
+    f.enabled = t->enabled();
+    f.source = t->get_index();
+    // A stack that was never set up has the length PXTOOL's dialog starts at.
+    f.length = stack->get_sample_num() ? stack->get_sample_num() : lengths.back();
+    for (int32_t i : fft_intervals(limit, f.length))
+        f.intervals.push_back(i);
+    f.interval = stack->get_sample_interval();
+    f.window = stack->get_windows_index();
+    f.dc_ignored = stack->dc_ignored();
+    f.y_mode = t->view_mode();
+    f.dbv_range = t->dbv_range();
+    f.scale = t->get_scale();
+    f.offset = t->get_offset();
+    const double rate = static_cast<double>(core().session->cur_snap_samplerate());
+    f.bin_hz = rate / (static_cast<double>(f.length) * f.interval);
+    f.nyquist_hz = f.bin_hz * static_cast<double>(f.length) / 2.0;
+}
+
 } // namespace
 
 FunctionStateRaw functions_state()
@@ -1274,9 +1397,11 @@ FunctionStateRaw functions_state()
     m.zero = 0.5;
     pv::SigSession *session = core().session.get();
     DeviceAgent *dev = session->get_device();
+    fft_defaults(r.fft);
     if (!dev->have_instance() || dev->get_work_mode() != DSO)
         return r;
     const auto dsos = enabled_dso();
+    fft_state(r.fft, dsos);
     for (auto *d : dsos)
         m.sources.push_back(d->get_index());
     m.available = dsos.size() >= 2;
@@ -1389,6 +1514,127 @@ void set_math(bool has_enabled, bool enabled, bool has_op, int32_t op, bool has_
     }
     if (has_zero)
         trace->set_zero_vrate(1.0 - zero);
+    push(EventKind::FunctionsChanged);
+}
+
+void set_fft(bool has_enabled, bool enabled, bool has_source, int32_t source, bool has_length, uint64_t length,
+             bool has_interval, int32_t interval, bool has_window, int32_t window, bool has_dc, bool dc_ignored,
+             bool has_y_mode, int32_t y_mode, bool has_dbv, int32_t dbv_range)
+{
+    pv::SigSession *session = core().session.get();
+    DeviceAgent *dev = session->get_device();
+    if (!dev->have_instance())
+        fail(ErrorCode::MissingDevice, "no device");
+    if (dev->get_work_mode() != DSO)
+        fail(ErrorCode::InvalidState, "the FFT applies in oscilloscope mode");
+    if (core().store && core().store->is_busy())
+        fail(ErrorCode::SessionBusy, "a save or export is running");
+    if (!(has_enabled || has_source || has_length || has_interval || has_window || has_dc || has_y_mode || has_dbv))
+        return;
+    const auto dsos = enabled_dso();
+    const uint64_t limit = fft_sample_limit();
+    const auto lengths = fft_lengths(limit);
+    pv::model::SpectrumTrace *cur = fft_current(dsos);
+    if (dsos.empty() || !cur || lengths.empty())
+        fail(ErrorCode::InvalidState, "the FFT needs an enabled oscilloscope channel");
+    // The state the patch leads to, every value checked before one is applied.
+    int32_t src = cur->get_index();
+    if (has_source) {
+        pv::model::DsoSignal *d = dso_by_index(source);
+        if (!d)
+            fail(ErrorCode::ChannelNotFound, "no oscilloscope channel has the index " + std::to_string(source));
+        if (!d->enabled())
+            fail(ErrorCode::InvalidState, "channel " + std::to_string(source) + " is off");
+        src = source;
+    }
+    pv::model::SpectrumTrace *target = fft_trace(src);
+    if (!target)
+        fail(ErrorCode::ChannelNotFound, "no oscilloscope channel has the index " + std::to_string(src));
+    pv::data::SpectrumStack *old = cur->get_spectrum_stack();
+    uint64_t len = old->get_sample_num() ? old->get_sample_num() : lengths.back();
+    if (has_length) {
+        if (std::find(lengths.begin(), lengths.end(), length) == lengths.end())
+            fail(ErrorCode::InvalidRequest, "the FFT has no such length");
+        len = length;
+    }
+    const auto intervals = fft_intervals(limit, len);
+    int32_t iv = old->get_sample_interval();
+    if (has_interval) {
+        if (std::find(intervals.begin(), intervals.end(), interval) == intervals.end())
+            fail(ErrorCode::InvalidRequest, "the FFT has no such sample interval for this length");
+        iv = interval;
+    } else {
+        // A longer length leaves fewer intervals: keep the largest that fits.
+        while (iv > 1 && std::find(intervals.begin(), intervals.end(), iv) == intervals.end())
+            iv /= 2;
+    }
+    int32_t win = old->get_windows_index();
+    if (has_window) {
+        if (window < 0 || window >= kFftWindows)
+            fail(ErrorCode::InvalidRequest, "the FFT has no such window");
+        win = window;
+    }
+    int32_t ymode = cur->view_mode();
+    if (has_y_mode) {
+        if (y_mode < 0 || y_mode > 1)
+            fail(ErrorCode::InvalidRequest, "the FFT has no such Y axis mode");
+        ymode = y_mode;
+    }
+    int32_t dbv = cur->dbv_range();
+    if (has_dbv) {
+        const auto ranges = pv::model::SpectrumTrace::get_dbv_ranges();
+        if (std::find(ranges.begin(), ranges.end(), dbv_range) == ranges.end())
+            fail(ErrorCode::InvalidRequest, "the FFT has no such dBV range");
+        dbv = dbv_range;
+    }
+    const bool dc = has_dc ? dc_ignored : old->dc_ignored();
+    const bool now_enabled = has_enabled ? enabled : cur->enabled();
+    // Apply (PXTOOL's accept()): one source at a time.
+    const bool moved = target != cur;
+    for (auto *t : session->get_spectrum_traces())
+        t->set_enable(false);
+    pv::data::SpectrumStack *stack = target->get_spectrum_stack();
+    stack->set_dc_ignore(dc);
+    stack->set_sample_num(len);
+    stack->set_sample_interval(iv);
+    stack->set_windows_index(win);
+    target->set_view_mode(static_cast<unsigned int>(ymode));
+    target->set_dbv_range(dbv);
+    if (moved)
+        target->init_zoom();
+    else
+        target->set_scale(target->get_scale());
+    target->set_enable(now_enabled);
+    session->spectrum_rebuild();
+    if (now_enabled && session->is_stopped_status())
+        stack->calc_fft();
+    push(EventKind::FunctionsChanged);
+}
+
+void fft_zoom(double steps, double anchor)
+{
+    pv::model::SpectrumTrace *t = fft_enabled_trace();
+    if (!t)
+        fail(ErrorCode::InvalidState, "the FFT is off");
+    t->zoom(steps, anchor);
+    push(EventKind::FunctionsChanged);
+}
+
+void fft_pan(double delta)
+{
+    pv::model::SpectrumTrace *t = fft_enabled_trace();
+    if (!t)
+        fail(ErrorCode::InvalidState, "the FFT is off");
+    t->pan(delta);
+    push(EventKind::FunctionsChanged);
+}
+
+void fft_zoom_fit()
+{
+    pv::model::SpectrumTrace *t = fft_enabled_trace();
+    if (!t)
+        fail(ErrorCode::InvalidState, "the FFT is off");
+    t->init_zoom();
     push(EventKind::FunctionsChanged);
 }
 
@@ -3399,6 +3645,80 @@ MathColumnsRaw render_math_columns(double start, double spc, uint32_t columns)
             continue;
         r.min[c] = static_cast<float>(zero + lo * scale);
         r.max[c] = static_cast<float>(zero + hi * scale);
+    }
+    r.status = RENDER_OK;
+    return r;
+}
+
+SpectrumRaw render_spectrum(uint32_t columns)
+{
+    SpectrumRaw r;
+    r.status = RENDER_BUSY;
+    r.vmax = 0;
+    r.y_mode = 0;
+    r.dbv_range = 100;
+    r.nyquist_hz = 0;
+    r.bin_hz = 0;
+    r.offset = 0;
+    r.scale = 1;
+    r.dc_ignored = true;
+    r.first_bin = 0;
+    r.bins_per_column = 0;
+    if (columns == 0 || columns > 65535) {
+        r.status = RENDER_NO_DATA;
+        return r;
+    }
+    RenderGuard guard;
+    if (!guard.ok())
+        return r;
+    pv::SigSession *s = g_core->session.get();
+    std::shared_lock<std::shared_mutex> view(s->view_data_lock());
+    r.status = RENDER_NO_DATA;
+    pv::model::SpectrumTrace *t = nullptr;
+    for (auto *c : s->get_spectrum_traces())
+        if (c && c->enabled())
+            t = c;
+    if (!t)
+        return r;
+    pv::data::SpectrumStack *stack = t->get_spectrum_stack();
+    const uint64_t n = stack->get_sample_num();
+    if (n < 2 || !stack->has_spectrum())
+        return r;
+    std::vector<double> bins;
+    if (!stack->read_bins(0, n / 2 + 1, bins)) {
+        r.status = RENDER_BUSY;
+        return r;
+    }
+    if (bins.empty())
+        return r;
+    double vdiv = 0, factor = 0;
+    for (auto *sig : s->get_signals()) {
+        if (sig && sig->get_index() == t->get_index())
+            if (auto *dso = as_dso(sig)) {
+                vdiv = static_cast<double>(dso->get_vDialValue());
+                factor = static_cast<double>(dso->get_factor());
+            }
+    }
+    const double full_size = static_cast<double>(n / 2);
+    const double view_off = full_size * t->get_offset();
+    const double view_size = full_size * t->get_scale();
+    const double rate = static_cast<double>(s->cur_snap_samplerate());
+    r.vmax = pv::data::fft_vmax(vdiv, factor, DS_CONF_DSO_HDIVS);
+    r.y_mode = t->view_mode();
+    r.dbv_range = t->dbv_range();
+    r.bin_hz = rate / (static_cast<double>(n) * stack->get_sample_interval());
+    r.nyquist_hz = r.bin_hz * static_cast<double>(n) / 2.0;
+    r.offset = t->get_offset();
+    r.scale = t->get_scale();
+    r.dc_ignored = stack->dc_ignored();
+    r.first_bin = view_off;
+    r.bins_per_column = view_size / columns;
+    const auto cols = pv::data::reduce_columns(bins, view_off, r.bins_per_column, columns, r.dc_ignored);
+    r.min.reserve(columns);
+    r.max.reserve(columns);
+    for (const auto &c : cols) {
+        r.min.push_back(static_cast<float>(c.min));
+        r.max.push_back(static_cast<float>(c.max));
     }
     r.status = RENDER_OK;
     return r;

@@ -64,6 +64,7 @@ struct DataInfoRaw;
 struct LogicColumnsRaw;
 struct AnalogColumnsRaw;
 struct MathColumnsRaw;
+struct SpectrumRaw;
 struct AnnSpansRaw;
 struct TriggerStageRaw;
 struct LogicTriggerRaw;
@@ -116,6 +117,12 @@ rust::Vec<DsoMeasurementRaw> dso_measurements();
 FunctionStateRaw functions_state();
 void set_math(bool has_enabled, bool enabled, bool has_op, int32_t op, bool has_sources, int32_t source1,
               int32_t source2, bool has_vdiv, uint64_t vdiv, bool has_zero, double zero);
+void set_fft(bool has_enabled, bool enabled, bool has_source, int32_t source, bool has_length, uint64_t length,
+             bool has_interval, int32_t interval, bool has_window, int32_t window, bool has_dc, bool dc_ignored,
+             bool has_y_mode, int32_t y_mode, bool has_dbv, int32_t dbv_range);
+void fft_zoom(double steps, double anchor);
+void fft_pan(double delta);
+void fft_zoom_fit();
 
 // ---- view state ----
 ViewRaw view_state();
@@ -178,6 +185,7 @@ LogicColumnsRaw render_logic_columns(int32_t channel, double start, double sampl
 AnalogColumnsRaw render_analog_columns(int32_t channel, double start, double samples_per_column,
                                        uint32_t columns);
 MathColumnsRaw render_math_columns(double start, double samples_per_column, uint32_t columns);
+SpectrumRaw render_spectrum(uint32_t columns);
 AnnSpansRaw render_decode_spans(rust::Str instance_id, int32_t row, double start,
                                 double samples_per_column, uint32_t columns, uint32_t max_spans);
 

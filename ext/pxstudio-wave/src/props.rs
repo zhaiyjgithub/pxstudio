@@ -141,6 +141,28 @@ impl Palette {
     }
 }
 
+/// What the whole view draws (`view` prop).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum View {
+    /// Lanes on the time axis.
+    #[default]
+    Time,
+    /// The FFT spectrum on a frequency axis.
+    Spectrum,
+    /// The Lissajous plot of two channels.
+    Xy,
+}
+impl View {
+    /// From the prop's text: `"time"`, `"spectrum"` or `"xy"`; anything else
+    /// is the time view.
+    pub fn parse(value: Option<&JsonValue>) -> Self {
+        match value.and_then(JsonValue::as_str) {
+            Some("spectrum") => View::Spectrum,
+            Some("xy") => View::Xy,
+            _ => View::Time,
+        }
+    }
+}
 /// What a lane of the waveform shows.
 #[derive(Debug, Clone, PartialEq)]
 pub enum LaneKind {
@@ -228,6 +250,11 @@ mod tests {
         ]);
         let lanes = lanes_from_json(Some(&layout));
         assert_eq!(lanes.len(), 3);
+        assert_eq!(View::parse(Some(&serde_json::json!("spectrum"))), View::Spectrum);
+        assert_eq!(View::parse(Some(&serde_json::json!("xy"))), View::Xy);
+        assert_eq!(View::parse(Some(&serde_json::json!("time"))), View::Time);
+        assert_eq!(View::parse(Some(&serde_json::json!(3))), View::Time);
+        assert_eq!(View::parse(None), View::Time);
         assert_eq!(lanes[2].kind, LaneKind::Math);
         assert_eq!((lanes[2].y, lanes[2].height), (90.0, 40.0));
         assert_eq!(lanes[0].kind, LaneKind::Logic { channel: 3 });

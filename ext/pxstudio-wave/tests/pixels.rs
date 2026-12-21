@@ -12,7 +12,7 @@ use futures_executor::block_on;
 use nsh_gpu::{GpuContext, GpuFrame, GpuFrameParts, GpuRenderer, wgpu};
 use pxstudio_wave::{
     Waveform,
-    source::{AnalogColumns, AnnSpan, Busy, LogicColumns, MathColumns, RenderView, Source, column},
+    source::{AnalogColumns, AnnSpan, Busy, LogicColumns, MathColumns, RenderView, Source, SpectrumColumns, column},
 };
 use serde_json::json;
 
@@ -20,6 +20,7 @@ use serde_json::json;
 /// Annotations: `spans`, by decoder row.
 #[derive(Clone)]
 struct Fake {
+    spectrum: Arc<Mutex<Option<Spec>>>,
     view: Arc<Mutex<RenderView>>,
     half: Vec<u64>,
     samples: u64,
@@ -27,6 +28,17 @@ struct Fake {
     busy: Arc<AtomicBool>,
 }
 
+/// A synthetic spectrum: `base` everywhere, `peak` in the column a third in,
+/// and `floor` (a run of columns) at 1e-7. Full scale 1 V, 1024 bins up to 150 kHz.
+#[derive(Clone)]
+struct Spec {
+    y_mode: i32,
+    base: f32,
+    peak: f32,
+    floor: Option<(usize, usize)>,
+    scale: f64,
+    offset: f64,
+}
 impl Fake {
     fn level(&self, ch: usize, k: u64) -> bool {
         (k / self.half[ch]) % 2 == 1
@@ -101,6 +113,31 @@ impl Source for Fake {
         }
         Ok(Some(MathColumns { sample_count: self.samples, zero: 0.25, min, max }))
     }
+    fn spectrum(&self, columns: u32) -> Result<Option<SpectrumColumns>, Busy> {
+        if self.busy.load(Ordering::SeqCst) {
+            return Err(Busy);
+        }
+        let Some(spec) = self.spectrum.lock().unwrap().clone() else { return Ok(None) };
+        let mut v = vec![spec.base; columns as usize];
+        v[columns as usize / 3] = spec.peak;
+        if let Some((a, b)) = spec.floor {
+            v[a..=b].fill(1e-7);
+        }
+        Ok(Some(SpectrumColumns {
+            min: v.clone(),
+            max: v,
+            vmax: 1.0,
+            y_mode: spec.y_mode,
+            dbv_range: 100,
+            nyquist_hz: 150_000.0,
+            bin_hz: 150_000.0 / 1024.0,
+            scale: spec.scale,
+            offset: spec.offset,
+            dc_ignored: true,
+            first_bin: 1024.0 * spec.offset,
+            bins_per_column: 1024.0 * spec.scale / columns as f64,
+        }))
+    }
     fn decode_spans(&self, decoder: &str, _row: i32, _s: f64, _spc: f64, _c: u32, _m: u32) -> Result<Option<Vec<AnnSpan>>, Busy> {
         Ok((decoder == "uart").then(|| self.spans.clone()))
     }
@@ -111,6 +148,7 @@ impl Source for Fake {
 
 fn fake(width: f64, spp: f64) -> Fake {
     Fake {
+        spectrum: Arc::new(Mutex::new(None)),
         view: Arc::new(Mutex::new(RenderView {
             width,
             samples_per_point: spp,
@@ -443,4 +481,153 @@ fn a_busy_math_lane_keeps_its_last_geometry() {
     let third = render(&g, &mut r, 200, 100, 1.0);
     assert!(!r.animating());
     assert_eq!(first.data, third.data);
+}
+
+fn spectrum_renderer(g: &Gpu, spec: Spec) -> (Waveform, Arc<Mutex<Option<Spec>>>, Arc<AtomicBool>) {
+    let src = fake(300.0, 1.0);
+    *src.spectrum.lock().unwrap() = Some(spec);
+    let (shared, busy) = (src.spectrum.clone(), src.busy.clone());
+    let mut r = renderer(g, src, json!([]), 24.0);
+    r.set_prop("view", Some(&json!("spectrum")));
+    r.set_prop("traceColor", Some(&json!("#ff0000ff")));
+    (r, shared, busy)
+}
+fn linear() -> Spec {
+    Spec { y_mode: 0, base: 0.1, peak: 0.5, floor: None, scale: 1.0, offset: 0.0 }
+}
+/// Rows of column `x` drawn in `color`.
+fn rows(img: &Image, x: u32, color: [u8; 4]) -> Vec<u32> {
+    (0..img.data.len() as u32 / 4 / img.width).filter(|&y| img.at(x, y) == color).collect()
+}
+/// Pixels in the box that are text: not the background, a grid line or the trace.
+fn ink(img: &Image, x: std::ops::Range<u32>, y: std::ops::Range<u32>) -> usize {
+    let mut n = 0;
+    for yy in y {
+        for xx in x.clone() {
+            let p = img.at(xx, yy);
+            if p != BG && p != GRID && p != RED {
+                n += 1;
+            }
+        }
+    }
+    n
+}
+#[test]
+fn spectrum_bars_peak_at_the_linear_height() {
+    let g = gpu_or_skip!();
+    let (mut r, _, _) = spectrum_renderer(&g, linear());
+    let img = render(&g, &mut r, 300, 120, 1.0);
+    // Plot: rows 24..119 (95 rows above the last one): 0.1 is at 119 - 10 = 109,
+    // 0.5 at 119 - 48 = 71. The peak's column goes from its top down to where
+    // the neighbour joins; the flat columns are one pixel.
+    assert_eq!(rows(&img, 50, RED), vec![109]);
+    assert_eq!(rows(&img, 99, RED), vec![109]);
+    assert_eq!(rows(&img, 100, RED), (71..=109).collect::<Vec<_>>());
+    assert_eq!(rows(&img, 101, RED), (71..=109).collect::<Vec<_>>());
+    assert_eq!(rows(&img, 102, RED), vec![109]);
+    // Nothing above the peak.
+    assert!((24..71).all(|y| (0..300).all(|x| img.at(x, y) != RED)));
+}
+#[test]
+fn spectrum_dbv_maps_levels_and_clamps_at_the_floor() {
+    let g = gpu_or_skip!();
+    let spec = Spec { y_mode: 1, base: 0.01, peak: 0.1, floor: Some((150, 160)), ..linear() };
+    let (mut r, _, _) = spectrum_renderer(&g, spec);
+    let img = render(&g, &mut r, 300, 120, 1.0);
+    // Full scale 1 V is 0 dBV, the range 100: -40 dBV is 0.6 -> 119 - 57 = 62,
+    // -20 dBV is 0.8 -> 119 - 76 = 43; below -100 dBV the floor is the bottom row.
+    assert_eq!(rows(&img, 50, RED), vec![62]);
+    assert_eq!(rows(&img, 100, RED), (43..=62).collect::<Vec<_>>());
+    assert_eq!(rows(&img, 155, RED), vec![119]);
+    assert_eq!(rows(&img, 161, RED), (62..=119).collect::<Vec<_>>(), "the line climbs back from the floor");
+    // The ruler reads in dBV: its labels exist next to the divisions.
+    assert!(ink(&img, 230..294, 55..70) > 5, "a dBV label at the 0.6 division (y 62)");
+}
+#[test]
+fn spectrum_axes_ticks_and_labels() {
+    let g = gpu_or_skip!();
+    let (mut r, shared, _) = spectrum_renderer(&g, linear());
+    let img = render(&g, &mut r, 300, 120, 1.0);
+    // 150 kHz over 300 points is 500 Hz a point: major ticks every 50 kHz, at 0, 100, 200.
+    // (Right of x 250 the ruler's labels may blend to the grid color.)
+    let grid = |img: &Image, y| img.columns(y, GRID).into_iter().filter(|&x| x < 250).collect::<Vec<_>>();
+    assert_eq!(grid(&img, 60), vec![0, 100, 200]);
+    // Five divisions: grid rows at 0.2 .. 1.0 of the plot (119 - 19k).
+    for y in [100, 81, 62, 43, 24] {
+        assert_eq!(img.at(150, y), GRID, "grid row {y}");
+    }
+    // Labels: `0Hz` after the first tick, `50KHz` after the second, values by the ruler.
+    assert!(ink(&img, 3..30, 2..20) > 5, "0Hz");
+    assert!(ink(&img, 103..150, 2..20) > 10, "50KHz");
+    assert!(ink(&img, 240..294, 74..88) > 5, "a value at the 0.4 division");
+    // Delta frequency, bottom right.
+    assert!(ink(&img, 200..294, 100..118) > 10, "delta frequency");
+    // Zoomed to the middle half: 37.5 kHz to 112.5 kHz, ticks every 50 kHz at 50 and 250.
+    *shared.lock().unwrap() = Some(Spec { scale: 0.5, offset: 0.25, ..linear() });
+    let img = render(&g, &mut r, 300, 120, 1.0);
+    assert_eq!(grid(&img, 60), vec![50]);
+    assert_eq!(img.at(250, 72), GRID);
+    assert!(ink(&img, 53..100, 2..20) > 10, "50KHz at the first tick");
+}
+#[test]
+fn spectrum_hover_line_dot_and_readout() {
+    let g = gpu_or_skip!();
+    let (mut r, _, _) = spectrum_renderer(&g, linear());
+    let before = render(&g, &mut r, 300, 120, 1.0);
+    r.set_prop("hoverX", Some(&json!(100)));
+    let img = render(&g, &mut r, 300, 120, 1.0);
+    // The line through the plot (not the ruler), where the pointer is.
+    assert_ne!(img.at(100, 40), before.at(100, 40));
+    assert_eq!(img.at(100, 10), before.at(100, 10));
+    // The readout sits right of the peak, above it (rows 57..71).
+    assert!(ink(&img, 106..230, 55..72) > 20, "value@frequency");
+    assert_eq!(ink(&before, 106..230, 55..72), 0);
+    // Near the right edge it flips to the left of the pointer.
+    r.set_prop("hoverX", Some(&json!(290)));
+    let img = render(&g, &mut r, 300, 120, 1.0);
+    assert!(ink(&img, 150..284, 90..108) > 20, "the readout left of the pointer");
+}
+#[test]
+fn a_busy_spectrum_keeps_its_last_frame() {
+    let g = gpu_or_skip!();
+    let (mut r, _, busy) = spectrum_renderer(&g, linear());
+    let first = render(&g, &mut r, 300, 120, 1.0);
+    assert!(!r.animating());
+    busy.store(true, Ordering::SeqCst);
+    let second = render(&g, &mut r, 300, 120, 1.0);
+    assert!(r.animating(), "a busy frame asks for another");
+    assert_eq!(first.data, second.data);
+    busy.store(false, Ordering::SeqCst);
+    let third = render(&g, &mut r, 300, 120, 1.0);
+    assert!(!r.animating());
+    assert_eq!(first.data, third.data);
+}
+#[test]
+fn an_empty_spectrum_draws_only_the_background_and_the_time_view_is_unchanged() {
+    let g = gpu_or_skip!();
+    let (mut r, shared, _) = spectrum_renderer(&g, linear());
+    *shared.lock().unwrap() = None;
+    let img = render(&g, &mut r, 300, 120, 1.0);
+    assert!(img.data.chunks(4).all(|p| p == BG));
+    // Back to the time view: the time ruler's grid is there.
+    r.set_prop("view", Some(&json!("time")));
+    let img = render(&g, &mut r, 300, 120, 1.0);
+    assert_eq!(img.columns(100, GRID), vec![0, 100, 200]);
+}
+#[test]
+fn spectrum_hidpi_scale_2_geometry() {
+    let g = gpu_or_skip!();
+    let (mut r, _, _) = spectrum_renderer(&g, linear());
+    // 300 x 120 points at scale 2: the ruler is 48 px, a line 2 px, the plot 190 px
+    // above the last row pair: 0.1 -> 238 - 19 = 219, 0.5 -> 238 - 95 = 143.
+    let img = render(&g, &mut r, 600, 240, 2.0);
+    // 600 columns: the peak is in column 200, bars are two pixels wide.
+    assert_eq!(rows(&img, 200, RED), (143..=220).collect::<Vec<_>>());
+    assert_eq!(rows(&img, 201, RED), (143..=220).collect::<Vec<_>>());
+    assert_eq!(rows(&img, 100, RED), vec![219, 220]);
+    // Major ticks every 100 points = 200 px.
+    assert_eq!(img.columns(120, GRID).into_iter().filter(|&x| x < 500).collect::<Vec<_>>(), vec![0, 1, 200, 201, 400, 401]);
+    // The divisions: 0.2 at 238 - 38 = 200.
+    assert_eq!(img.at(300, 200), GRID);
+    assert_eq!(img.at(300, 201), GRID);
 }
