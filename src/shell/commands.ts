@@ -14,6 +14,7 @@ import { labelsOf } from "../features/files/names";
 import { settingsOf } from "../features/settings/settings";
 import type { Appearance } from "../store/prefs";
 import { addAtCentre, hasActiveCursor, jumpToStart, jumpToTrigger, navCursor, page, removeActive } from "../features/measure/cursors";
+import { listenForLaunch } from "./launch";
 import { sidebarSpecs } from "./panels";
 /** The addresses PXTOOL's Help menu opens (logobar.cpp); the Manual and Update pages follow the language. */
 export const helpLinks = {
@@ -122,6 +123,8 @@ export function createCommands(core: Core, shell: ShellActions): Record<string, 
   const files = filesOf(core);
   const settings = settingsOf(core);
   const about = aboutOf(core);
+  // The file named on the command line of this launch, and of later ones.
+  listenForLaunch(files);
   // The oscilloscope channel whose V/div dial the keys drive (PXTOOL's active dial).
   const dial = signal<number | null>(null);
   const dialConfig = () => {
