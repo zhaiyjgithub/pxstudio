@@ -27,6 +27,7 @@ add_executable(pxcore_unit_tests
     test_model.cpp
     test_functions.cpp
     test_decoder_id.cpp
+    test_annotation_format.cpp
     test_sampleconversion.cpp
     test_diskcachesettings.cpp
     test_formatcapability.cpp

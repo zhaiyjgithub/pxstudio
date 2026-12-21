@@ -41,6 +41,7 @@
 #include <vector>
 
 #include <QCoreApplication>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -61,6 +62,7 @@
 #include "pv/data/decoderstack.h"
 #include "pv/data/decode/annotation.h"
 #include "pv/data/decode/decoder.h"
+#include "pv/data/decode/decoderstatus.h"
 #include "pv/data/logicsnapshot.h"
 #include "pv/data/analogsnapshot.h"
 #include "pv/data/dsosnapshot.h"
@@ -163,6 +165,26 @@ public:
 };
 
 class SessionCallback;
+struct Slot;
+struct TriggerSlotState;
+
+/* The active session's parts, reached through the old `core().session->`
+ * spelling; activating another session re-points them. */
+template <typename T>
+struct ActiveRef {
+    T *ptr = nullptr;
+    T *operator->() const { return ptr; }
+    T *get() const { return ptr; }
+    T &operator*() const { return *ptr; }
+};
+
+/* The slot id events are for: callbacks on other threads compare against it. */
+std::atomic<int> g_active_id{-1};
+
+// Defined once Slot is: the callbacks reach their own session by id.
+pv::SigSession *slot_session(int id);
+void slot_message(int id, int msg);
+double step_timebase(int dir);
 
 class SessionDataGetter : public ISessionDataGetter
 {
@@ -173,9 +195,12 @@ public:
 struct Core
 {
     std::unique_ptr<QCoreApplication> app;
-    std::unique_ptr<pv::SigSession> session;
-    std::unique_ptr<SessionCallback> callback;
-    std::unique_ptr<pv::api::SessionService> service;
+    std::vector<std::unique_ptr<Slot>> tabs;
+    Slot *active = nullptr;
+    int next_slot_id = 0;
+    ActiveRef<pv::SigSession> session;
+    ActiveRef<SessionCallback> callback;
+    ActiveRef<pv::api::SessionService> service;
     std::unique_ptr<pv::StoreSession> store;
     SessionDataGetter data_getter;
     bool store_is_save = false;
@@ -183,6 +208,8 @@ struct Core
 };
 
 Core *g_core = nullptr;
+// The firmware folder (`<resources>/res`): shipped default profiles are there.
+std::string g_firmware_dir;
 int g_argc = 1;
 char g_arg0[] = "pxstudio-core";
 char *g_argv[] = {g_arg0, nullptr};
@@ -194,46 +221,32 @@ Core &core()
     return *g_core;
 }
 
-void handle_message(int msg)
-{
-    if (!g_core)
-        return;
-    pv::SigSession *session = g_core->session.get();
-    session->broadcast_msg(msg);
-
-    pv::model::ViewState *vs = session->view_state();
-    DeviceAgent *dev = session->get_device();
-    switch (msg) {
-    case DSV_MSG_START_COLLECT_WORK_PREV:
-        g_core->received_bytes = 0;
-        vs->capture_init();
-        break;
-    case DSV_MSG_CURRENT_DEVICE_CHANGED:
-    case DSV_MSG_DEVICE_MODE_CHANGED:
-        if (dev->have_instance() && dev->get_work_mode() == LOGIC && !dev->is_file())
-            vs->auto_set_max_scale();
-        break;
-    default:
-        break;
-    }
-    push(EventKind::CoreMessage, msg);
-}
-
 /* Session callbacks fire on libsigrok's and the decoders' threads as well
  * as on the core thread. They never touch NSH: they queue core-side work
  * (what the Qt MainWindow used to do) and push events to Rust. */
 class SessionCallback : public ISessionCallback, public IMessageSink
 {
 public:
+    explicit SessionCallback(int slot_id) : id(slot_id) {}
+
+    /* Events of a session in the background reach no one: the UI shows the
+     * active session only. */
+    bool live() const { return g_active_id.load() == id; }
+
     void session_error() override
     {
-        on_core([]() {
+        const int slot = id;
+        on_core([slot]() {
             if (!g_core)
                 return;
-            pv::SigSession *s = g_core->session.get();
+            pv::SigSession *s = slot_session(slot);
+            if (!s)
+                return;
             const int err = static_cast<int>(s->get_error());
             if (s->is_working())
                 s->stop_capture();
+            if (g_active_id.load() != slot)
+                return;
             push(EventKind::SessionError, err);
             const char *text = "The capture failed.";
             switch (err) {
@@ -248,35 +261,43 @@ public:
         });
     }
     void session_save() override {}
-    void data_updated() override { push(EventKind::DataUpdated); }
-    void update_capture() override { push(EventKind::DataUpdated); }
-    void cur_snap_samplerate_changed() override { push(EventKind::DataUpdated); }
-    void signals_changed() override { push(EventKind::SignalsChanged); }
+    void data_updated() override { if (live()) push(EventKind::DataUpdated); }
+    void update_capture() override { if (live()) push(EventKind::DataUpdated); }
+    void cur_snap_samplerate_changed() override { if (live()) push(EventKind::DataUpdated); }
+    void signals_changed() override { if (live()) push(EventKind::SignalsChanged); }
     void receive_trigger(quint64 pos) override
     {
-        on_core([pos]() {
-            if (g_core)
-                g_core->session->view_state()->set_trig_index(static_cast<int64_t>(pos));
+        const int slot = id;
+        on_core([slot, pos]() {
+            if (pv::SigSession *s = slot_session(slot))
+                s->view_state()->set_trig_index(static_cast<int64_t>(pos));
         });
+        if (!live())
+            return;
         push(EventKind::TriggerReceived, 0, pos);
     }
-    void frame_ended() override { push(EventKind::FrameEnded); }
-    void frame_began() override { push(EventKind::FrameBegan); }
+    void frame_ended() override { if (live()) push(EventKind::FrameEnded); }
+    void frame_began() override { if (live()) push(EventKind::FrameBegan); }
     void show_region(uint64_t start, uint64_t end, bool keep) override
     {
-        on_core([start, end, keep]() {
-            if (g_core)
-                g_core->session->view_state()->show_region(start, end, keep);
+        const int slot = id;
+        on_core([slot, start, end, keep]() {
+            if (pv::SigSession *s = slot_session(slot))
+                s->view_state()->show_region(start, end, keep);
         });
     }
-    void show_wait_trigger() override { push(EventKind::DataUpdated); }
+    void show_wait_trigger() override { if (live()) push(EventKind::DataUpdated); }
     void repeat_hold(int percent) override
     {
+        if (!live())
+            return;
         push(EventKind::RepeatHold, 0, percent < 0 ? 0 : static_cast<uint64_t>(percent));
     }
-    void decode_done() override { push(EventKind::DecodeDone); }
+    void decode_done() override { if (live()) push(EventKind::DecodeDone); }
     void receive_data_len(quint64 len) override
     {
+        if (!live())
+            return;
         if (g_core)
             g_core->received_bytes = len;
         push(EventKind::ReceivedLength, 0, len);
@@ -284,7 +305,8 @@ public:
     void receive_header() override {}
     void trigger_message(int msg) override
     {
-        on_core([msg]() { handle_message(msg); });
+        const int slot = id;
+        on_core([slot, msg]() { slot_message(slot, msg); });
     }
     void delay_prop_msg(QString text) override
     {
@@ -295,40 +317,132 @@ public:
     {
         push(EventKind::Message, level, 0, text.toStdString());
     }
+
+private:
+    int id;
 };
 
+/* One session of the app: PXTOOL's tab (MainWindow's SessionItem). The
+ * active one is what every `core().session` call reaches. A session in the
+ * background keeps its data, decoders and settings; its capture is stopped. */
+struct Slot
+{
+    int id = 0;
+    std::unique_ptr<pv::SigSession> session;
+    std::unique_ptr<SessionCallback> callback;
+    // Destroyed first: it listens to the session.
+    std::unique_ptr<pv::api::SessionService> service;
+    // The bridge-side trigger copy while the session is in the background.
+    std::shared_ptr<TriggerSlotState> trigger;
+};
+
+Slot *find_slot(int id)
+{
+    if (!g_core)
+        return nullptr;
+    for (auto &s : g_core->tabs)
+        if (s->id == id)
+            return s.get();
+    return nullptr;
+}
+
+pv::SigSession *slot_session(int id)
+{
+    Slot *s = find_slot(id);
+    return s ? s->session.get() : nullptr;
+}
+
+void slot_message(int id, int msg)
+{
+    Slot *slot = find_slot(id);
+    if (!slot)
+        return;
+    pv::SigSession *session = slot->session.get();
+    session->broadcast_msg(msg);
+
+    const bool live = slot == g_core->active;
+    pv::model::ViewState *vs = session->view_state();
+    DeviceAgent *dev = session->get_device();
+    switch (msg) {
+    case DSV_MSG_START_COLLECT_WORK_PREV:
+        if (live)
+            g_core->received_bytes = 0;
+        vs->capture_init();
+        break;
+    case DSV_MSG_CURRENT_DEVICE_CHANGED:
+    case DSV_MSG_DEVICE_MODE_CHANGED:
+        if (dev->have_instance() && dev->get_work_mode() == LOGIC && !dev->is_file())
+            vs->auto_set_max_scale();
+        break;
+    default:
+        break;
+    }
+    if (live)
+        push(EventKind::CoreMessage, msg);
+    else
+        push(EventKind::SessionsChanged);
+}
+
+pv::api::SessionService *new_service(pv::SigSession *session)
+{
+    return new pv::api::SessionService(session, session->get_device());
+}
+
+/* A new empty session: no device yet, never reused ids. */
+Slot *add_slot(Core &c)
+{
+    auto slot = std::make_unique<Slot>();
+    slot->id = c.next_slot_id++;
+    slot->callback.reset(new SessionCallback(slot->id));
+    slot->session.reset(new pv::SigSession());
+    slot->session->set_callback(slot->callback.get());
+    slot->session->set_message_sink(slot->callback.get());
+    slot->service.reset(new_service(slot->session.get()));
+
+    const int id = slot->id;
+    pv::model::ViewState *vs = slot->session->view_state();
+    vs->set_width(1000);
+    // The oscilloscope zooms by stepping the time per division.
+    vs->hori_knob = [](int dir) { return step_timebase(dir); };
+    // Every change, whoever makes it, reaches the renderer's mirror at once
+    // (core_view_published), then the pump through the event.
+    vs->on_changed = [id]() {
+        if (g_active_id.load() != id)
+            return;
+        core_view_published(view_state());
+        push(EventKind::ViewChanged);
+    };
+    Slot *raw = slot.get();
+    c.tabs.push_back(std::move(slot));
+    return raw;
+}
+
+/* Makes `slot` the one `core().session`, `.service` and `.callback` reach. */
+void point_at(Core &c, Slot *slot)
+{
+    c.active = slot;
+    c.session.ptr = slot->session.get();
+    c.callback.ptr = slot->callback.get();
+    c.service.ptr = slot->service.get();
+    g_active_id = slot->id;
+}
+
 // Defined in the trigger section below.
+void trigger_slot_save(Slot &slot);
+void trigger_slot_load(Slot &slot);
 QJsonObject trigger_to_json();
 bool trigger_from_json(const QJsonObject &session);
 void trigger_file_opened();
 void trigger_device_opened();
 
+// Defined in the session configuration section below.
+void gen_config_json(QJsonObject &root);
+
 bool SessionDataGetter::genSessionData(std::string &str)
 {
-    // The minimal session entry of a saved file. The full device/view
-    // configuration (MainWindow::gen_config_json in PXTOOL) has not moved
-    // into the core yet.
+    // The session entry of a saved file is the .dsc configuration.
     QJsonObject root;
-    root["Version"] = 3;
-    if (g_core) {
-        DeviceAgent *dev = g_core->session->get_device();
-        root["Device"] = dev->name();
-        root["DeviceMode"] = dev->get_work_mode();
-        QJsonArray channels;
-        for (auto *s : g_core->session->get_signals()) {
-            QJsonObject ch;
-            ch["index"] = s->get_index();
-            ch["name"] = s->get_name();
-            ch["enabled"] = s->enabled();
-            ch["colour"] = static_cast<qint64>(s->get_colour());
-            channels.append(ch);
-        }
-        root["Channels"] = channels;
-        // Our own object, not PXTOOL's UI-shaped "trigger" (see trigger_to_json).
-        const QJsonObject trigger = trigger_to_json();
-        if (!trigger.isEmpty())
-            root["pxstudioTrigger"] = trigger;
-    }
+    gen_config_json(root);
     str = QJsonDocument(root).toJson().toStdString();
     return true;
 }
@@ -567,15 +681,15 @@ void init_core(const CoreOptions &options)
     const std::string lib_dir(options.lib_dir);
     ds_set_user_data_dir(resource_dir.c_str());
 
-    c->callback.reset(new SessionCallback());
-    c->session.reset(new pv::SigSession());
-    c->session->set_callback(c->callback.get());
-    c->session->set_message_sink(c->callback.get());
+    Slot *first = add_slot(*c);
+    point_at(*c, first);
+    c->session->set_as_current();
     if (!c->session->init())
         fail(ErrorCode::InternalError, "libsigrok failed to initialise");
     // SigSession::init() points libsigrok at the app folder's res/; the
     // bridge knows where the resources really are.
     const std::string firmware_dir = resource_dir + "/res";
+    g_firmware_dir = firmware_dir;
     ds_set_firmware_resource_dir(firmware_dir.c_str());
 
     if (srd_init(lib_dir.c_str()) != SRD_OK)
@@ -583,23 +697,11 @@ void init_core(const CoreOptions &options)
     if (srd_decoder_load_all() != SRD_OK)
         fail(ErrorCode::InternalError, "the C decoder plugins failed to load");
 
-    pv::model::ViewState *vs = c->session->view_state();
-    vs->set_width(1000);
-    // The oscilloscope zooms by stepping the time per division.
-    vs->hori_knob = [](int dir) { return step_timebase(dir); };
-    // Every change, whoever makes it, reaches the renderer's mirror at once
-    // (core_view_published), then the pump through the event.
-    vs->on_changed = []() {
-        core_view_published(view_state());
-        push(EventKind::ViewChanged);
-    };
-
     g_core = c;
     if (!c->session->set_default_device()) {
         g_core = nullptr;
         fail(ErrorCode::MissingDevice, "no default device");
     }
-    c->service.reset(new pv::api::SessionService(c->session.get(), c->session->get_device()));
     core_view_published(view_state());
     g_ready = true;
 }
@@ -670,6 +772,14 @@ void open_device(rust::Str id)
         listed = listed || std::string(e.id) == text;
     if (!listed)
         fail(ErrorCode::MissingDevice, "no device has the id " + text);
+    // A device is open in one tab only; the demo runs in every tab.
+    for (auto &slot : core().tabs) {
+        if (slot.get() == core().active)
+            continue;
+        DeviceAgent *other = slot->session->get_device();
+        if (other->have_instance() && other->handle() == handle && !other->is_demo())
+            fail(ErrorCode::DeviceError, "the device is open in another tab");
+    }
     if (!core().session->set_device(handle))
         fail(ErrorCode::DeviceError, "the device could not be opened");
     trigger_device_opened();
@@ -721,6 +831,158 @@ rust::Vec<DecoderLoadRaw> open_file(rust::Str path)
     if (!core().session->start_capture(true))
         fail(ErrorCode::LoadFailed, "the file's data could not be read");
     return results;
+}
+
+// ===========================================================================
+// Sessions
+// ===========================================================================
+
+namespace {
+SessionRaw slot_raw(Slot &slot)
+{
+    SessionRaw r;
+    r.id = slot.id;
+    DeviceAgent *dev = slot.session->get_device();
+    const bool present = dev->have_instance();
+    const bool file = present && dev->is_file();
+    r.kind = rust::String(file ? "file" : "device");
+    const QString name = present ? dev->name() : QString();
+    r.device_name = rust::String(name.toStdString());
+    r.path = rust::String(file ? dev->path().toStdString() : std::string());
+    QString title = file ? QFileInfo(dev->path()).fileName() : name;
+    if (title.isEmpty())
+        title = name;
+    r.title = rust::String(title.toStdString());
+    r.active = &slot == core().active;
+    r.running = slot.session->is_working();
+    r.have_data = slot.session->have_view_data();
+    return r;
+}
+
+void refuse_when_storing()
+{
+    if (core().store && core().store->is_busy())
+        fail(ErrorCode::SessionBusy, "a save or export is running");
+}
+
+/* PXTOOL's switch_to_session: the outgoing session stops its capture and
+ * keeps its channel settings, the target takes libsigrok's one active
+ * device (a session in the background holds no device open). */
+void activate_slot(Slot *target)
+{
+    Core &c = core();
+    if (target == c.active)
+        return;
+    refuse_when_storing();
+    Slot *old = c.active;
+    if (old) {
+        if (old->session->is_working())
+            old->session->stop_capture();
+        old->session->save_channel_enabled_states();
+        trigger_slot_save(*old);
+    }
+    point_at(c, target);
+    pv::SigSession *session = target->session.get();
+    session->set_as_current();
+    DeviceAgent *dev = session->get_device();
+    if (dev->have_instance() && !dev->is_custom_device() && dev->handle() != NULL_HANDLE) {
+        struct ds_device_full_info info;
+        const bool held = ds_get_actived_device_info(&info) == SR_OK && info.handle == dev->handle();
+        if (!held && ds_active_device(dev->handle()) == SR_OK) {
+            // Opening a device recreates its channels: the signals follow.
+            dev->update();
+            session->restore_channel_enabled_states();
+            session->refresh_signal_probes();
+        }
+    }
+    trigger_slot_load(*target);
+    core_view_published(view_state());
+}
+
+/* Stops and destroys a session that is not the active one. A file's device
+ * stays in libsigrok's list, as after open_file: ds_remove_device cannot be
+ * trusted with it (the session driver's dev_destroy returns no value, so the
+ * removal can fail with the device freed and still listed). */
+void destroy_slot(Slot *slot)
+{
+    Core &c = core();
+    // Close() stops the decoders and the capture, and clears the global the
+    // library's callbacks use: the active session takes it back below.
+    slot->session->Close();
+    c.session->set_as_current();
+    for (auto it = c.tabs.begin(); it != c.tabs.end(); ++it) {
+        if (it->get() == slot) {
+            c.tabs.erase(it);
+            break;
+        }
+    }
+}
+} // namespace
+
+rust::Vec<SessionRaw> session_list()
+{
+    rust::Vec<SessionRaw> out;
+    for (auto &slot : core().tabs)
+        out.push_back(slot_raw(*slot));
+    return out;
+}
+
+SessionCreateRaw session_create(rust::Str path)
+{
+    Core &c = core();
+    refuse_when_storing();
+    if (c.session->is_working())
+        c.session->stop_capture();
+    Slot *previous = c.active;
+    Slot *slot = add_slot(c);
+    c.session->set_as_current();
+    SessionCreateRaw out;
+    out.id = slot->id;
+    try {
+        activate_slot(slot);
+        if (path.empty()) {
+            if (!slot->session->set_default_device())
+                fail(ErrorCode::MissingDevice, "no default device");
+        } else {
+            out.decoders = open_file(path);
+        }
+    } catch (...) {
+        if (c.active != previous)
+            activate_slot(previous);
+        destroy_slot(slot);
+        throw;
+    }
+    push(EventKind::SessionsChanged);
+    return out;
+}
+
+void session_activate(int32_t id)
+{
+    Slot *slot = find_slot(id);
+    if (!slot)
+        fail(ErrorCode::InvalidRequest, "no session has the id " + std::to_string(id));
+    activate_slot(slot);
+    push(EventKind::SessionsChanged);
+}
+
+void session_close(int32_t id)
+{
+    Core &c = core();
+    Slot *slot = find_slot(id);
+    if (!slot)
+        fail(ErrorCode::InvalidRequest, "no session has the id " + std::to_string(id));
+    if (c.tabs.size() <= 1)
+        fail(ErrorCode::InvalidRequest, "the last session cannot be closed");
+    refuse_when_storing();
+    if (slot == c.active) {
+        // The neighbour on the right, else the one on the left.
+        size_t at = 0;
+        while (c.tabs[at].get() != slot)
+            at++;
+        activate_slot(c.tabs[at + 1 < c.tabs.size() ? at + 1 : at - 1].get());
+    }
+    destroy_slot(slot);
+    push(EventKind::SessionsChanged);
 }
 
 // ===========================================================================
@@ -1911,6 +2173,12 @@ rust::Vec<DecoderDescRaw> available_decoders()
             ch.optional = c.is_optional;
             r.channels.push_back(std::move(ch));
         }
+        if (const srd_decoder *desc = srd_decoder_get_by_id(d.id.c_str())) {
+            for (const GSList *l = desc->inputs; l; l = l->next)
+                r.inputs.push_back(rust::String(static_cast<const char *>(l->data)));
+            for (const GSList *l = desc->outputs; l; l = l->next)
+                r.outputs.push_back(rust::String(static_cast<const char *>(l->data)));
+        }
         auto opts = core().service->get_decoder_options(d.id);
         r.options_json = rust::String(opts.ok() ? opts.value().dump() : std::string("{}"));
         out.push_back(std::move(r));
@@ -1918,12 +2186,151 @@ rust::Vec<DecoderDescRaw> available_decoders()
     return out;
 }
 
+namespace {
+
+/* DecoderDataFormat's values (dsvdef.h) by number. */
+const char *const kFormatNames[5] = {"hex", "dec", "oct", "bin", "ascii"};
+
+/* An option's value from its text, typed as the decoder declares it (as
+ * SessionService does for a decoder's own options). */
+GVariant *option_variant(const srd_decoder_option *opt, const std::string &text)
+{
+    if (opt->values) {
+        bool known = false;
+        for (const GSList *v = opt->values; v; v = v->next) {
+            auto *value = static_cast<GVariant *>(v->data);
+            if (!value)
+                continue;
+            gchar *printed = g_variant_print(value, false);
+            std::string shown = printed ? printed : "";
+            g_free(printed);
+            if (shown.size() >= 2 && shown.front() == '\'' && shown.back() == '\'')
+                shown = shown.substr(1, shown.size() - 2);
+            if (shown == text) {
+                known = true;
+                break;
+            }
+        }
+        if (!known)
+            fail(ErrorCode::InvalidRequest, "`" + text + "` is not a value of option " + opt->id);
+    }
+    try {
+        if (opt->def && g_variant_is_of_type(opt->def, G_VARIANT_TYPE("d")))
+            return g_variant_new_double(std::stod(text));
+        if (opt->def && g_variant_is_of_type(opt->def, G_VARIANT_TYPE("x")))
+            return g_variant_new_int64(std::stoll(text));
+        if (opt->def && g_variant_is_of_type(opt->def, G_VARIANT_TYPE("b")))
+            return g_variant_new_boolean(text == "True" || text == "1");
+    } catch (const std::exception &) {
+        fail(ErrorCode::InvalidRequest, "`" + text + "` does not fit option " + opt->id);
+    }
+    return g_variant_new_string(text.c_str());
+}
+
+/* Whether the annotation format changes any text: numeric annotations
+ * whose text has a `{$}` for the number (or is only the number). Most C
+ * decoders print the number into the text, so the format does not reach it.
+ * The table is read once the decoder is done with it. */
+bool annotation_format_matters(pv::data::DecoderStack *stack, DecoderStatus *status)
+{
+    if (!status || !status->m_bNumeric || stack->IsRunning())
+        return false;
+    for (int i = 0; i < status->m_resTable.GetCount(); i++) {
+        const AnnotationSourceItem *item = status->m_resTable.GetItem(i);
+        if (!item || !item->is_numeric)
+            continue;
+        if (item->src_lines.empty())
+            return true;
+        for (const QString &line : item->src_lines) {
+            if (line.contains("{$}") || line.contains("%s"))
+                return true;
+        }
+    }
+    return false;
+}
+
+/* Commits a changed stack and decodes the capture again over the same range
+ * (what update_decoder does after a change). */
+void redecode(pv::model::DecodeTrace *trace, int index)
+{
+    bool missing = false;
+    trace->decoder()->set_options_changed(true);
+    trace->apply_options(&missing);
+    pv::SigSession *s = core().session.get();
+    if (s->have_view_data() && !missing) {
+        trace->frame_ended();
+        trace->decoder()->set_capture_end_flag(true);
+        s->rst_decoder(index);
+    }
+}
+
+pv::model::DecodeTrace *require_decoder(const std::string &instance_id, int *index = nullptr)
+{
+    pv::model::DecodeTrace *trace = nullptr;
+    const int i = find_decoder(instance_id, &trace);
+    if (i < 0)
+        fail(ErrorCode::DecoderNotFound, "no decoder has the id " + instance_id);
+    if (index)
+        *index = i;
+    return trace;
+}
+
+/* Stacks decoder `id` on the decoder `parent`; the parent's instance id. */
+std::string add_stacked_decoder(const std::string &id, const std::map<std::string, std::string> &options,
+                                const std::string &parent)
+{
+    int index = -1;
+    pv::model::DecodeTrace *trace = require_decoder(parent, &index);
+    srd_decoder *dec = srd_decoder_get_by_id(id.c_str());
+    if (!dec)
+        fail(ErrorCode::DecoderNotFound, "no decoder has the id " + id);
+    auto &stack = trace->decoder()->stack();
+    const srd_decoder *top = stack.back()->decoder();
+    bool accepts = false;
+    for (const GSList *i = dec->inputs; i && !accepts; i = i->next)
+        for (const GSList *o = top->outputs; o && !accepts; o = o->next)
+            accepts = std::strcmp(static_cast<const char *>(i->data), static_cast<const char *>(o->data)) == 0;
+    if (!accepts)
+        fail(ErrorCode::InvalidRequest, std::string(dec->name ? dec->name : id) + " does not read the output of " +
+                                            (top->name ? top->name : "the decoder"));
+    auto *sub = new pv::data::decode::Decoder(dec);
+    try {
+        for (auto &kv : options) {
+            const srd_decoder_option *found = nullptr;
+            for (const GSList *o = dec->options; o && !found; o = o->next) {
+                const auto *opt = static_cast<const srd_decoder_option *>(o->data);
+                if (opt && opt->id && kv.first == opt->id)
+                    found = opt;
+            }
+            if (!found)
+                fail(ErrorCode::InvalidRequest, id + " has no option " + kv.first);
+            sub->set_option(found->id, option_variant(found, kv.second));
+        }
+    } catch (...) {
+        delete sub;
+        throw;
+    }
+    trace->decoder()->stop_decode_work();
+    sub->set_decode_region(trace->decode_start(), trace->decode_end());
+    trace->decoder()->add_sub_decoder(sub);
+    redecode(trace, index);
+    return parent;
+}
+
+} // namespace
+
 rust::String add_decoder(rust::Str id, rust::Vec<KeyValue> options,
-                         rust::Vec<ChannelBinding> channels, rust::Str label)
+                         rust::Vec<ChannelBinding> channels, rust::Str label,
+                         rust::Str stack_on)
 {
     if (core().session->is_working())
         fail(ErrorCode::CaptureInProgress, "a capture is running");
     std::map<std::string, std::string> opts;
+    if (!stack_on.empty()) {
+        for (auto &kv : options)
+            opts[std::string(kv.key)] = std::string(kv.value);
+        return rust::String(add_stacked_decoder(std::string(id), opts, std::string(stack_on)));
+    }
     for (auto &kv : options)
         opts[std::string(kv.key)] = std::string(kv.value);
     std::map<std::string, int16_t> map;
@@ -1971,6 +2378,77 @@ void remove_decoder(rust::Str instance_id)
     check(core().service->remove_decoder(std::string(instance_id)));
 }
 
+void remove_stacked_decoder(rust::Str instance_id, uint32_t index)
+{
+    if (core().session->is_working())
+        fail(ErrorCode::CaptureInProgress, "a capture is running");
+    int slot = -1;
+    pv::model::DecodeTrace *trace = require_decoder(std::string(instance_id), &slot);
+    pv::data::DecoderStack *stack = trace->decoder();
+    // The layers above a removed one read its output, so they go with it.
+    if (static_cast<size_t>(index) + 1 >= stack->stack().size())
+        fail(ErrorCode::InvalidRequest, "the decoder has no stacked layer " + std::to_string(index));
+    stack->stop_decode_work();
+    std::vector<pv::data::decode::Decoder *> doomed;
+    size_t at = 0;
+    for (auto *d : stack->stack()) {
+        if (at++ > index)
+            doomed.push_back(d);
+    }
+    for (auto it = doomed.rbegin(); it != doomed.rend(); ++it)
+        stack->remove_sub_decoder(*it);
+    redecode(trace, slot);
+}
+
+void set_decode_range(rust::Str instance_id, bool has_range, uint64_t start, uint64_t end)
+{
+    pv::SigSession *s = core().session.get();
+    if (s->is_working())
+        fail(ErrorCode::CaptureInProgress, "a capture is running");
+    int slot = -1;
+    pv::model::DecodeTrace *trace = require_decoder(std::string(instance_id), &slot);
+    const uint64_t data = s->have_view_data() ? static_cast<uint64_t>(s->get_ring_sample_count()) : 0;
+    if (data == 0)
+        fail(ErrorCode::InvalidState, "there is no capture to decode");
+    const uint64_t last = data - 1;
+    if (has_range) {
+        if (start > end)
+            fail(ErrorCode::InvalidRequest, "the range starts after it ends");
+        if (end > last)
+            fail(ErrorCode::InvalidRequest, "the range ends after the data (last sample " + std::to_string(last) + ")");
+        if (end == 0)
+            fail(ErrorCode::InvalidRequest, "the range must end after the first sample");
+    } else {
+        // The whole capture, as DecodeTrace::frame_ended sets it.
+        start = 0;
+        end = s->cur_samplelimits() > 0 ? s->cur_samplelimits() - 1 : last;
+    }
+    trace->decoder()->stop_decode_work();
+    for (auto *dec : trace->decoder()->stack())
+        dec->set_decode_region(start, end);
+    // A cursor 2 of 0 means the whole capture to DecodeTrace::frame_ended.
+    trace->set_cursor_range(has_range ? start : 0, has_range ? end : 0);
+    redecode(trace, slot);
+}
+
+void set_annotation_format(rust::Str instance_id, rust::Str format)
+{
+    pv::model::DecodeTrace *trace = require_decoder(std::string(instance_id));
+    const std::string name(format);
+    int code = -1;
+    for (int i = 0; i < 5; i++) {
+        if (name == kFormatNames[i])
+            code = i;
+    }
+    if (code < 0)
+        fail(ErrorCode::InvalidRequest, "the format is hex, dec, oct, bin or ascii");
+    auto *status = static_cast<DecoderStatus *>(trace->decoder()->get_key_handel());
+    if (!status)
+        fail(ErrorCode::InternalError, "the decoder has no status");
+    status->m_format = code;
+    push(EventKind::DataUpdated);
+}
+
 rust::Vec<DecoderRaw> decoders()
 {
     rust::Vec<DecoderRaw> out;
@@ -1999,7 +2477,32 @@ rust::Vec<DecoderRaw> decoders()
                 }
             }
             r.options_json = rust::String(decoder_options_json(dec));
+            bool first = true;
+            for (auto *layer : stack->stack()) {
+                if (first) {
+                    first = false;
+                    continue;
+                }
+                StackedRaw st;
+                st.decoder_id = rust::String(layer->decoder()->id ? layer->decoder()->id : "");
+                st.name = rust::String(layer->decoder()->name ? layer->decoder()->name : "");
+                st.options_json = rust::String(decoder_options_json(layer));
+                r.stack.push_back(std::move(st));
+            }
         }
+        pv::SigSession *session = core().session.get();
+        const uint64_t held = session->have_view_data() ? static_cast<uint64_t>(session->get_ring_sample_count()) : 0;
+        const uint64_t samples = std::min<uint64_t>(session->cur_samplelimits(), held);
+        const uint64_t last = samples > 0 ? samples - 1 : 0;
+        const uint64_t from = trace->decode_start();
+        const uint64_t to = trace->decode_end();
+        r.has_range = session->have_view_data() && (from > 0 || (to > 0 && to < last));
+        r.range_start = r.has_range ? from : 0;
+        r.range_end = r.has_range ? to : 0;
+        auto *status = static_cast<DecoderStatus *>(stack->get_key_handel());
+        const int format = status ? status->m_format : 0;
+        r.format = rust::String(kFormatNames[format >= 0 && format < 5 ? format : 0]);
+        r.numeric = annotation_format_matters(stack, status);
         const int rows = stack->list_rows_size();
         for (int i = 0; i < rows; i++) {
             RowRaw row;
@@ -2015,7 +2518,83 @@ rust::Vec<DecoderRaw> decoders()
     return out;
 }
 
-AnnotationPageRaw annotations(rust::Str instance_id, int32_t row,
+namespace {
+
+AnnotationRaw annotation_raw(const pv::data::decode::Annotation &ann, int row)
+{
+    AnnotationRaw a;
+    a.row = row;
+    a.start = ann.start_sample();
+    a.end = ann.end_sample();
+    a.ann_class = ann.type();
+    for (auto &text : ann.annotations())
+        a.texts.push_back(rust::String(text.toStdString()));
+    return a;
+}
+
+/* A decoder's annotations of every row by start sample (ties by row, then
+ * by place in the row). Rows are in the order the decoder emitted them, which
+ * is not the order of their starts, so the order is made once and kept while
+ * the annotations are the same (the fingerprint). Core thread only. */
+struct TimeEntry {
+    uint64_t start, end, index;
+    uint16_t row;
+};
+
+struct TimeIndex {
+    std::string instance;
+    std::vector<uint64_t> print;
+    std::vector<TimeEntry> entries;
+};
+
+TimeIndex g_time_index;
+
+std::vector<uint64_t> time_print(pv::data::DecoderStack *stack)
+{
+    std::vector<uint64_t> print;
+    pv::data::decode::Annotation ann;
+    for (int r = 0; r < stack->list_rows_size(); r++) {
+        const uint64_t n = stack->list_annotation_size(static_cast<uint16_t>(r));
+        print.push_back(n);
+        for (uint64_t at : {uint64_t(0), n ? n - 1 : 0}) {
+            const bool ok = n && stack->list_annotation(&ann, static_cast<uint16_t>(r), at);
+            print.push_back(ok ? ann.start_sample() : 0);
+            print.push_back(ok ? ann.end_sample() : 0);
+        }
+    }
+    return print;
+}
+
+const std::vector<TimeEntry> &time_index(const std::string &instance, pv::data::DecoderStack *stack)
+{
+    std::vector<uint64_t> print = time_print(stack);
+    if (g_time_index.instance == instance && g_time_index.print == print && !stack->IsRunning())
+        return g_time_index.entries;
+    g_time_index.instance = instance;
+    g_time_index.print = print;
+    g_time_index.entries.clear();
+    pv::data::decode::Annotation ann;
+    for (int r = 0; r < stack->list_rows_size(); r++) {
+        const uint64_t n = stack->list_annotation_size(static_cast<uint16_t>(r));
+        for (uint64_t i = 0; i < n; i++) {
+            if (stack->list_annotation(&ann, static_cast<uint16_t>(r), i))
+                g_time_index.entries.push_back({ann.start_sample(), ann.end_sample(), i, static_cast<uint16_t>(r)});
+        }
+    }
+    std::sort(g_time_index.entries.begin(), g_time_index.entries.end(), [](const TimeEntry &a, const TimeEntry &b) {
+        if (a.start != b.start)
+            return a.start < b.start;
+        if (a.row != b.row)
+            return a.row < b.row;
+        return a.index < b.index;
+    });
+    if (stack->IsRunning())
+        g_time_index.instance.clear();
+    return g_time_index.entries;
+}
+} // namespace
+
+static AnnotationPageRaw annotations_by_row(rust::Str instance_id, int32_t row,
                               uint64_t start, uint64_t end,
                               uint64_t offset, uint32_t limit)
 {
@@ -2071,6 +2650,72 @@ AnnotationPageRaw annotations(rust::Str instance_id, int32_t row,
     return page;
 }
 
+AnnotationPageRaw annotations(rust::Str instance_id, int32_t row,
+                              uint64_t start, uint64_t end,
+                              uint64_t offset, uint32_t limit, bool time_order)
+{
+    if (!time_order)
+        return annotations_by_row(instance_id, row, start, end, offset, limit);
+    const std::string id(instance_id);
+    pv::data::DecoderStack *stack = require_decoder(id)->decoder();
+    if (row >= stack->list_rows_size())
+        fail(ErrorCode::InvalidRequest, "the decoder has no row " + std::to_string(row));
+    AnnotationPageRaw page;
+    page.total = 0;
+    pv::data::decode::Annotation ann;
+    for (const TimeEntry &e : time_index(id, stack)) {
+        if ((row >= 0 && e.row != row) || e.start > end || e.end < start)
+            continue;
+        if (page.total >= offset && page.items.size() < limit &&
+            stack->list_annotation(&ann, e.row, e.index))
+            page.items.push_back(annotation_raw(ann, e.row));
+        page.total++;
+    }
+    return page;
+}
+
+AnnotationSearchRaw search_annotations(rust::Str instance_id, rust::Str keyword,
+                                       int32_t row, bool case_sensitive, uint32_t limit)
+{
+    const std::string id(instance_id);
+    pv::data::DecoderStack *stack = require_decoder(id)->decoder();
+    if (keyword.empty())
+        fail(ErrorCode::InvalidRequest, "the keyword is empty");
+    if (row >= stack->list_rows_size())
+        fail(ErrorCode::InvalidRequest, "the decoder has no row " + std::to_string(row));
+    const QString needle = QString::fromUtf8(keyword.data(), static_cast<int>(keyword.size()));
+    const Qt::CaseSensitivity cs = case_sensitive ? Qt::CaseSensitive : Qt::CaseInsensitive;
+    AnnotationSearchRaw result;
+    result.count = 0;
+    result.truncated = false;
+    pv::data::decode::Annotation ann;
+    const std::vector<TimeEntry> &entries = time_index(id, stack);
+    for (size_t at = 0; at < entries.size(); at++) {
+        const TimeEntry &e = entries[at];
+        if (row >= 0 && e.row != row)
+            continue;
+        if (!stack->list_annotation(&ann, e.row, e.index))
+            continue;
+        bool hit = false;
+        for (auto &text : ann.annotations()) {
+            if (text.contains(needle, cs)) {
+                hit = true;
+                break;
+            }
+        }
+        if (!hit)
+            continue;
+        if (result.items.size() >= limit) {
+            result.truncated = true;
+            break;
+        }
+        result.items.push_back(annotation_raw(ann, e.row));
+        // The list of one row is in row order, the list of every row by time.
+        result.positions.push_back(row >= 0 ? e.index : at);
+    }
+    result.count = result.items.size();
+    return result;
+}
 rust::Vec<DecoderLoadRaw> load_decoders(rust::Str json)
 {
     if (core().session->is_working())
@@ -3015,6 +3660,48 @@ bool trigger_from_json(const QJsonObject &session)
     return ok;
 }
 
+/* The trigger the bridge keeps for a session that is in the background. */
+struct TriggerSlotState {
+    LogicTriggerRaw logic;
+    bool logic_ready = false;
+    DsoCache dso;
+    bool from_file = false;
+};
+
+void trigger_slot_save(Slot &slot)
+{
+    auto state = std::make_shared<TriggerSlotState>();
+    state->logic = g_logic;
+    state->logic_ready = g_logic_ready;
+    state->dso = g_dso;
+    state->from_file = g_trigger_from_file;
+    slot.trigger = std::move(state);
+}
+
+/* The session became the active one: its trigger replaces the bridge's copy,
+ * and a live logic device gets it back in libsigrok's global. */
+void trigger_slot_load(Slot &slot)
+{
+    TriggerSlotState state;
+    if (slot.trigger)
+        state = *slot.trigger;
+    g_logic = state.logic;
+    g_logic_ready = state.logic_ready;
+    g_dso = state.dso;
+    g_trigger_from_file = state.from_file;
+    ds_trigger_reset();
+    ds_trigger_set_pos(1);
+    DeviceAgent *dev = core().session->get_device();
+    if (g_logic_ready && dev->have_instance() && dev->get_work_mode() == LOGIC && !dev->is_file()) {
+        try {
+            apply_logic_trigger(g_logic, logic_channel_count());
+        } catch (const std::exception &) {
+            // The stored trigger does not fit the device any more: the defaults.
+            g_logic_ready = false;
+        }
+    }
+}
+
 /* Another device was opened: a trigger that came from a file goes. */
 void trigger_device_opened()
 {
@@ -3026,6 +3713,567 @@ void trigger_device_opened()
     push(EventKind::TriggerChanged);
 }
 } // namespace
+
+// ===========================================================================
+// Session configuration (.dsc), PXTOOL's gen_config_json / load_config_from_json
+// ===========================================================================
+namespace {
+const char *kDefaultColour = "default";
+
+QString colour_text(uint32_t rgba)
+{
+    if (rgba == 0)
+        return QString(kDefaultColour);
+    return QString("#%1").arg((rgba >> 8) & 0xffffff, 6, 16, QChar('0'));
+}
+
+/* "#rrggbb" or "#rrggbbaa"; anything else (PXTOOL's "default") is no colour. */
+bool colour_from_text(const QString &text, uint32_t &rgba)
+{
+    if (!text.startsWith('#') || (text.size() != 7 && text.size() != 9))
+        return false;
+    bool ok = false;
+    const uint32_t value = text.mid(1).toUInt(&ok, 16);
+    if (!ok)
+        return false;
+    rgba = text.size() == 7 ? ((value << 8) | 0xff) : value;
+    return true;
+}
+
+std::string error_text(const std::exception &e)
+{
+    const std::string s = e.what();
+    const size_t at = s.find('\x1f');
+    return at == std::string::npos ? s : s.substr(at + 1);
+}
+
+void skip(ConfigLoadRaw &r, const std::string &section, const std::string &reason)
+{
+    ConfigSkipRaw s;
+    s.section = rust::String(section);
+    s.reason = rust::String(reason);
+    r.skipped.push_back(std::move(s));
+}
+
+void applied(ConfigLoadRaw &r, const char *section)
+{
+    r.applied.push_back(rust::String(section));
+}
+
+/* The device's SR_CONF_DEVICE_SESSIONS keys. */
+std::vector<int> session_option_keys(DeviceAgent *dev)
+{
+    std::vector<int> keys;
+    GVariant *opts = dev->get_config_list(nullptr, SR_CONF_DEVICE_SESSIONS);
+    if (!opts)
+        return keys;
+    gsize n = 0;
+    const int32_t *list = static_cast<const int32_t *>(g_variant_get_fixed_array(opts, &n, sizeof(int32_t)));
+    for (gsize i = 0; i < n; i++)
+        keys.push_back(list[i]);
+    g_variant_unref(opts);
+    return keys;
+}
+
+/* What gen_config_json writes, with PXTOOL's keys. Channels come from the
+ * device (a disabled channel has no signal), the trigger is the bridge's own
+ * object (see trigger_to_json), decoders are StoreSession's. */
+void gen_config_json(QJsonObject &root)
+{
+    root["Version"] = 3;
+    if (!g_core)
+        return;
+    pv::SigSession *session = g_core->session.get();
+    DeviceAgent *dev = session->get_device();
+    if (!dev->have_instance())
+        return;
+    const int mode = dev->get_work_mode();
+    root["Device"] = dev->driver_name();
+    root["DeviceMode"] = mode;
+    root["Title"] = QString("PXStudio");
+    if (dev->is_hardware() && mode == LOGIC)
+        root["CollectMode"] = session->get_collect_mode();
+
+    for (int key : session_option_keys(dev)) {
+        const struct sr_config_info *info = dev->get_config_info(key);
+        if (!info || !info->name)
+            continue;
+        GVariant *v = dev->get_config(info->key);
+        if (!v)
+            continue;
+        int64_t n = 0;
+        switch (info->datatype) {
+        case SR_T_BOOL:
+            if (g_variant_is_of_type(v, G_VARIANT_TYPE_BOOLEAN))
+                root[info->name] = static_cast<bool>(g_variant_get_boolean(v));
+            break;
+        case SR_T_UINT64:
+            if (g_variant_is_of_type(v, G_VARIANT_TYPE_UINT64))
+                root[info->name] = QString::number(g_variant_get_uint64(v));
+            break;
+        case SR_T_UINT8:
+            if (g_variant_is_of_type(v, G_VARIANT_TYPE_BYTE))
+                root[info->name] = static_cast<int>(g_variant_get_byte(v));
+            break;
+        case SR_T_INT16:
+        case SR_T_LIST:
+            if (variant_int(v, n))
+                root[info->name] = static_cast<qint64>(n);
+            break;
+        case SR_T_FLOAT:
+            if (g_variant_is_of_type(v, G_VARIANT_TYPE_DOUBLE))
+                root[info->name] = QString::number(g_variant_get_double(v));
+            break;
+        case SR_T_CHAR:
+            if (g_variant_is_of_type(v, G_VARIANT_TYPE_STRING))
+                root[info->name] = QString::fromUtf8(g_variant_get_string(v, nullptr));
+            break;
+        default:
+            break;
+        }
+        g_variant_unref(v);
+    }
+
+    QJsonArray channels;
+    for (GSList *l = dev->get_channels(); l; l = l->next) {
+        auto *ch = static_cast<sr_channel *>(l->data);
+        if (!ch)
+            continue;
+        QJsonObject o;
+        o["index"] = ch->index;
+        o["type"] = ch->type;
+        o["enabled"] = static_cast<bool>(ch->enabled);
+        pv::model::Signal *s = find_signal(ch->index);
+        o["name"] = s ? s->get_name() : QString::fromUtf8(ch->name ? ch->name : "");
+        o["colour"] = colour_text(s ? s->get_colour() : 0);
+        if (s)
+            o["view_index"] = s->get_view_index();
+        if (auto *dso = as_dso(s)) {
+            o["vdiv"] = static_cast<qint64>(dso->get_vDialValue());
+            o["vfactor"] = static_cast<qint64>(dso->get_factor());
+            o["coupling"] = dso->get_acCoupling();
+            o["zeroPos"] = dso->get_zero_ratio();
+        } else if (auto *analog = as_analog(s)) {
+            o["vdiv"] = static_cast<qint64>(analog->get_vdiv());
+            o["vfactor"] = static_cast<qint64>(analog->get_factor());
+            o["coupling"] = analog->get_acCoupling();
+            o["zeroPos"] = analog->get_zero_ratio();
+        }
+        channels.append(o);
+    }
+    root["channel"] = channels;
+
+    // Our own object, not PXTOOL's UI-shaped "trigger" (see trigger_to_json).
+    const QJsonObject trigger = trigger_to_json();
+    if (!trigger.isEmpty())
+        root["pxstudioTrigger"] = trigger;
+
+    QJsonArray decoders;
+    pv::StoreSession store(session);
+    store.gen_decoders_json(decoders);
+    root["decoder"] = decoders;
+}
+
+QJsonObject parse_config(const QByteArray &data)
+{
+    QJsonParseError err;
+    const QJsonDocument doc = QJsonDocument::fromJson(data, &err);
+    if (err.error != QJsonParseError::NoError || !doc.isObject())
+        fail(ErrorCode::InvalidRequest, "not a session configuration file (invalid JSON)");
+    return doc.object();
+}
+
+QByteArray read_config_file(const QString &file)
+{
+    QFile f(file);
+    if (!f.exists())
+        fail(ErrorCode::LoadFailed, "no such file: " + file.toStdString());
+    if (!f.open(QIODevice::ReadOnly))
+        fail(ErrorCode::LoadFailed, "the file could not be read: " + file.toStdString());
+    return f.readAll();
+}
+
+void remove_all_decoders()
+{
+    std::vector<std::string> ids;
+    for (auto *t : core().session->get_decode_signals())
+        if (t)
+            ids.push_back(decoder_instance_id(t));
+    for (const auto &id : ids)
+        check(core().service->remove_decoder(id));
+}
+
+/* Checks what load_config_from_json checks, before anything changes. */
+void validate_config(const QJsonObject &root)
+{
+    if (!root.contains("Version"))
+        fail(ErrorCode::InvalidRequest, "the configuration has no version");
+    if (root["Version"].toInt(0) < 2)
+        fail(ErrorCode::InvalidRequest, "the configuration version is too old");
+    DeviceAgent *dev = core().session->get_device();
+    if (!dev->have_instance())
+        fail(ErrorCode::MissingDevice, "no device is open");
+    const int mode = dev->get_work_mode();
+    if (root["DeviceMode"].toInt(-1) != mode)
+        fail(ErrorCode::InvalidState, "the configuration is for another device mode");
+    if (!dev->is_file() && root["Device"].toString() != dev->driver_name())
+        fail(ErrorCode::InvalidState, "the configuration is for another device (" + root["Device"].toString().toStdString() + ")");
+}
+
+void apply_device_options(const QJsonObject &root, ConfigLoadRaw &r)
+{
+    DeviceAgent *dev = core().session->get_device();
+    std::vector<const struct sr_config_info *> infos;
+    for (int key : session_option_keys(dev)) {
+        const struct sr_config_info *info = dev->get_config_info(key);
+        if (info && info->name && root.contains(info->name))
+            infos.push_back(info);
+    }
+    if (infos.empty())
+        return;
+    if (dev->is_file()) {
+        skip(r, "deviceOptions", "a file's options cannot change");
+        return;
+    }
+    // The demo's pattern decides the channels and the sample rates: first.
+    std::stable_partition(infos.begin(), infos.end(),
+                          [](const struct sr_config_info *i) { return i->key == SR_CONF_PATTERN_MODE; });
+    bool any = false;
+    for (const auto *info : infos) {
+        const QJsonValue jv = root[info->name];
+        const std::string name = info->name;
+        GVariant *value = nullptr;
+        bool bad = false;
+        auto text = [&]() { return jv.isString() ? jv.toString() : QString::number(jv.toDouble(), 'f', 0); };
+        switch (info->datatype) {
+        case SR_T_BOOL:
+            value = g_variant_new_boolean(jv.isBool() ? jv.toBool() : jv.toInt() != 0);
+            break;
+        case SR_T_UINT64:
+        {
+            bool ok = false;
+            const quint64 n = text().toULongLong(&ok);
+            bad = !ok;
+            value = g_variant_new_uint64(n);
+            break;
+        }
+        case SR_T_UINT8:
+            value = g_variant_new_byte(static_cast<guchar>(jv.isString() ? jv.toString().toUInt() : jv.toInt()));
+            break;
+        case SR_T_INT16:
+            value = g_variant_new_int16(static_cast<gint16>(jv.toInt()));
+            break;
+        case SR_T_FLOAT:
+            value = g_variant_new_double(jv.isString() ? jv.toString().toDouble() : jv.toDouble());
+            break;
+        case SR_T_CHAR:
+            value = g_variant_new_string(jv.toString().toUtf8().constData());
+            break;
+        case SR_T_LIST:
+            if (root["Version"].toInt() > 2)
+                value = g_variant_new_int16(static_cast<gint16>(jv.toInt()));
+            else
+                bad = true;
+            break;
+        default:
+            bad = true;
+            break;
+        }
+        if (bad || !value) {
+            if (value)
+                g_variant_unref(g_variant_ref_sink(value));
+            skip(r, "deviceOptions", name + ": the value cannot be read");
+            continue;
+        }
+        g_variant_ref_sink(value);
+        try {
+            if (info->key == SR_CONF_LIMIT_SAMPLES) {
+                set_sample_limit(g_variant_get_uint64(value));
+                any = true;
+            } else if (info->key == SR_CONF_PATTERN_MODE && dev->is_demo()) {
+                const std::string pattern = jv.toString().toStdString();
+                set_demo_pattern(rust::Str(pattern));
+                any = true;
+            } else if (dev->set_config(info->key, value)) {
+                // set_config sinks and releases one reference; ours stays to drop.
+                any = true;
+            } else {
+                skip(r, "deviceOptions", name + ": the device refused the value");
+            }
+        } catch (const std::exception &e) {
+            skip(r, "deviceOptions", name + ": " + error_text(e));
+        }
+        g_variant_unref(value);
+    }
+    if (any) {
+        core().session->on_load_config_end();
+        core().session->broadcast_msg(DSV_MSG_DEVICE_OPTIONS_UPDATED);
+        core().session->notify_signals_changed();
+        applied(r, "deviceOptions");
+    }
+}
+
+void apply_channels(const QJsonObject &root, ConfigLoadRaw &r)
+{
+    DeviceAgent *dev = core().session->get_device();
+    if (!root.contains("channel"))
+        return;
+    const QJsonArray array = root["channel"].toArray();
+    struct Want {
+        int index, type;
+        QJsonObject obj;
+    };
+    std::vector<Want> wants;
+    std::set<int> device_indexes;
+    for (GSList *l = dev->get_channels(); l; l = l->next)
+        if (auto *ch = static_cast<sr_channel *>(l->data))
+            device_indexes.insert(ch->index);
+    for (const QJsonValue &v : array) {
+        const QJsonObject o = v.toObject();
+        const int index = o["index"].toInt(-1);
+        if (!device_indexes.count(index)) {
+            skip(r, "channels", "channel " + std::to_string(index) + ": the device has no such channel");
+            continue;
+        }
+        wants.push_back({index, o["type"].toInt(-1), o});
+    }
+    auto find_want = [&](int index, int type) -> const Want * {
+        for (const auto &w : wants)
+            if (w.index == index && w.type == type)
+                return &w;
+        return nullptr;
+    };
+    // PXTOOL switches off every channel the file does not list.
+    std::vector<std::pair<int, bool>> enables;
+    for (GSList *l = dev->get_channels(); l; l = l->next) {
+        auto *ch = static_cast<sr_channel *>(l->data);
+        if (!ch)
+            continue;
+        const Want *w = find_want(ch->index, ch->type);
+        const bool want = w && w->obj["enabled"].toBool();
+        if (static_cast<bool>(ch->enabled) != want)
+            enables.push_back({ch->index, want});
+    }
+    for (const auto &e : enables) {
+        try {
+            set_trace_enabled(e.first, e.second);
+        } catch (const std::exception &ex) {
+            skip(r, "channels", "channel " + std::to_string(e.first) + ": " + error_text(ex));
+        }
+    }
+    for (const auto &w : wants) {
+        pv::model::Signal *s = find_signal(w.index);
+        QString name = w.obj["name"].toString().trimmed();
+        if (name.isEmpty())
+            name = QString::number(w.index);
+        try {
+            if (!s || s->get_name() != name)
+                set_trace_name(w.index, rust::Str(name.toStdString()));
+            s = find_signal(w.index);
+            if (!s)
+                continue;
+            uint32_t rgba = 0;
+            if (colour_from_text(w.obj["colour"].toString(), rgba) && rgba != s->get_colour())
+                set_trace_color(w.index, rgba);
+            if (w.obj.contains("view_index") && dev->get_work_mode() == LOGIC)
+                s->set_view_index(w.obj["view_index"].toInt());
+            if ((as_dso(s) || as_analog(s)) && s->enabled()) {
+                const bool vdiv = w.obj.contains("vdiv"), coupling = w.obj.contains("coupling"),
+                           factor = w.obj.contains("vfactor");
+                set_channel_config(w.index, vdiv, static_cast<uint64_t>(w.obj["vdiv"].toDouble()), false, 0, coupling,
+                                   w.obj["coupling"].toInt(), factor,
+                                   static_cast<uint64_t>(w.obj["vfactor"].toDouble()));
+                if (w.obj.contains("zeroPos")) {
+                    const double z = w.obj["zeroPos"].toDouble();
+                    if (z >= 0 && z <= 1) {
+                        if (auto *dso = as_dso(s))
+                            dso->set_zero_ratio(z);
+                        else if (auto *analog = as_analog(s))
+                            analog->set_zero_ratio(z);
+                    }
+                }
+            }
+        } catch (const std::exception &ex) {
+            skip(r, "channels", "channel " + std::to_string(w.index) + ": " + error_text(ex));
+        }
+    }
+    core().session->notify_signals_changed();
+    push(EventKind::ProbesChanged);
+    applied(r, "channels");
+}
+
+void apply_trigger(const QJsonObject &root, ConfigLoadRaw &r)
+{
+    DeviceAgent *dev = core().session->get_device();
+    const QJsonObject trigger = root["pxstudioTrigger"].toObject();
+    if (trigger.isEmpty()) {
+        // PXTOOL's own "trigger" object is shaped like its dock widgets.
+        if (root.contains("trigger"))
+            skip(r, "trigger", "the trigger of a PXTOOL file is not read");
+        return;
+    }
+    if (dev->is_file()) {
+        skip(r, "trigger", "a file has no trigger");
+        return;
+    }
+    if (trigger["version"].toInt(0) != 1) {
+        skip(r, "trigger", "unknown trigger version");
+        return;
+    }
+    try {
+        if (dev->get_work_mode() == LOGIC && trigger["logic"].isObject()) {
+            LogicTriggerRaw t;
+            if (!logic_from_json(trigger["logic"].toObject(), t)) {
+                skip(r, "trigger", "the logic trigger is not valid");
+                return;
+            }
+            set_logic_trigger(t);
+            applied(r, "trigger");
+        } else if (dev->get_work_mode() == DSO && trigger["dso"].isObject()) {
+            DsoCache c;
+            if (!dso_from_json(trigger["dso"].toObject(), c)) {
+                skip(r, "trigger", "the oscilloscope trigger is not valid");
+                return;
+            }
+            DsoTriggerRaw t = dso_trigger();
+            t.position = c.position;
+            t.source = c.source;
+            t.slope = c.slope;
+            t.channel = c.channel;
+            t.margin = c.margin;
+            t.holdoff = c.holdoff;
+            if (c.has_level)
+                t.level = c.level;
+            set_dso_trigger(t);
+            applied(r, "trigger");
+        } else {
+            skip(r, "trigger", "the file's trigger is for another mode");
+        }
+    } catch (const std::exception &e) {
+        skip(r, "trigger", error_text(e));
+    }
+}
+
+void finish_config(ConfigLoadRaw &r)
+{
+    push(EventKind::SignalsChanged);
+    push(EventKind::TriggerChanged);
+    push(EventKind::ProbesChanged);
+    push(EventKind::FunctionsChanged);
+}
+
+/* load_config_from_json: collect mode, device options, channels, trigger,
+ * decoders. Decoders already on the session go first (PXTOOL's
+ * del_all_protocol), once the file has passed its checks. */
+ConfigLoadRaw apply_config(const QJsonObject &root)
+{
+    validate_config(root);
+    ConfigLoadRaw r;
+    DeviceAgent *dev = core().session->get_device();
+    remove_all_decoders();
+    if (root.contains("CollectMode") && dev->is_hardware() && dev->get_work_mode() == LOGIC) {
+        try {
+            set_collect_mode(root["CollectMode"].toInt());
+            applied(r, "collectMode");
+        } catch (const std::exception &e) {
+            skip(r, "collectMode", error_text(e));
+        }
+    }
+    apply_device_options(root, r);
+    apply_channels(root, r);
+    apply_trigger(root, r);
+    if (root.contains("decoder")) {
+        QJsonArray array = root["decoder"].toArray();
+        if (!array.isEmpty()) {
+            if (dev->get_work_mode() != LOGIC) {
+                skip(r, "decoders", "decoders run in logic mode only");
+            } else {
+                r.decoders = load_decoder_array(array);
+                applied(r, "decoders");
+            }
+        }
+    }
+    finish_config(r);
+    return r;
+}
+} // namespace
+
+void store_config(rust::Str path)
+{
+    const QString file = QString::fromStdString(std::string(path));
+    if (file.isEmpty())
+        fail(ErrorCode::InvalidRequest, "the file name is empty");
+    if (!core().session->get_device()->have_instance())
+        fail(ErrorCode::MissingDevice, "no device is open");
+    QJsonObject root;
+    gen_config_json(root);
+    QFile f(file);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        fail(ErrorCode::SaveFailed, "the file could not be written: " + file.toStdString());
+    const QByteArray data = QJsonDocument(root).toJson();
+    if (f.write(data) != data.size())
+        fail(ErrorCode::SaveFailed, "the file could not be written: " + file.toStdString());
+    f.close();
+}
+
+ConfigLoadRaw load_config(rust::Str path)
+{
+    require_idle();
+    const QString file = QString::fromStdString(std::string(path));
+    if (file.isEmpty())
+        fail(ErrorCode::InvalidRequest, "the file name is empty");
+    return apply_config(parse_config(read_config_file(file)));
+}
+
+/* PXTOOL's Default loads the driver's shipped `<driver><mode>.def.dsc`. A
+ * device without one (the demo) gets the same effect by hand: decoders go,
+ * channels come back on under their index, the logic trigger is the default. */
+ConfigLoadRaw default_config()
+{
+    require_idle();
+    DeviceAgent *dev = core().session->get_device();
+    if (!dev->have_instance())
+        fail(ErrorCode::MissingDevice, "no device is open");
+    const QString def = QString::fromStdString(g_firmware_dir) + "/" + dev->driver_name() +
+                        QString::number(dev->get_work_mode()) + ".def.dsc";
+    if (QFileInfo(def).isFile())
+        return apply_config(parse_config(read_config_file(def)));
+
+    ConfigLoadRaw r;
+    remove_all_decoders();
+    std::vector<int> indexes;
+    for (GSList *l = dev->get_channels(); l; l = l->next)
+        if (auto *ch = static_cast<sr_channel *>(l->data))
+            indexes.push_back(ch->index);
+    // The device options stay: without a shipped profile there are no
+    // defaults to read back (the confirmation does not promise them).
+    for (int index : indexes) {
+        try {
+            if (!dev->is_file())
+                set_trace_enabled(index, true);
+            if (pv::model::Signal *s = find_signal(index)) {
+                const QString name = QString::number(index);
+                if (s->get_name() != name)
+                    set_trace_name(index, rust::Str(name.toStdString()));
+            }
+        } catch (const std::exception &e) {
+            skip(r, "channels", "channel " + std::to_string(index) + ": " + error_text(e));
+        }
+    }
+    applied(r, "channels");
+    if (!dev->is_file() && dev->get_work_mode() == LOGIC) {
+        try {
+            set_logic_trigger(default_logic_trigger());
+            applied(r, "trigger");
+        } catch (const std::exception &e) {
+            skip(r, "trigger", error_text(e));
+        }
+    } else if (!dev->is_file()) {
+        skip(r, "trigger", "no default trigger for this mode");
+    }
+    finish_config(r);
+    return r;
+}
 
 // ===========================================================================
 // Files

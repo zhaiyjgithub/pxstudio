@@ -31,6 +31,7 @@ fn demo_protocol_list_export() {
             channels: BTreeMap::from([("rx".into(), 5)]),
             options: Some(BTreeMap::from([("baudrate".into(), 115200.into())])),
             label: Some("UART".into()),
+            stack_on: None,
         })
         .await
         .expect("add uart_c");
@@ -110,6 +111,7 @@ fn demo_protocol_list_export() {
             channels: BTreeMap::from([("rx".into(), 15)]),
             options: Some(BTreeMap::from([("baudrate".into(), 300.into())])),
             label: Some("Silent".into()),
+            stack_on: None,
         })
         .await
         .expect("add a second uart_c");

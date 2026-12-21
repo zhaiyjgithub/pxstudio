@@ -109,6 +109,7 @@ fn render_queries_on_a_demo_capture() {
             options: Some(options),
             channels,
             label: None,
+            stack_on: None,
         })
         .await
         .unwrap();
@@ -122,6 +123,7 @@ fn render_queries_on_a_demo_capture() {
             end: None,
             offset: None,
             limit: Some(10_000),
+            order: None,
         })
         .await
         .unwrap();

@@ -7,6 +7,8 @@ export interface Draft {
   channels: Record<string, number>;
   /** Option id → value. */
   options: Record<string, unknown>;
+  /** The instance id of the decoder a stacked decoder is stacked on; left out until one is chosen. */
+  stackOn?: string;
 }
 /** An option's value while the user has not set it. */
 export function defaultOption(o: DecoderOption): unknown {
@@ -61,7 +63,29 @@ export function missingRequired(info: DecoderInfo, draft: Draft): string[] {
   return info.channels.filter((c) => !c.optional && draft.channels[c.id] === undefined).map((c) => c.name);
 }
 export function toSpec(info: DecoderInfo, draft: Draft, label?: string): DecoderSpec {
-  return { id: info.id, channels: { ...draft.channels }, options: { ...draft.options }, label: plain(label ?? info.name) };
+  return {
+    id: info.id,
+    channels: { ...draft.channels },
+    options: { ...draft.options },
+    label: plain(label ?? info.name),
+    ...(draft.stackOn === undefined ? {} : { stackOn: draft.stackOn }),
+  };
+}
+/** Whether a decoder reads the captured channels; the others read the output of the decoder they are stacked on. */
+export function readsLogic(info: DecoderInfo): boolean {
+  return info.inputs.includes("logic");
+}
+/** The decoders of the session that `info` can be stacked on: the top of a stack passes on what `info` reads. */
+export function stackParents(info: DecoderInfo, states: readonly DecoderState[], infos: readonly DecoderInfo[]): DecoderState[] {
+  return states.filter((s) => {
+    const top = s.stack.length > 0 ? s.stack[s.stack.length - 1].decoderId : s.decoderId;
+    const outputs = infos.find((i) => i.id === top)?.outputs ?? [];
+    return info.inputs.some((i) => outputs.includes(i));
+  });
+}
+/** Whether the draft has what the decoder needs to be added: its required channels, or a decoder to stack on. */
+export function complete(info: DecoderInfo, draft: Draft): boolean {
+  return readsLogic(info) ? missingRequired(info, draft).length === 0 : draft.stackOn !== undefined;
 }
 /** Annotations in all rows of a decoder. */
 export function total(rows: readonly { count: number }[]): number {

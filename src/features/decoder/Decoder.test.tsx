@@ -293,6 +293,132 @@ test("a restored decoder with a required channel missing opens its editor on the
   await app.waitFor("0 added");
   await session.setDemoPattern(pattern);
 }, 240000);
+// ---- stacking, decode range and keyword search ----
+test("a decoder that reads I²C is stacked from the Add popover, and its layer is removed from the card", async () => {
+  const app = await shell();
+  const { session, decoders } = await ready(app);
+  const pattern = await capture(session);
+  await openDecoders(app);
+  // Nothing to stack on yet: the card says what to add first, and Add stays off.
+  await choose(app, "24xx EEPROM");
+  await app.waitFor("id:decoder:new:stack-none");
+  expect(app.enabled("id:decoder:new:add")).toBe(false);
+  await app.press("id:decoder:new:cancel");
+  const id = await session.addDecoder({ id: "i2c_c", channels: { sda: 0, scl: 1 } });
+  await session.waitForDecoders();
+  await app.waitFor(`id:decoder:${id}`);
+  await choose(app, "24xx EEPROM");
+  expect(app.count("id:decoder:new:stack-none")).toBe(0);
+  expect(app.count("id:decoder:new:channel:sda")).toBe(0);
+  expect(app.enabled("id:decoder:new:add")).toBe(false);
+  await app.press("id:decoder:new:stack-on");
+  await app.press("role:option[I²C]");
+  await app.waitUntil(() => app.enabled("id:decoder:new:add"));
+  await app.press("id:decoder:new:add");
+  await app.waitUntil(() => decoders()[0]?.stack.length === 1, { timeout: 20000 });
+  await session.waitForDecoders();
+  // One decoder with a layer, not two decoders.
+  expect(decoders()).toHaveLength(1);
+  expect(decoders()[0].instanceId).toBe(id);
+  expect(decoders()[0].stack[0].decoderId).toBe("eeprom24xx_c");
+  expect(decoders()[0].error ?? null).toBeNull();
+  await app.waitFor(`id:decoder:${id}:stack:0`);
+  expect(app.texts()).toContain("24xx EEPROM");
+  await app.press("label:Remove 24xx EEPROM from I²C");
+  await app.waitUntil(() => decoders()[0]?.stack.length === 0, { timeout: 20000 });
+  await app.waitUntil(() => app.count(`id:decoder:${id}:stack:0`) === 0);
+  expect(decoders()).toHaveLength(1);
+  await app.press("label:Remove I²C");
+  await app.waitFor("No decoders");
+  await session.setDemoPattern(pattern);
+}, 240000);
+test("Decode between cursors needs two cursors, decodes that range, and Whole capture clears it", async () => {
+  const app = await shell();
+  const { session, decoders } = await ready(app);
+  const pattern = await capture(session);
+  const id = await session.addDecoder({ id: "i2c_c", channels: { sda: 0, scl: 1 } });
+  await session.waitForDecoders();
+  await openDecoders(app);
+  await app.waitFor(`id:decoder:${id}:range-cursors`);
+  const sum = () => decoders()[0].rows.reduce((n, r) => n + r.count, 0);
+  const whole = sum();
+  expect(whole).toBeGreaterThan(0);
+  // No cursor: the button is off and says why.
+  expect(app.enabled(`id:decoder:${id}:range-cursors`)).toBe(false);
+  expect(app.accessibility("label:Decode between cursors: place two cursors first")?.disabled).toBe(true);
+  const { samples } = await session.waitForCapture();
+  const from = Math.floor(samples * 0.3);
+  const to = Math.floor(samples * 0.7);
+  // Added in the wrong order: the range is the earlier to the later.
+  const later = await session.addCursor(to);
+  expect(app.enabled(`id:decoder:${id}:range-cursors`)).toBe(false);
+  const earlier = await session.addCursor(from);
+  try {
+    await app.waitUntil(() => app.enabled(`id:decoder:${id}:range-cursors`), { timeout: 10000 });
+    await app.press(`id:decoder:${id}:range-cursors`);
+    await app.waitUntil(() => decoders()[0]?.range != null, { timeout: 20000 });
+    await session.waitForDecoders();
+    expect(decoders()[0].range).toEqual({ start: from, end: to });
+    expect(sum()).toBeLessThan(whole);
+    await app.waitFor(`id:decoder:${id}:range-shown`);
+    await app.press(`id:decoder:${id}:range-whole`);
+    await app.waitUntil(() => decoders()[0]?.range == null, { timeout: 20000 });
+    await session.waitForDecoders();
+    expect(sum()).toBe(whole);
+    await app.waitUntil(() => app.count(`id:decoder:${id}:range-shown`) === 0);
+  } finally {
+    await session.removeCursor(later);
+    await session.removeCursor(earlier);
+  }
+  await app.press("label:Remove I²C");
+  await app.waitFor("No decoders");
+  await session.setDemoPattern(pattern);
+}, 240000);
+test("a keyword is counted in the protocol list and Next and Previous move the waveform to the matches", async () => {
+  const app = await shell();
+  const { session, decoders, view } = await ready(app);
+  const pattern = await capture(session);
+  const id = await session.addDecoder({ id: "uart_c", channels: { rx: 5 }, options: { baudrate: 115200 } });
+  await session.waitForDecoders();
+  await app.press("label:Lists");
+  await app.waitFor("role:tab[Protocol]");
+  await app.waitFor("role:grid[Annotations]", { timeout: 10000 });
+  await app.press("id:protocol:row");
+  await app.press("role:option[All rows]");
+  // The all-rows list reads in time.
+  const all = await session.annotations({ instanceId: id, order: "time", limit: 10000 });
+  expect(all.items.length).toBe(decoders()[0].rows.reduce((n, r) => n + r.count, 0));
+  expect(all.items.every((a, i) => i === 0 || all.items[i - 1].start <= a.start)).toBe(true);
+  const word = (all.items[0].texts.find((t) => t.length >= 2) ?? "").slice(0, 2);
+  const expected = all.items.filter((a) => a.texts.some((t) => t.toLowerCase().includes(word.toLowerCase())));
+  expect(expected.length).toBeGreaterThan(0);
+  const matches = (n: number, of: number) => app.texts().includes(`${n} / ${of}`);
+  await session.zoomFit(false);
+  const fit = view().samplesPerPixel;
+  await app.type("label:Search annotations", word);
+  await app.waitUntil(() => matches(0, expected.length), { timeout: 10000 });
+  await app.press("id:protocol:search-next");
+  await app.waitUntil(() => matches(1, expected.length));
+  // The waveform shows the first match.
+  await app.waitUntil(() => view().samplesPerPixel < fit, { timeout: 5000 });
+  const first = view().offsetSamples;
+  expect(first).toBeLessThanOrEqual(expected[0].start);
+  await app.press("id:protocol:search-previous");
+  await app.waitUntil(() => matches(expected.length, expected.length));
+  await app.waitUntil(() => view().offsetSamples !== first || expected.length === 1, { timeout: 5000 });
+  const last = expected[expected.length - 1];
+  expect(view().offsetSamples).toBeLessThanOrEqual(last.start);
+  expect(view().offsetSamples + view().samplesPerPixel * view().width).toBeGreaterThanOrEqual(last.end);
+  await app.clear("label:Search annotations");
+  await app.type("label:Search annotations", "no such annotation text");
+  await app.waitUntil(() => app.texts().includes("No match"), { timeout: 10000 });
+  await app.clear("label:Search annotations");
+  await app.press("role:tab[Decoders]");
+  await app.press("label:Remove UART");
+  await app.waitFor("No decoders");
+  await app.press("label:Lists");
+  await session.setDemoPattern(pattern);
+}, 240000);
 // ---- protocol list export ----
 test("the protocol list's rows default to the shown row, the file name is PXTOOL's", () => {
   const state = {

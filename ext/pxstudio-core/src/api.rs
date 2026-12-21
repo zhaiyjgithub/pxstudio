@@ -44,6 +44,52 @@ pub async fn open_file(path: String) -> Result<Vec<DecoderLoadResult>, PxError> 
         .await
 }
 
+/// Writes the session's configuration (device, options, channels, trigger,
+/// decoders) to a `.dsc` file.
+pub async fn store_config(path: String) -> Result<(), PxError> {
+    core::try_call(move || cxx(ffi::store_config(&path))).await
+}
+
+/// Applies a `.dsc` file to the session. Typed errors for a missing or bad
+/// file, a version below 2 and another device or mode; parts that do not fit
+/// are reported in the result.
+pub async fn load_config(path: String) -> Result<ConfigLoadResult, PxError> {
+    core::try_call(move || cxx(ffi::load_config(&path)).map(Into::into)).await
+}
+
+/// The driver's default configuration: its shipped profile, or a reset of
+/// decoders, channels and the logic trigger.
+pub async fn default_config() -> Result<ConfigLoadResult, PxError> {
+    core::try_call(|| cxx(ffi::default_config()).map(Into::into)).await
+}
+
+// ---- sessions ----
+
+/// The app's sessions, in tab order.
+pub async fn sessions() -> Result<Vec<SessionInfo>, PxError> {
+    core::call(|| ffi::session_list().into_iter().map(Into::into).collect()).await
+}
+
+/// Creates a session and makes it the active one: on the demo device (empty
+/// `path`) or on a data file, whose decoders come back too. Nothing is
+/// created when it fails.
+pub async fn create_session(path: String) -> Result<(i32, Vec<DecoderLoadResult>), PxError> {
+    core::try_call(move || {
+        cxx(ffi::session_create(&path)).map(|r| (r.id, r.decoders.into_iter().map(Into::into).collect()))
+    })
+    .await
+}
+
+/// Makes session `id` the active one; the outgoing session's capture stops.
+pub async fn activate_session(id: i32) -> Result<(), PxError> {
+    core::try_call(move || cxx(ffi::session_activate(id))).await
+}
+
+/// Closes session `id`; the last one stays.
+pub async fn close_session(id: i32) -> Result<(), PxError> {
+    core::try_call(move || cxx(ffi::session_close(id))).await
+}
+
 // ---- capture ----
 
 pub async fn capture_status() -> Result<CaptureStatus, PxError> {
@@ -291,6 +337,7 @@ pub async fn add_decoder(spec: DecoderSpec) -> Result<String, PxError> {
             spec.option_pairs(),
             spec.channel_bindings(),
             spec.label.as_deref().unwrap_or(""),
+            spec.stack_on.as_deref().unwrap_or(""),
         ))
     })
     .await
@@ -382,8 +429,44 @@ pub async fn annotations(query: AnnotationQuery) -> Result<AnnotationPage, PxErr
     }
     let row = query.row.unwrap_or(-1);
     let id = query.instance_id;
-    core::try_call(move || cxx(ffi::annotations(&id, row, start, end, offset, limit)).map(Into::into))
+    let time_order = match query.order.as_deref() {
+        None | Some("row") => false,
+        Some("time") => true,
+        Some(other) => return Err(PxError::invalid(format!("`order` is `row` or `time`, not `{other}`"))),
+    };
+    core::try_call(move || cxx(ffi::annotations(&id, row, start, end, offset, limit, time_order)).map(Into::into))
         .await
+}
+/// Removes layer `index` of the decoders stacked on `instance_id` (0 is the
+/// first above it) and the layers above that one.
+pub async fn remove_stacked_decoder(instance_id: String, index: u32) -> Result<(), PxError> {
+    core::try_call(move || cxx(ffi::remove_stacked_decoder(&instance_id, index))).await
+}
+/// Decodes samples `range` (first, last) of the capture only; `None` for the
+/// whole capture. It decodes again.
+pub async fn set_decode_range(instance_id: String, range: Option<(u64, u64)>) -> Result<(), PxError> {
+    let (start, end) = range.unwrap_or((0, 0));
+    core::try_call(move || cxx(ffi::set_decode_range(&instance_id, range.is_some(), start, end))).await
+}
+/// How the numbers in a decoder's annotations read.
+pub async fn set_annotation_format(instance_id: String, format: String) -> Result<(), PxError> {
+    core::try_call(move || cxx(ffi::set_annotation_format(&instance_id, &format))).await
+}
+/// The annotations of a decoder with `query.keyword` in a text, in time order.
+pub async fn search_annotations(query: AnnotationSearchQuery) -> Result<AnnotationSearchResult, PxError> {
+    if query.keyword.is_empty() {
+        return Err(PxError::invalid("the keyword is empty"));
+    }
+    let limit = query.limit.unwrap_or(10_000);
+    if !(1..=100_000).contains(&limit) {
+        return Err(PxError::invalid("`limit` must be from 1 to 100000"));
+    }
+    let row = query.row.unwrap_or(-1);
+    let case = query.case_sensitive.unwrap_or(false);
+    core::try_call(move || {
+        cxx(ffi::search_annotations(&query.instance_id, &query.keyword, row, case, limit)).map(Into::into)
+    })
+    .await
 }
 
 /// Restores decoders from a session file's `decoders` JSON (PXTOOL's

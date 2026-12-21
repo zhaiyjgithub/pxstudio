@@ -1,15 +1,15 @@
 // The files controller: open, save and export as state the dialogs, the
 // menu and the shortcuts share. The files themselves are the core's
-// (`App.openFile`, `Session.save`, `Session.export`); this keeps what the
+// (`App.openFileInNewTab`, `Session.save`, `Session.export`); this keeps what the
 // UI owns: which dialog is up, the path being typed, the recent files, the
 // folders last used, and the progress of the one write in flight.
 // One controller per core (`filesOf`), made by whichever of the commands
 // and the host asks first.
-import { cleanup, computed, effect, Storage, signal, type Accessor } from "nsh";
+import { cleanup, computed, effect, Storage, signal, untracked, type Accessor } from "nsh";
 import { Application, pickSavePath, type PickSavePathOptions } from "nsh/desktop";
 import { exists } from "fs/promises";
 import { homedir } from "os";
-import { App, type CurrentDevice, type ExportFormat, type ExportOption, type PickOpenPathOptions } from "pxstudio-core";
+import { App, type ConfigLoadResult, type CurrentDevice, type ExportFormat, type ExportOption, type PickOpenPathOptions } from "pxstudio-core";
 import { t } from "../../i18n";
 import { act, messageOf } from "../../store/act";
 import type { Core } from "../../store/core";
@@ -26,8 +26,10 @@ import {
 import {
   baseName,
   checkOpenPath,
+  configName,
   defaultName,
   dirName,
+  dscExtension,
   dslExtension,
   extensionOf,
   extensionOfFormat,
@@ -89,8 +91,10 @@ export type FilesDialog =
   | { type: "open" }
   | { type: "save" }
   | { type: "export" }
-  /** "Save captured data?" before `then` goes on (opening `path`, or the Open dialog). */
-  | { type: "unsaved"; path: string | null };
+  /** "Reset to the default configuration?" before Default replaces the session's settings. */
+  | { type: "defaultConfig" }
+  /** "Save captured data?" before session `closeId` closes. */
+  | { type: "unsaved"; closeId: number };
 
 export type TaskKind = "save" | "export";
 /** A write `Files.writeExternal` runs for another feature. */
@@ -146,10 +150,22 @@ export interface Files {
   canOpen: Accessor<boolean>;
   /** A capture ended since the last save or open. */
   unsaved: Accessor<boolean>;
-  /** The Open dialog (after the "Save captured data?" question when it applies). */
+  /** The Open dialog. The file opens in a session of its own, so no capture is replaced. */
   showOpen: () => void;
-  /** Opens `path` (after the question when it applies); from the menu's recent files and the system. */
+  /** Opens `path` in a session of its own; from the menu's recent files and the system. */
   requestOpen: (path: string) => void;
+  /** Session configuration (`.dsc`) can be stored, loaded or reset: a device is open, no capture, no write in flight. */
+  canConfig: Accessor<boolean>;
+  /** Asks for a `.dsc` file with the native dialog and applies it to the session; skipped parts show in the toast. `false` when cancelled or failed. */
+  loadConfig: () => Promise<boolean>;
+  /** Asks where to write the session's configuration (`<driver><mode>.dsc`) and writes it. `false` when cancelled or failed. */
+  storeConfig: () => Promise<boolean>;
+  /** Asks to reset the session to the driver's defaults (decoders, channels, trigger). */
+  defaultConfig: () => void;
+  /** The answer to that question; `true` resets. */
+  answerDefault: (reset: boolean) => Promise<boolean>;
+  /** Closes session `id`, after "Save captured data?" when it holds a capture nothing has saved. */
+  requestCloseSession: (id: number) => void;
   setOpenText: (text: string) => void;
   /** Opens what the Open dialog's field holds. */
   submitOpen: () => Promise<boolean>;
@@ -190,7 +206,7 @@ export interface Files {
   clearRecent: () => void;
   /** A capture the user started: its data is unsaved from now on. */
   captureStarted: () => void;
-  /** The answer to "Save captured data?". */
+  /** The answer to "Save captured data?": Save… writes the file, then closes the session. */
   answerUnsaved: (answer: "save" | "discard") => void;
 }
 
@@ -214,6 +230,24 @@ const parse = <T,>(text: string | null, fallback: T): T => {
   }
 };
 
+/** The name a configuration section is shown under. */
+const sectionLabel = (section: string): string => {
+  switch (section) {
+    case "collectMode":
+      return t("files.section.collectMode");
+    case "deviceOptions":
+      return t("files.section.deviceOptions");
+    case "channels":
+      return t("files.section.channels");
+    case "trigger":
+      return t("files.section.trigger");
+    case "decoders":
+      return t("files.section.decoders");
+    default:
+      return section;
+  }
+};
+
 const emptyDraft: Draft = { path: "", formatId: "", error: null, replace: false, choices: defaultChoices() };
 
 export function createFiles(core: Core, deps: FilesDeps): Files {
@@ -221,17 +255,29 @@ export function createFiles(core: Core, deps: FilesDeps): Files {
   const draft = signal<Draft>(emptyDraft);
   const task = signal<Task | null>(null);
   const recent = signal<string[]>([]);
-  const dirs = signal<{ open: string; export: string; protocol: string }>({ open: "", export: "", protocol: "" });
+  const dirs = signal<{ open: string; export: string; protocol: string; session: string }>({
+    open: "",
+    export: "",
+    protocol: "",
+    session: "",
+  });
   const lastFormat = signal<string | null>(null);
   const allFormats = signal<ExportFormat[]>([]);
   const remembered = signal<{ original: boolean; options: Record<string, OptionValues> }>({ original: false, options: {} });
   const openText = signal("");
   const openError = signal<string | null>(null);
   const opening = signal(false);
+  // A session configuration is being read or written.
+  const configuring = signal(false);
   const unsaved = signal(false);
+  // The unsaved flag of the sessions in the background, by id.
+  const unsavedBy = new Map<number, boolean>();
+  let heldBy: number | undefined;
+  // The session to close once its Save succeeds.
+  let closeAfterSave: number | null = null;
 
   void Storage.getItem(storageKeys.recent).then((t) => recent.set(parse<string[]>(t, []).filter((p) => typeof p === "string")));
-  void Storage.getItem(storageKeys.dirs).then((t) => dirs.set({ open: "", export: "", protocol: "", ...parse(t, {}) }));
+  void Storage.getItem(storageKeys.dirs).then((t) => dirs.set({ open: "", export: "", protocol: "", session: "", ...parse(t, {}) }));
   void Storage.getItem(storageKeys.format).then((t) => lastFormat.set(t));
   void Storage.getItem(storageKeys.exportChoices).then((t) =>
     remembered.set({ original: false, options: {}, ...parse<Partial<{ original: boolean; options: Record<string, OptionValues> }>>(t, {}) }),
@@ -242,6 +288,7 @@ export function createFiles(core: Core, deps: FilesDeps): Files {
   const busy = computed(() => task()?.state === "running");
   const canWrite = computed(() => core.session() !== undefined && !core.running() && !busy() && core.capture()?.haveData === true);
   const canOpen = computed(() => core.session() !== undefined && !core.running() && !busy());
+  const canConfig = computed(() => core.session() !== undefined && core.device() != null && !core.running() && !busy() && !configuring());
 
   // A capture leaves data nothing has saved; a save or an open clears it. The
   // commands say when they start one (`captureStarted`); for a capture started
@@ -257,6 +304,17 @@ export function createFiles(core: Core, deps: FilesDeps): Files {
   effect(() => {
     const status = core.capture();
     if (!status) return;
+    // Another session is the active one: its flag, and a new start for the
+    // comparison below (the data that appeared is not a capture).
+    const active = core.activeSessionId();
+    if (active !== heldBy) {
+      if (heldBy !== undefined) unsavedBy.set(heldBy, untracked(unsaved));
+      heldBy = active;
+      seen = null;
+      // Written after the run, as the capture's end below.
+      const flag = active === undefined ? false : (unsavedBy.get(active) ?? false);
+      setTimeout(() => unsaved.set(flag), 0);
+    }
     const running = status.state === "starting" || status.state === "recording" || status.state === "stopping";
     const data = status.haveData && status.state === "stopped";
     const fresh = seen !== null && data && (seen.running || !seen.data || seen.samples !== status.samples);
@@ -271,13 +329,13 @@ export function createFiles(core: Core, deps: FilesDeps): Files {
     recent.set(pushRecent(recent(), path));
     void Storage.setItem(storageKeys.recent, JSON.stringify(recent()));
   };
-  const rememberDir = (which: "open" | "export" | "protocol", path: string) => {
+  const rememberDir = (which: "open" | "export" | "protocol" | "session", path: string) => {
     const dir = dirName(path);
     if (!dir || dirs()[which] === dir) return;
     dirs.set({ ...dirs(), [which]: dir });
     void Storage.setItem(storageKeys.dirs, JSON.stringify(dirs()));
   };
-  const startDir = (which: "open" | "export" | "protocol") => dirs()[which] || deps.homeDir();
+  const startDir = (which: "open" | "export" | "protocol" | "session") => dirs()[which] || deps.homeDir();
 
   const defaultDraft = (kind: TaskKind): Draft => {
     const device = core.device();
@@ -308,25 +366,115 @@ export function createFiles(core: Core, deps: FilesDeps): Files {
     busy,
     canWrite,
     canOpen,
+    canConfig,
     unsaved,
 
     showOpen: () => {
       if (!canOpen()) return;
-      if (deps.promptFor(core.device(), unsaved() && core.capture()?.haveData === true)) {
-        dialog.set({ type: "unsaved", path: null });
-        return;
-      }
       openError.set(null);
       openText.set(openText() || recent()[0] || joinPath(startDir("open"), ""));
       dialog.set({ type: "open" });
     },
     requestOpen: (path) => {
       if (!canOpen()) return;
-      if (deps.promptFor(core.device(), unsaved() && core.capture()?.haveData === true)) {
-        dialog.set({ type: "unsaved", path });
+      act(open(path, "toast"));
+    },
+    loadConfig: async () => {
+      const session = core.session();
+      if (!session || !canConfig()) return false;
+      let picked: string | null;
+      try {
+        picked = await deps.pickOpenPath({
+          title: t("files.loadConfigTitle"),
+          buttonLabel: t("files.open"),
+          directory: startDir("session") || undefined,
+          filters: [{ name: t("files.configFilter"), extensions: [dscExtension] }],
+        });
+      } catch (e) {
+        toast.error(messageOf(e));
+        return false;
+      }
+      if (!picked) return false;
+      const name = baseName(picked);
+      configuring.set(true);
+      try {
+        const result = await session.loadConfig(picked);
+        rememberDir("session", picked);
+        reportConfig(t("files.configLoaded", { name }), t("files.configLoadedPartly", { name }), result);
+        return true;
+      } catch (e) {
+        toast.error(t("files.configLoadFailed", { name }), { description: messageOf(e) });
+        return false;
+      } finally {
+        configuring.set(false);
+      }
+    },
+    storeConfig: async () => {
+      const session = core.session();
+      if (!session || !canConfig()) return false;
+      let picked: string | null;
+      try {
+        picked = await deps.pickSavePath({
+          title: t("files.storeConfigTitle"),
+          buttonLabel: t("files.save"),
+          fileName: configName(core.device()),
+          directory: startDir("session") || undefined,
+          filters: [{ name: t("files.configFilter"), extensions: [dscExtension] }],
+        });
+      } catch (e) {
+        toast.error(messageOf(e));
+        return false;
+      }
+      if (!picked) return false;
+      // PXTOOL adds .dsc to any other extension.
+      const path = extensionOf(picked) === dscExtension ? picked : `${picked}.${dscExtension}`;
+      const name = baseName(path);
+      configuring.set(true);
+      try {
+        await session.storeConfig(path);
+        rememberDir("session", path);
+        toast.success(t("files.configStored", { name }));
+        return true;
+      } catch (e) {
+        toast.error(t("files.configStoreFailed", { name }), { description: messageOf(e) });
+        return false;
+      } finally {
+        configuring.set(false);
+      }
+    },
+    defaultConfig: () => {
+      if (!canConfig()) return;
+      dialog.set({ type: "defaultConfig" });
+    },
+    answerDefault: async (reset) => {
+      if (dialog()?.type !== "defaultConfig") return false;
+      dialog.set(null);
+      const session = core.session();
+      if (!reset || !session || !canConfig()) return false;
+      configuring.set(true);
+      try {
+        const result = await session.defaultConfig();
+        reportConfig(t("files.configDefaulted"), t("files.configDefaultedPartly"), result);
+        return true;
+      } catch (e) {
+        toast.error(t("files.configDefaultFailed"), { description: messageOf(e) });
+        return false;
+      } finally {
+        configuring.set(false);
+      }
+    },
+    requestCloseSession: (id) => {
+      const info = core.sessions().find((s) => s.id === id);
+      if (!info || core.sessions().length < 2) return;
+      // A session in the background is asked about once it is shown (PXTOOL
+      // switches to the tab first, so the data to save is the one on screen).
+      const held = info.active ? unsaved() : (unsavedBy.get(id) ?? false);
+      if (held && info.haveData && !info.running && (info.active ? deps.promptFor(core.device(), true) : info.kind === "device")) {
+        if (!info.active) core.activateSession(id);
+        dialog.set({ type: "unsaved", closeId: id });
         return;
       }
-      act(open(path, "toast"));
+      core.closeSession(id);
     },
     setOpenText: (text) => {
       openText.set(text);
@@ -344,7 +492,10 @@ export function createFiles(core: Core, deps: FilesDeps): Files {
       draft.set(defaultDraft("export"));
       dialog.set({ type: "export" });
     },
-    closeDialog: () => dialog.set(null),
+    closeDialog: () => {
+      closeAfterSave = null;
+      dialog.set(null);
+    },
 
     setPath: (path) => draft.set({ ...draft(), path, error: null, replace: false }),
     setFormat: (id) => {
@@ -459,8 +610,14 @@ export function createFiles(core: Core, deps: FilesDeps): Files {
       dialog.set(null);
       const done = (): void => {
         rememberDir("export", path);
-        if (kind === "save") unsaved.set(false);
-        else if (format) {
+        if (kind === "save") {
+          unsaved.set(false);
+          if (closeAfterSave !== null) {
+            const id = closeAfterSave;
+            closeAfterSave = null;
+            core.closeSession(id);
+          }
+        } else if (format) {
           lastFormat.set(format.id);
           void Storage.setItem(storageKeys.format, format.id);
           remembered.set({ original: d.choices.original, options: { ...remembered().options, [format.id]: d.choices.values } });
@@ -490,14 +647,25 @@ export function createFiles(core: Core, deps: FilesDeps): Files {
       if (answer === "save") {
         dialog.set(null);
         files.showSave();
+        // showSave keeps the dialog closed while nothing can be written.
+        closeAfterSave = dialog()?.type === "save" ? d.closeId : null;
         return;
       }
       unsaved.set(false);
       dialog.set(null);
-      if (d.path) act(open(d.path, "toast"));
-      else files.showOpen();
+      core.closeSession(d.closeId);
     },
   };
+
+  /** The toast after a configuration was applied: plain when everything was, with the skipped parts listed when not. */
+  function reportConfig(done: string, partly: string, result: ConfigLoadResult): void {
+    const skipped = [
+      ...result.skipped.map((s) => `${sectionLabel(s.section)}: ${s.reason}`),
+      ...result.decoders.filter((r) => r.instanceId == null || r.error).map((r) => `${r.savedId}: ${r.error ?? t("files.skipped")}`),
+    ];
+    if (skipped.length === 0) toast.success(done);
+    else toast.warning(partly, { description: skipped.join("; ") });
+  }
 
   /** Opens `path`; the dialog shows a failure inline, the menu's recent files in a toast. */
   async function open(path: string, via: "dialog" | "toast"): Promise<boolean> {
@@ -511,10 +679,9 @@ export function createFiles(core: Core, deps: FilesDeps): Files {
     if (opening()) return false;
     opening.set(true);
     try {
-      const session = await App.openFile(path);
+      const session = await core.openFileInNewTab(path);
       rememberRecent(path);
       rememberDir("open", path);
-      unsaved.set(false);
       if (via === "dialog") dialog.set(null);
       const results = await session.loadResults();
       const skipped = results.filter((r) => r.instanceId == null || r.error);

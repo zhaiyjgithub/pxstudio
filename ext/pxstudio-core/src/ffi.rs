@@ -59,6 +59,9 @@ pub mod ffi {
         TriggerChanged,
         /// An oscilloscope or analog channel's vertical settings changed.
         ProbesChanged,
+        /// A session was created, closed or activated, or one in the
+        /// background changed (its running state, data).
+        SessionsChanged,
         /// Math, FFT or Lissajous settings changed.
         FunctionsChanged,
     }
@@ -79,6 +82,40 @@ pub mod ffi {
         active: bool,
     }
 
+    /// A session of the app (one tab).
+    #[derive(Debug, Clone)]
+    struct SessionRaw {
+        id: i32,
+        /// The tab's name: the file's name, else the device's.
+        title: String,
+        /// `"device"` or `"file"`.
+        kind: String,
+        device_name: String,
+        /// The file's path; empty for a device.
+        path: String,
+        active: bool,
+        running: bool,
+        have_data: bool,
+    }
+    /// A session just created, and the decoders restored from its file.
+    #[derive(Debug, Clone)]
+    struct SessionCreateRaw {
+        id: i32,
+        decoders: Vec<DecoderLoadRaw>,
+    }
+    /// A part of a session configuration that was not applied.
+    #[derive(Debug, Clone)]
+    struct ConfigSkipRaw {
+        section: String,
+        reason: String,
+    }
+    /// What a session configuration load applied and skipped.
+    #[derive(Debug, Clone)]
+    struct ConfigLoadRaw {
+        applied: Vec<String>,
+        skipped: Vec<ConfigSkipRaw>,
+        decoders: Vec<DecoderLoadRaw>,
+    }
     /// The open device.
     #[derive(Debug, Clone)]
     struct DeviceDetail {
@@ -321,6 +358,10 @@ pub mod ffi {
         channels: Vec<DecoderChannelRaw>,
         /// `SessionService::get_decoder_options`'s JSON.
         options_json: String,
+        /// What it reads (`"logic"`, or the output of the decoder under it).
+        inputs: Vec<String>,
+        /// What it passes on to a decoder stacked on it.
+        outputs: Vec<String>,
     }
 
     #[derive(Debug, Clone)]
@@ -343,6 +384,12 @@ pub mod ffi {
     }
 
     #[derive(Debug, Clone)]
+    struct StackedRaw {
+        decoder_id: String,
+        name: String,
+        options_json: String,
+    }
+    #[derive(Debug, Clone)]
     struct DecoderRaw {
         instance_id: String,
         decoder_id: String,
@@ -356,6 +403,14 @@ pub mod ffi {
         /// The option values it runs with, as a JSON object.
         options_json: String,
         rows: Vec<RowRaw>,
+        /// The decoders stacked on it, bottom first.
+        stack: Vec<StackedRaw>,
+        has_range: bool,
+        range_start: u64,
+        range_end: u64,
+        /// `hex`, `dec`, `oct`, `bin` or `ascii`.
+        format: String,
+        numeric: bool,
     }
 
     #[derive(Debug, Clone)]
@@ -373,6 +428,15 @@ pub mod ffi {
         items: Vec<AnnotationRaw>,
     }
 
+    #[derive(Debug, Clone)]
+    struct AnnotationSearchRaw {
+        count: u64,
+        truncated: bool,
+        items: Vec<AnnotationRaw>,
+        /// Where each item is in the list of the same scope: by start
+        /// sample over every row, or in row order for one row.
+        positions: Vec<u64>,
+    }
     #[derive(Debug, Clone)]
     struct DecoderLoadRaw {
         saved_id: String,
@@ -642,6 +706,14 @@ pub mod ffi {
         fn current_device() -> DeviceDetail;
         fn open_device(id: &str) -> Result<()>;
         fn open_file(path: &str) -> Result<Vec<DecoderLoadRaw>>;
+        fn store_config(path: &str) -> Result<()>;
+        fn load_config(path: &str) -> Result<ConfigLoadRaw>;
+        fn default_config() -> Result<ConfigLoadRaw>;
+        // ---- sessions ----
+        fn session_list() -> Vec<SessionRaw>;
+        fn session_create(path: &str) -> Result<SessionCreateRaw>;
+        fn session_activate(id: i32) -> Result<()>;
+        fn session_close(id: i32) -> Result<()>;
 
         // ---- capture ----
         fn capture_status() -> CaptureRaw;
@@ -753,6 +825,7 @@ pub mod ffi {
             options: Vec<KeyValue>,
             channels: Vec<ChannelBinding>,
             label: &str,
+            stack_on: &str,
         ) -> Result<String>;
         fn update_decoder(
             instance_id: &str,
@@ -761,6 +834,9 @@ pub mod ffi {
             label: &str,
         ) -> Result<()>;
         fn remove_decoder(instance_id: &str) -> Result<()>;
+        fn remove_stacked_decoder(instance_id: &str, index: u32) -> Result<()>;
+        fn set_decode_range(instance_id: &str, has_range: bool, start: u64, end: u64) -> Result<()>;
+        fn set_annotation_format(instance_id: &str, format: &str) -> Result<()>;
         fn decoders() -> Vec<DecoderRaw>;
         fn annotations(
             instance_id: &str,
@@ -769,7 +845,15 @@ pub mod ffi {
             end: u64,
             offset: u64,
             limit: u32,
+            time_order: bool,
         ) -> Result<AnnotationPageRaw>;
+        fn search_annotations(
+            instance_id: &str,
+            keyword: &str,
+            row: i32,
+            case_sensitive: bool,
+            limit: u32,
+        ) -> Result<AnnotationSearchRaw>;
         fn load_decoders(json: &str) -> Result<Vec<DecoderLoadRaw>>;
 
         // ---- trigger ----

@@ -75,6 +75,7 @@ const DEVICE_CHANGE: Dirty = Dirty {
     probes: true,
     measures: true,
     functions: true,
+    sessions: true,
     high_rate: false,
 };
 
@@ -92,6 +93,7 @@ const TRIGGER_ONLY: Dirty = Dirty {
     probes: false,
     measures: false,
     functions: false,
+    sessions: false,
     high_rate: false,
 };
 
@@ -103,7 +105,7 @@ const PROBES_ONLY: Dirty = Dirty { probes: true, measures: true, view: true, ..o
 /// Math, FFT or XY settings changed.
 const FUNCTIONS_ONLY: Dirty = Dirty { functions: true, view: true, ..only(false, false, false, false, false) };
 const fn only(capture: bool, config: bool, traces: bool, view: bool, decoders: bool) -> Dirty {
-    Dirty { capture, config, traces, view, decoders, device: false, devices: false, trigger: false, glitch: false, options: false, probes: false, measures: false, functions: false, high_rate: false }
+    Dirty { capture, config, traces, view, decoders, device: false, devices: false, trigger: false, glitch: false, options: false, probes: false, measures: false, functions: false, sessions: false, high_rate: false }
 }
 
 /// The results of the last decoder restore (`openFile`, `loadDecoders`).
@@ -123,6 +125,14 @@ impl App {
         global::<Vec<DeviceInfo>>()
     }
 
+    /// The app's sessions in tab order; exactly one is `active`. Updates
+    /// when one is created, closed or activated, and while a session in the
+    /// background changes.
+    pub fn sessions(_cx: &mut ModuleCx) -> Signal<Vec<SessionInfo>> {
+        pump::ensure();
+        global::<Vec<SessionInfo>>()
+    }
+
     /// The open device; `null` until the core has started.
     pub fn device(_cx: &mut ModuleCx) -> Signal<Option<CurrentDevice>> {
         pump::ensure();
@@ -136,7 +146,7 @@ impl App {
         global::<Vec<Message>>()
     }
 
-    /// The session (one per app for now), once the core has started.
+    /// The active session, once the core has started.
     pub async fn session() -> Result<Session, JsError> {
         settle(DEVICE_CHANGE).await?;
         Ok(Session {})
@@ -156,6 +166,43 @@ impl App {
         global::<LastLoad>().set(LastLoad(results));
         settle(DEVICE_CHANGE).await?;
         Ok(Session {})
+    }
+
+    /// Opens a data file in a session of its own and makes it the active
+    /// one: reads its data and restores its decoders (`Session.loadResults`).
+    /// Nothing is created when the file cannot be opened.
+    pub async fn open_file_in_new_tab(path: String) -> Result<Session, JsError> {
+        let (_, results) = api::create_session(path).await?;
+        global::<LastLoad>().set(LastLoad(results));
+        settle(DEVICE_CHANGE).await?;
+        Ok(Session {})
+    }
+
+    /// Creates a session on the demo device and makes it the active one.
+    pub async fn create_session() -> Result<SessionInfo, JsError> {
+        let (id, _) = api::create_session(String::new()).await?;
+        settle(DEVICE_CHANGE).await?;
+        let list = api::sessions().await?;
+        list.into_iter()
+            .find(|s| s.id == id)
+            .ok_or_else(|| PxError::new(crate::error::PxErrorCode::InternalError, "the new session is gone").into())
+    }
+
+    /// Makes session `id` (from `sessions`) the active one. The session that
+    /// leaves stops its capture and keeps its data and settings.
+    pub async fn activate_session(id: i32) -> Result<Session, JsError> {
+        api::activate_session(id).await?;
+        settle(DEVICE_CHANGE).await?;
+        Ok(Session {})
+    }
+
+    /// Closes session `id`; the neighbour on the right (else the left) becomes
+    /// the active one when it was. Rejects with `invalidRequest` for the last
+    /// session.
+    pub async fn close_session(id: i32) -> Result<(), JsError> {
+        api::close_session(id).await?;
+        settle(DEVICE_CHANGE).await?;
+        Ok(())
     }
 
     /// Shows the system's open dialog for one file and resolves the path
@@ -765,6 +812,56 @@ impl Session {
         Ok(())
     }
 
+    /// Removes the stacked layer `index` of decoder `instanceId` (0 is the
+    /// first above the decoder) and the layers above it, which read its
+    /// output. It decodes again. Rejects with `invalidRequest` for a layer it
+    /// does not have and `captureInProgress` while capturing.
+    pub async fn remove_stacked_decoder(this: Instance<Self>, instance_id: String, index: f64) -> Result<(), JsError> {
+        let _ = this;
+        if !(index >= 0.0 && index.fract() == 0.0 && index < 1000.0) {
+            return Err(PxError::invalid("`index` is a layer number").into());
+        }
+        api::remove_stacked_decoder(instance_id, index as u32).await?;
+        settle(only(true, false, false, false, true)).await?;
+        Ok(())
+    }
+    /// Decodes samples `start` to `end` (both) of the capture only, or the
+    /// whole capture when both are `null`. It decodes again. Rejects with
+    /// `invalidRequest` when `start` is after `end` or `end` is after the
+    /// data, `invalidState` without a capture and `captureInProgress` while
+    /// capturing.
+    pub async fn set_decode_range(
+        this: Instance<Self>,
+        instance_id: String,
+        start: Option<f64>,
+        end: Option<f64>,
+    ) -> Result<(), JsError> {
+        let _ = this;
+        let range = match (start, end) {
+            (None, None) => None,
+            (Some(start), Some(end)) => Some((sample_arg(start, "start")?, sample_arg(end, "end")?)),
+            _ => return Err(PxError::invalid("`start` and `end` are both numbers or both null").into()),
+        };
+        api::set_decode_range(instance_id, range).await?;
+        settle(only(true, false, false, false, true)).await?;
+        Ok(())
+    }
+    /// How the numbers in decoder `instanceId`'s annotations read: `"hex"`,
+    /// `"dec"`, `"oct"`, `"bin"` or `"ascii"`. It changes the text of
+    /// numeric annotations (`DecoderState.numeric`).
+    pub async fn set_annotation_format(this: Instance<Self>, instance_id: String, format: String) -> Result<(), JsError> {
+        let _ = this;
+        api::set_annotation_format(instance_id, format).await?;
+        settle(only(true, false, false, false, true)).await?;
+        Ok(())
+    }
+    /// The annotations of a decoder with the keyword in one of their texts,
+    /// in time order (see `AnnotationSearchQuery`). Rejects with
+    /// `decoderNotFound`, and `invalidRequest` for an empty keyword.
+    pub async fn search_annotations(this: Instance<Self>, query: AnnotationSearchQuery) -> Result<AnnotationSearchResult, JsError> {
+        let _ = this;
+        Ok(api::search_annotations(query).await?)
+    }
     /// Restores decoders from a session file's `decoders` JSON (PXTOOL's
     /// format; legacy ids such as `"0:uart"` resolve to the C decoders).
     pub async fn load_decoders(this: Instance<Self>, json: String) -> Result<Vec<DecoderLoadResult>, JsError> {
@@ -798,6 +895,38 @@ impl Session {
     }
 
     // ---- files ----
+
+    /// Writes the session's configuration (device, collect mode, options,
+    /// channels, trigger, decoders) to a `.dsc` file at `path`.
+    pub async fn store_config(this: Instance<Self>, path: String) -> Result<(), JsError> {
+        let _ = this;
+        api::store_config(path).await?;
+        Ok(())
+    }
+
+    /// Applies the `.dsc` file at `path` to the session. Rejects with
+    /// `loadFailed` for a missing file, `invalidRequest` for a file that is
+    /// not a configuration or is older than version 2, `invalidState` for
+    /// another device or mode, `captureInProgress` while capturing. Parts that
+    /// do not fit come back in `skipped`; the decoders are also in `loadResults`.
+    pub async fn load_config(this: Instance<Self>, path: String) -> Result<ConfigLoadResult, JsError> {
+        let _ = this;
+        let result = api::load_config(path).await?;
+        global::<LastLoad>().set(LastLoad(result.decoders.clone()));
+        settle(DEVICE_CHANGE).await?;
+        Ok(result)
+    }
+
+    /// Resets the session to the driver's defaults: its shipped profile when
+    /// there is one, else decoders removed, channels on and named by index,
+    /// and the default logic trigger.
+    pub async fn default_config(this: Instance<Self>) -> Result<ConfigLoadResult, JsError> {
+        let _ = this;
+        let result = api::default_config().await?;
+        global::<LastLoad>().set(LastLoad(result.decoders.clone()));
+        settle(DEVICE_CHANGE).await?;
+        Ok(result)
+    }
 
     /// Saves the session (data and decoders) to `path`; `onProgress` hears
     /// the progress from 0 to 1.

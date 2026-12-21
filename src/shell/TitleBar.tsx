@@ -1,8 +1,10 @@
 // The shell's title bar: the app's name, the application menu (Windows and
-// Linux), the session's device, and the dock toggles.
+// Linux), the sessions as document tabs, and the dock toggles.
 import { Text, View } from "nsh";
 import {
   AppMenuBar,
+  type DocumentTab,
+  DocumentTabs,
   DropdownMenu,
   DropdownMenuLabel,
   DropdownMenuRadioItem,
@@ -12,11 +14,12 @@ import {
   Toolbar,
 } from "../ui";
 import { t } from "../i18n";
+import { filesOf } from "../features/files/files";
 import type { Core } from "../store/core";
 import { type Command, shortcutLabel } from "./commands";
-// The one session, shown as a document tab that names the open device and
-// switches it (the core has one session for now).
-function DeviceTab(props: { core: Core }) {
+// The device menu of the shown session: a chevron inside its tab that lists
+// the devices and switches the session's device.
+function DeviceMenu(props: { core: Core }) {
   const core = props.core;
   return (
     <DropdownMenu
@@ -29,10 +32,8 @@ function DeviceTab(props: { core: Core }) {
           // nsh-shadcn's trigger has no role of its own (see DESIGN.md).
           role="button"
           testID="device-tab"
-          class="h-7 gap-1.5 px-2.5"
+          class="size-6 px-0"
         >
-          <Icon name="usb" size="sm" />
-          <Text class="text-sm">{core.device()?.name ?? t("status.noDevice")}</Text>
           <Icon name="chevron-down" size="sm" class="text-muted-foreground" />
         </DropdownMenuTrigger>
       }
@@ -48,6 +49,37 @@ function DeviceTab(props: { core: Core }) {
         )}
       </Each>
     </DropdownMenu>
+  );
+}
+// The sessions as document tabs: each names its device or file, shows when a
+// capture runs in it, and closes (the last one stays). The '+' adds a session
+// on the demo device; a file opens in a tab of its own (Files).
+function SessionTabs(props: { core: Core }) {
+  const core = props.core;
+  const files = filesOf(core);
+  const tabs = (): DocumentTab[] =>
+    core.sessions().map((s) => ({
+      id: String(s.id),
+      title: s.title || t("titlebar.session"),
+      icon: s.kind === "file" ? "folder-open" : "usb",
+      running: s.running,
+      runningLabel: t("titlebar.sessionRunning"),
+      closable: core.sessions().length > 1,
+      closeLabel: t("titlebar.closeSession", { name: s.title || t("titlebar.session") }),
+    }));
+  return (
+    <DocumentTabs
+      label={t("titlebar.sessions")}
+      testID="session-tabs"
+      tabs={tabs()}
+      active={core.activeSessionId() === undefined ? null : String(core.activeSessionId())}
+      onSelect={(id) => core.activateSession(Number(id))}
+      onClose={(id) => files.requestCloseSession(Number(id))}
+      onAdd={core.newSession}
+      addLabel={t("titlebar.newSession")}
+      addShortcut={shortcutLabel("mod+t")}
+      trailing={() => <DeviceMenu core={core} />}
+    />
   );
 }
 export function ShellTitleBar(props: { core: Core; commands: Record<string, Command> }) {
@@ -66,7 +98,7 @@ export function ShellTitleBar(props: { core: Core; commands: Record<string, Comm
     <TitleBar testID="title-bar">
       <Text class="px-1 text-sm font-semibold">PXStudio</Text>
       <AppMenuBar />
-      <DeviceTab core={props.core} />
+      <SessionTabs core={props.core} />
       <View class="flex-1" />
       <Toolbar
         label={t("titlebar.layout")}

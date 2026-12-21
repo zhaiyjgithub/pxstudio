@@ -1,4 +1,4 @@
-// "Save captured data?": asked once before a file replaces a hardware
+// "Save captured data?": asked before a session closes with a hardware
 // capture nothing has saved (PXTOOL's `confirm_to_store_data`).
 import {
   AlertDialog,
