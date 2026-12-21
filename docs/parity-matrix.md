@@ -131,7 +131,7 @@ All rows confirmed against `src/features/trigger/*`, `bridge.cpp` and PXTOOL `tr
 | 59 | Edges: rising, falling, total between cursors on a channel (`measuredock.cpp:118-163, 401-560`) | needs core | none | bridge | Counting needs a core query; `LogicSnapshot` has the data. |
 | 60 | Y cursors (voltage), X/Y pairs (`xcursor.cpp`) | needs core | none | core | DSO/analog only; model has `XCursor`, not on the bridge. |
 | 61 | Measurements in the status bar | redesigned | `MeasureReadout.tsx` | – | |
-| 62 | Cursor times typed in | not done | read-only list | UI | `Session.moveCursor` ready. |
+| 62 | Cursor times typed in | not done | read-only list | UI | `Session.moveCursor` ready. | **Update:** done (P5 UI gaps): typed in the Measure panel.
 
 ### 3.6 Decoders and protocol list
 
@@ -248,7 +248,7 @@ DESIGN.md has the full table (24 rows). I confirmed the status of each against `
 | 134 | MCP service panel: status, restart, copy commands, open web console (`mcpcontroldock.cpp`) | not done | none (in progress: `p5-app`) | core | `core/pxcore/pv/api/` has no `mcp_transport` (PXTOOL has it). |
 | 135 | About dialog with version and changelog | not done | none (in progress: `p5-app`) | UI | |
 | 136 | Manual, bug report, update (open URLs) | not done | none | UI | PXTOOL opens `ug.pdf`, the GitHub issues page and the vendor download page (`logobar.cpp:211-228`); no auto-update. |
-| 137 | Language: English, 简体中文, 繁體中文 | not done | none | UI | PXStudio text is hard-coded English. `nsh` has `t()`, `setLocale`, `addTranslations` (`.nsh/types/nsh/i18n.d.ts`). `scripts/` (i18n conversion in AGENTS.md) does not exist. Source: 342 strings in `lang/en/{dlg,msg,toolbar}.json` plus `lang/cn`, `lang/tw` and decoder tables `lang/*/dec/`. |
+| 137 | Language: English, 简体中文, 繁體中文 | not done | none | UI | PXStudio text is hard-coded English. `nsh` has `t()`, `setLocale`, `addTranslations` (`.nsh/types/nsh/i18n.d.ts`). `scripts/` (i18n conversion in AGENTS.md) does not exist. Source: 342 strings in `lang/en/{dlg,msg,toolbar}.json` plus `lang/cn`, `lang/tw` and decoder tables `lang/*/dec/`. | **Update:** partial (P5 i18n): English and 简体中文 with Settings > Language; 繁體中文 open (needs a native writer); core texts stay English.
 | 138 | Decoder option text localisation | partial | `plainDesc` strips the Chinese gloss (`spec.ts`) | core | DESIGN: core should expose a locale. |
 | 139 | Command-line: open one file, log level, save log, version, help (Appendix A) | not done | `openFiles` only | UI | NSH `secondInstance` event gives args on Windows and Linux. |
 
@@ -265,7 +265,7 @@ DESIGN.md has the full table (24 rows). I confirmed the status of each against `
 | # | Function | Status | PXStudio | Gap | Note |
 | --- | --- | --- | --- | --- | --- |
 | 143 | File menu: Open, Save, Export, Config, Disk cache, Capture, Exit | partial | File menu has Open, Open Recent, Save, Export, Quit (non-macOS) | – | Missing items are the rows above. |
-| 144 | Window menu: Themes, Language, Display options, Shortcuts | partial | View > Appearance only | – | |
+| 144 | Window menu: Themes, Language, Display options, Shortcuts | partial | View > Appearance only | – | | **Update:** partial (P5): Settings has Appearance, Language and Keyboard; View > Appearance stays.
 | 145 | Help menu: Manual, Bug report, Update, Log options, About | not done | none | UI | |
 | 146 | Function toolbar by mode: Trigger, Decode, Measure, Search, Function (FFT, Math, Lissajous), Display | redesigned | activity bar (5 panels), not mode-aware | UI | |
 | 147 | Sidebar panels: Trigger, Decode, Measure, Search, Options, Filter, Log, MCP | partial | Device, Trigger, Measure, Decoders, Search | UI | Filter, Log, MCP missing. |

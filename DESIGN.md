@@ -123,6 +123,10 @@ when its screen is built.
 | Rows pre-checked: the first | The row the panel shows, or every row with annotations when it shows all rows. | The list the user looks at is what they mean to export. |
 | "No data to export" message box | The button is disabled, its accessible name says why ("No data to export", "The decoder is still decoding"). | No modal for a state the button can show. |
 | Default name `decoder--yyMMdd-hhmmss` (PXTOOL's double dash) | `decoder-yyMMdd-hhmmss` | PXTOOL's double dash is a slip. |
+| Cursor time is a label; a cursor moves only by dragging | The time in each Measure row is a field: type a time and press Enter | A cursor can be placed exactly. |
+| Protocol list export is a button of the protocol dock only | The same export is also File > Export Protocol List…, which shows the Protocol panel and opens the export popover; the panel's Export button stays | Every export is found under File, next to Export Data. |
+| Zoom buttons act on a "time base" knob in oscilloscope mode, with the same names as in logic mode | In oscilloscope mode the View menu items and the toolbar hints read `Zoom In: shorter time per division`, `Zoom Out: longer time per division` and `Zoom to Fit: fits 10 divisions at the current time per division` | The command does something else there (parity B1), so its name says so. |
+| Language is a menu (Help > Language) that applies on restart | A Language row in Settings > General: System, English, 简体中文; it applies at once and is saved | Same as the appearance row: a setting changes what you see when you change it. System follows the operating system. |
 
 ## Design system (P3)
 
@@ -375,7 +379,7 @@ The window root sets `bg-background text-foreground`.
 
 ### Open points
 
-- Cursor times cannot be typed in yet (the list is read-only). A `NumberInput` per cursor in time units goes in when wanted; `Session.moveCursor` is ready.
+- Done (UI gaps and i18n): cursor times are typed in the Measure panel.
 - The measure point is set from a cursor (`Measure at cursor` with a chosen channel). Pulse measurement applies to logic channels; analog channels are not offered.
 - Time is `sample / sampleRate` from the capture status, counted from the first sample (no trigger-relative time). Without a sample rate the rows show samples only.
 - "New cursor" draw-in motion (design 6.4) is the renderer's, not done here.
@@ -873,7 +877,7 @@ The Settings dialog (`src/features/settings/`), opened by File > Settings… (`M
 | Appearance / style | redesigned | System, Light, Dark; saved in `pxstudio.appearance.v1` (prefs.ts) as before; View > Appearance stays. |
 | Keyboard shortcuts: edit, duplicate warning, reset defaults | done | Per command; saved in `pxstudio.settings.v1` as `{ shortcuts: { [commandId]: keys } }`; `""` is "no shortcut", as PXTOOL's empty cell. Reset one and Reset all. Menu items, toolbar hints and the activity bar follow. |
 | Shortcut recording by pressing the keys | not done | NSH has no raw key event for a field; the field takes the keymap's spelling (`mod+shift+k`, `f5`) and shows the platform's label (`⇧⌘K`). |
-| Language | not done | The app has no i18n resources (`nsh/i18n`); add the choice when they exist. |
+| Language | done (UI gaps and i18n) | System, English, 简体中文 in Settings > General. |
 | Font size | not done | The density is fixed by tokens (`src/ui/density.ts`). |
 | Profile in bar (`displayProfileInBar`) | not done | The app has no equivalent bar. |
 | Quick scroll, abort data (`originalData`), auto scroll to latest data, trigger position in the middle | needs core | Options of the capture and the view in the core; the bridge has no accessor. |
@@ -1469,6 +1473,152 @@ No raw timings are written; all come from `src/ui/motion.ts` through the `ui` co
 
 - Headless tests cannot read the disk (no `fs` grant): the UI test checks the save dialog's title, name and filter and the "Exported" toast; the file's content is checked by `ext/pxstudio-core/tests/protocol_export.rs`.
 - The disabled Export button (no annotations, still decoding) has no headless test of its own.
+
+## UI gaps and i18n (P5, step 13)
+
+Every user-visible text of the shell, `src/ui` and the features (except waveform, DSO and math, routed after the math step merges) comes from `t()` (`src/i18n`); English and 简体中文 resources; Settings > General > Language (System, English, 简体中文). Open requests: the core sends message ids and parameters (today its texts are final English), and a zh-TW pass by a native writer (`src/i18n/glossary/zh-TW.json` is the seed).
+
+### i18n
+
+### How it works
+- `src/i18n/index.ts` is the one place text comes from: `t(key, params?)` wraps `nsh/i18n`'s `t`, with the keys of `en.ts` as its type (a key that is not there does not compile). `addTranslations({ en, "zh-CN": zhCN })` registers the resources when the module loads, so `t` also works at the top level of a module.
+- `en.ts` is the source (`as const`); `zh-CN.ts` is `Record<keyof typeof en, string>`, so `nsh check` fails when a text has no Chinese. Keys are `area.what` (`settings.title`, `trigger.conditionOf`) and `%{name}` is filled from the params. No key may be another key followed by a dot (nsh nests the dictionary by dots): `files.save` and `files.task.save.running` are fine, `files.save` and `files.save.running` are not.
+- Resources are TypeScript modules, not `locales/` files. The two are equivalent for `t`; `locales/` would also type the keys from `.nsh/types/nsh/translations.d.ts` and warn on missing keys, but the app needs the key type in its own modules (`keyOf`, `TextKey`) and the design doc (6.5) names `addTranslations`.
+- A text that is shown must be read where it is shown. A module-level `const items = [{ title: t(...) }]` is read once; use a function (`items()`), a getter (`Command.label`, `PanelSpec.title`) or an expression in the JSX.
+- Dynamic keys (`panel.${id}`, `command.${id}`, `appearance.${id}`, `collect.${mode}`, `files.task.${kind}.${phase}`) go through `keyOf`; their keys are all in `en.ts`.
+### The language
+- `language.ts`: `system | en | zh-CN`, saved in `Storage` as `pxstudio.language.v1` (absent means system). `loadLanguage()` runs in the shell's `prefs` resource before the first frame; `setLanguage()` applies (`setLocale`) and saves. `system` calls `setLocale(null)`: nsh shows the first of the user's preferred languages the app has text for, else English.
+- Settings > General > Language lists System, English and 简体中文 (each language in its own name). The choice applies at once, as the appearance does.
+### Tests
+- The default is `system`. The headless runner's user language is English, so every existing test that matches English text keeps passing without pinning anything.
+- A test of another language sets it through the saved choice (`storage: { "pxstudio.language.v1": "zh-CN" }` in `open`) or through Settings (`id:language:zh-CN`). The Settings fixture calls `loadLanguage()` at start, so each window starts from its own storage and a language chosen by one test does not leak into the next.
+### Routed
+`src/shell/**` (menu, commands, panel titles, toolbar, status bar, title bar), `src/ui/**` (the app-owned labels: More, Resize, Hex color, Color, No rows; the Gallery is a development page and is not routed), `src/store/core.ts` (the no-channels toast) and the features measure, files, decoder (panel, editor, protocol list, export), search, settings, trigger (logic and DSO forms), capture (controls, device panel, repeat interval), postproc, log, mcp and about. Accessibility labels are routed with their visible text. Native dialog titles and filters (open and save) are routed.
+### Not routed (by design)
+- Text from the core and the decoders: message texts (`core.messages()`, toasts of failures, `messageOf(e)`), device option names and choices, decoder names, channel and option descriptions, annotation rows and texts, export format names and options. The core writes them in English. PXTOOL translates decoder strings with `lang/*/dec/*.json`; that needs the core to send ids (request below).
+- Units and numbers (`MHz`, `µs`, `1,024`): `formatRate`, `formatTime`, `formatCount` write the same everywhere. The Intl-based formatting of numbers by region is a later pass.
+- Search notes (`No later match.`) and the log's entries are kept as the string they had when they were made; they do not change with the language afterwards.
+- The GPL text in About stays English (the license text of record); the paragraphs around it are translated.
+- Test fixtures' own debug lines (`Appearance: dark`, `Fit keys: F10`).
+### To route after the merge (outside this branch's files)
+- `src/features/waveform/**`: the waveform panel, trace headers and their context menu, lane labels (`src/waveform/lanes.ts`, `Session` status text).
+- `src/features/dso/**`: the Scope panel (channel config, measurements table `MeasureTable.tsx`, math), `formatTimebase` in `dso/format.ts` (units only), `measureSpecs[k].title`.
+- `src/features/math/**` and whatever the parallel workflow adds.
+- Each routed string needs its key in `en.ts` and `zh-CN.ts`; run `node scripts/i18n-glossary.mjs --check` to see which keys have a PXTOOL id.
+### zh-TW
+Not offered. The converter (`scripts/i18n-glossary.mjs`) turns PXTOOL's `lang/tw` into `src/i18n/glossary/zh-TW.json` (843 ids incl. decoders), but only 67 of the app's 452 keys map to a PXTOOL id (the app's dialogs are redesigned), so a zh-TW resource built from it would be mostly English. Writing zh-TW from zh-CN by character conversion is not accepted for UI text (the terms differ: 文件/檔案, 软件/軟體, 信息/資訊). Open: a zh-TW pass by a native writer, with the glossary as the seed; add `"zh-TW": zhTW` in `index.ts` and a `Language` value.
+### Glossary
+`node scripts/i18n-glossary.mjs [DSView/lang] [--check]` (Node 22.6+; chosen over Python because the repo's tooling is TypeScript/JS and AGENTS.md keeps Python out) writes `src/i18n/glossary/{en,zh-CN,zh-TW}.json` (PXTOOL id to text, Qt `&` mnemonics removed), and `pxtool-ids.json` (app key to PXTOOL id where the English text is the same). `--check` lists each mapped key with the app's Chinese and PXTOOL's. A difference is a decision, not an error: PXTOOL's "Capture" (IDS_TOOLBAR_FILE_CAPTURE) is a screenshot, and its themes are 清新/暗黑, where the app says 采集 and 浅色/深色. `languages/*.ts` (Qt) are not converted: their strings are Qt widget texts of the old UI.
+
+### Cursor times typed in
+
+### Motion inventory: cursor time field
+
+| Element | Motion |
+| --- | --- |
+| Cursor time field | None of its own: the Input's focus ring. A time that does not parse turns the border to the destructive colour at once. |
+| Cursor moving after Enter | The cursor line in the waveform jumps to the new sample; no transition. |
+
+### Redesign
+
+| PXTOOL UI | Redesign | Reason |
+| --- | --- | --- |
+| Cursor time is a label; a cursor moves only by dragging | The time in each Measure row is a field: type a time and press Enter | A cursor can be placed exactly. |
+
+### Parity
+
+| Row | Status |
+| --- | --- |
+| 62 Cursor times typed in | done: `CursorTime` in `MeasurePanel.tsx`, `Session.moveCursor`, `parseTime` in `format.ts` |
+
+### Behaviour
+
+- Accepts `40 µs`, `40us`, `1.5 ms`, `2e-5 s`. A bare number takes the unit the field showed. Without a sample rate the field takes a whole number of samples.
+- The time rounds to the nearest sample and is limited to the last sample of the capture.
+- Text that is not a time changes nothing. Leaving the field puts the cursor's time back.
+
+### Open points
+
+- The Distance rows (Δ) are still read-only.
+
+### File > Export Protocol List…
+
+### Motion inventory: Export Protocol List… from the File menu
+
+| Element | Motion |
+| --- | --- |
+| Lists dock | If it is closed it opens as it does for the Lists command; no motion of its own. |
+| Export popover | The existing Popover enter and exit; it opens as the dock shows. |
+
+### Redesign
+
+| PXTOOL UI | Redesign | Reason |
+| --- | --- | --- |
+| Protocol list export is a button of the protocol dock only | The same export is also File > Export Protocol List…, which shows the Protocol panel and opens the export popover; the panel's Export button stays | Every export is found under File, next to Export Data. |
+
+### Parity
+
+| Row | Status |
+| --- | --- |
+| Post-processing and export options: File menu item for the protocol list export | done: command `file.exportProtocol`, `exportRequest.ts` |
+
+### Behaviour
+
+- The command is off when no decoder is listed, the listed decoder is still decoding, has no annotations, or a file is being written. These are the conditions that disable the panel's button.
+- It acts on the decoder the Protocol panel lists, with the rows the popover starts with.
+- It has no default shortcut. Settings > Keyboard lists it, so the user can bind one.
+
+### Open points
+
+- None.
+
+### Zoom labels in oscilloscope mode
+
+### Motion inventory: zoom hints in oscilloscope mode
+
+| Element | Motion |
+| --- | --- |
+| Zoom menu items and toolbar hints | None. The text changes with the mode; the hint uses the existing tooltip enter and exit. |
+
+### Redesign
+
+| PXTOOL UI | Redesign | Reason |
+| --- | --- | --- |
+| Zoom buttons act on a "time base" knob in oscilloscope mode, with the same names as in logic mode | In oscilloscope mode the View menu items and the toolbar hints read `Zoom In: shorter time per division`, `Zoom Out: longer time per division` and `Zoom to Fit: fits 10 divisions at the current time per division` | The command does something else there (parity B1), so its name says so. |
+
+### Behaviour
+
+- `Command.hint` is set by the command from the work mode. `describe(command)` joins it to the label for the menu; the toolbar passes it as the tooltip text.
+- The toolbar button's accessible name and the Settings > Keyboard name stay `Zoom In`, `Zoom Out`, `Zoom to Fit` in both modes, so a shortcut keeps one name.
+- Zoom to Fit does not change the time per division: it shows the ten divisions at the current one (`ext/pxstudio-core/tests/dso.rs`). Its hint says that, not that it changes the time per division.
+
+### Open points
+
+- The task text asked for Fit to say it changes the time per division. The core's fit keeps it, so the hint states what fit does.
+### i18n
+- Command labels are the texts `command.<id>` (a getter on `Command.label`, set after the definitions in `createCommands`), panel titles are `panel.<id>` (a getter on `PanelSpec.title`), so the menu, the toolbar, the activity bar and the dock tabs follow the language when it changes. The application menu is rebuilt by its effect because `t` is read in it. Details: `src/i18n/NOTES.md`.
+
+### Settings > Language
+
+### Redesign
+| PXTOOL UI | Redesign | Reason |
+| --- | --- | --- |
+| Language is a menu (Help > Language) that applies on restart | A Language row in Settings > General: System, English, 简体中文; it applies at once and is saved | Same as the appearance row: a setting changes what you see when you change it. System follows the operating system. |
+### Parity
+| Row | Status |
+| --- | --- |
+| 137 Language | partial: English and 简体中文 and System. 繁體中文 is not offered (see `src/i18n/NOTES.md`). |
+| 144 Window menu: Themes, Language | partial: Appearance in View and the Settings rows. |
+### Motion inventory: Language row
+| Element | Motion |
+| --- | --- |
+| Language toggle group | The toggle group's own press state. The text of the whole window changes at once, with no transition. |
+### Open points
+- Keyboard-tab command names follow the language; the shortcut text typed is always the keymap's (`mod+shift+k`).
+
+### About
+
+The dialog's text is routed through `t()` (`about.*`); the GPL text stays English and the notice paragraphs are translated. No behaviour change. See `src/i18n/NOTES.md`.
 
 ## Parity decisions (P5)
 
