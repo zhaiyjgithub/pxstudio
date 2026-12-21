@@ -548,6 +548,7 @@ export const zhCN: Record<keyof typeof en, string> = {
   "scope.couplingGnd": "接地",
   "scope.measurements": "测量",
   "scope.measurementsEmpty": "打开一个通道即可查看它的测量值。",
+  "scope.pickMeasurements": "选择测量项",
   "scope.noChannels": "没有示波器通道",
   "scope.noChannelsHelp": "切换到示波器模式后，可设置每格电压并进行测量。",
   "scope.measure.frequency": "频率",

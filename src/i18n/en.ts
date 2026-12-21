@@ -548,6 +548,7 @@ export const en = {
   "scope.couplingGnd": "Ground",
   "scope.measurements": "Measurements",
   "scope.measurementsEmpty": "Turn on a channel to see its measurements.",
+  "scope.pickMeasurements": "Pick measurements",
   "scope.noChannels": "No scope channels",
   "scope.noChannelsHelp": "Switch to oscilloscope mode to set volts per division and measure.",
   "scope.measure.frequency": "Frequency",
