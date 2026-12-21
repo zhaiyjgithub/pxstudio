@@ -99,6 +99,16 @@ export function buildMenu(commands: Record<string, Command>, shell: ShellActions
         },
       ],
     },
-    { label: t("menu.help"), submenu: [item(c["app.about"])] },
+    {
+      label: t("menu.help"),
+      submenu: [
+        item(c["app.manual"]),
+        item(c["app.bugReport"]),
+        item(c["app.update"]),
+        item(c["app.logOptions"]),
+        { type: "separator" },
+        item(c["app.about"]),
+      ],
+    },
   ];
 }

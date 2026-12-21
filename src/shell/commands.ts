@@ -1,7 +1,7 @@
 // Commands: what the app can do, once. The menu, the toolbar and the
 // shortcuts all call the same function (design doc 6.2), so a label,
 // a check mark or a disabled state is never defined twice.
-import { effect, keymap, platform, signal } from "nsh";
+import { effect, keymap, openUrl, platform, signal } from "nsh";
 import type { IconName } from "../ui";
 import { keyOf, t } from "../i18n";
 import { act } from "../store/act";
@@ -15,6 +15,17 @@ import { settingsOf } from "../features/settings/settings";
 import type { Appearance } from "../store/prefs";
 import { addAtCentre, hasActiveCursor, jumpToStart, jumpToTrigger, navCursor, page, removeActive } from "../features/measure/cursors";
 import { sidebarSpecs } from "./panels";
+/** The addresses PXTOOL's Help menu opens (logobar.cpp); the Manual and Update pages follow the language. */
+export const helpLinks = {
+  issues: "https://github.com/DreamSourceLab/DSView/issues",
+  manual: () => t("help.manualUrl"),
+  update: () => t("help.updateUrl"),
+} as const;
+/** What the Help commands reach outside the app; tests replace `openLink`. */
+export const helpDeps = {
+  // A link that cannot be opened is not an error the user can act on.
+  openLink: (url: string): void => void openUrl(url).catch(() => undefined),
+};
 /** How many recent files the File menu lists. */
 export const recentSlots = 5;
 export interface Command {
@@ -157,6 +168,10 @@ export function createCommands(core: Core, shell: ShellActions): Record<string, 
     })),
     { id: "file.clearRecent", enabled: () => files.recent().length > 0, run: files.clearRecent },
     { id: "app.settings", shortcut: "mod+,", icon: "settings", run: settings.show },
+    { id: "app.manual", run: () => helpDeps.openLink(helpLinks.manual()) },
+    { id: "app.bugReport", run: () => helpDeps.openLink(helpLinks.issues) },
+    { id: "app.update", run: () => helpDeps.openLink(helpLinks.update()) },
+    { id: "app.logOptions", run: () => shell.showPanel("log") },
     { id: "app.about", icon: "info", run: about.show },
     {
       id: "capture.toggle",
