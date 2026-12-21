@@ -19,7 +19,7 @@ import {
   Select,
 } from "../../ui";
 import { activeCursor, addAtCentre, jumpTo } from "./cursors";
-import { cursorDeltas, deltaText, formatAt, parseTime, pulseRows } from "./format";
+import { cursorDeltas, deltaSamplesText, deltaText, formatAt, parseTime, pulseRows } from "./format";
 import { createMeasureState } from "./state";
 /** A cursor's time as a field: typing a time and pressing Enter moves the cursor; leaving the field puts the time back. */
 function CursorTime(props: { core: Core; cursorKey: number; sample: number; rate: number; label: string }) {
@@ -132,7 +132,10 @@ export function MeasurePanel(props: { core: Core }) {
               {(d) => (
                 <View class="h-7 flex-row items-center gap-2">
                   <Text class="w-14 text-xs tabular-nums text-muted-foreground">{`C${d().fromLabel} → C${d().toLabel}`}</Text>
-                  <Text class="flex-1 text-sm tabular-nums">{`Δ ${deltaText(d()).time}`}</Text>
+                  <Text class="text-sm tabular-nums">{`Δ ${deltaText(d()).time}`}</Text>
+                  <Text class="flex-1 text-xs tabular-nums text-muted-foreground" testID="measure:delta-samples">
+                    {deltaSamplesText(d()) ?? ""}
+                  </Text>
                   <Text class="text-xs tabular-nums text-muted-foreground">{deltaText(d()).frequency}</Text>
                 </View>
               )}

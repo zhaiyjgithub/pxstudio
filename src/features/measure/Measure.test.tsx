@@ -8,7 +8,7 @@
 // through the app's controls.
 import { expect, open, test } from "nsh/test";
 import { App } from "pxstudio-core";
-import { cursorDeltas, formatAt, formatMeasurement, formatTime, parseTime, pulseRows } from "./format";
+import { cursorDeltas, deltaSamplesText, formatAt, formatMeasurement, formatTime, parseTime, pulseRows } from "./format";
 const shell = () => open("../../../App.tsx", { platform: "macos", width: 1280, height: 800 });
 type Session = Awaited<ReturnType<typeof App.session>>;
 type Harness = { waitUntil: Awaited<ReturnType<typeof shell>>["waitUntil"] };
@@ -90,10 +90,18 @@ test("the Measure panel lists the cursors and the distance between them", async 
   await app.waitUntil(() => app.value(`id:cursor-time:${b}`) === formatAt(3000, rate), { timeout: 5000 });
   const delta = cursorDeltas(viewState().cursors, rate)[0];
   await app.waitFor(`Δ ${formatTime(delta.seconds!)}`);
+  // The distance in samples sits next to the time.
+  await app.waitFor("(2000 samples)", { timeout: 5000 });
   expect(app.count("id:measure:deltas")).toBe(1);
   expect(app.count("C1 → C2")).toBe(1);
   await session.clearCursors();
 }, 180000);
+test("the distance in samples is shown beside the time, and alone without a rate", () => {
+  const [d] = cursorDeltas([{ key: 1, sample: 1000 }, { key: 2, sample: 3000 }] as never, 1e6);
+  expect(deltaSamplesText(d)).toBe("(2000 samples)");
+  const [bare] = cursorDeltas([{ key: 1, sample: 1000 }, { key: 2, sample: 3000 }] as never, 0);
+  expect(deltaSamplesText(bare)).toBeNull();
+});
 test("add, jump, remove and clear change the session's cursors", async () => {
   const app = await shell();
   const { session, viewState } = await ready(app);
@@ -195,6 +203,7 @@ test("the readout shows nothing, then the cursor distance and the pulse numbers"
   await app.waitFor("id:measure-readout", { timeout: 5000 });
   expect(app.accessibility("label:Measurements")).not.toBeNull();
   await app.waitFor(`Δ ${formatTime(delta.seconds!)} · 12.5 kHz`, { timeout: 5000 });
+  await app.waitFor("(2000 samples)", { timeout: 5000 });
   await app.press("label:Measure pulse at cursor 1");
   await app.waitFor("id:measure:card");
   const ms = await session.measurements();

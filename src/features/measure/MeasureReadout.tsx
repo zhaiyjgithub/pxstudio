@@ -5,7 +5,7 @@
 import { Text, View } from "nsh";
 import { t } from "../../i18n";
 import type { Core } from "../../store/core";
-import { cursorDeltas, deltaText, pulseRows } from "./format";
+import { cursorDeltas, deltaSamplesText, deltaText, pulseRows } from "./format";
 import { createMeasureState } from "./state";
 export function MeasureReadout(props: { core: Core }) {
   const state = createMeasureState(props.core);
@@ -20,6 +20,9 @@ export function MeasureReadout(props: { core: Core }) {
               {`Δ ${deltaText(d()).time} · ${deltaText(d()).frequency}`}
             </Text>
           )}
+        </If>
+        <If when={delta() && deltaSamplesText(delta()!)}>
+          {(n) => <Text class="text-xs tabular-nums text-muted-foreground">{n()}</Text>}
         </If>
         <Each of={pulse()} key={(r) => r.kind}>
           {(r) => <Text class="text-xs tabular-nums text-muted-foreground">{`${r().label} ${r().text}`}</Text>}
