@@ -107,6 +107,22 @@ when its screen is built.
 | One vertical bar over everything | The vertical bar starts below the ruler and scrolls only the lanes and their headers | The ruler and cursor flags stay visible |
 | Wheel scrolls lanes when they overflow | Wheel keeps zooming; Alt + wheel and the bar scroll the lanes | The wheel zooms in every waveform view; a mode that depends on content height surprises |
 | Keys known from a help page only | Settings > Keyboard lists every key with Reset; menu items show the accelerator | One command list drives menu, keys and settings |
+| Modal "Interval(s)" dialog (spin box and slider) shown when Repeat is chosen | A popover on an "Interval" button beside the Capture-mode select. Choosing Repeat opens it; OK sets the interval and the mode. The button stays while Repeat is on so the interval can be edited later. | One modal fewer, and the interval is editable after the mode is chosen. |
+| Demo and stream mode: interval fixed at 0.1 s without any UI | Same behaviour. No button. | A fixed value needs no control. |
+| "How it works" group box | One help line under the header. | A box of text the user reads once does not need to be a titled group. |
+| Channel grid with the columns Ch, Polarity, Glitch filter, Invert, Enable, Threshold, Mode | One compact row per channel: the name and index, an Invert switch, a "Remove glitches" switch, then threshold and mode that are disabled until removal is on. | A grid with two header rows and 7 columns does not fit a 320 pt sidebar. |
+| Spin box with the suffix " smp" | `NumberInput` with the unit `smp`. | The shared control. |
+| Apply and Clear in a button row below the grid | The same two buttons in a footer that stays visible while the rows scroll. | The result and the buttons stay together. |
+| Rows only for channels with data | One row for every logic channel the device has, named as in the Device panel. | Same as PXTOOL; the panel lists the channels the filter can address. |
+| `StoreProgress`: start and end cursor `ComboBox`es and an Original / Compressed radio, in the progress modal before the write | One Export dialog with sections: Range ("From" and "To" selects listing "Start/End of capture" and each cursor with its time), Channels (a checkbox per logic channel that is on), Rows (a select: "Only where the data changes" / "Every sample", CSV only). | One dialog instead of a dialog then a modal; the choices sit with the format they apply to. |
+| A second "format options" modal (`InputOutputOptionsDlg`) for ascii, bits, hex, analog, wav | The format's own options render inside the Export dialog under the format select, a control per kind (Switch, NumberInput, Select, Input) with the module's description. | No second dialog. |
+| Channel subset | Added (PXTOOL has none). | Asked for by the task; the core builds a channel subset of the device instance for the output module. |
+| The progress modal's Cancel | A Cancel button on the progress card; a cancel shows a neutral "Export cancelled" toast and no error card. | The card is already the write's place in the UI. |
+| "Data range error" message box | The same text inline under the range, and Export is off. | No modal for a mistake the dialog can show. |
+| `ProtocolExp` modal: a checkbox per row and a format combo, then the save dialog, then a progress modal | An "Export" button in the Protocol panel header opens a popover with the row checklist (with counts) and a format select; "Export…" opens the system save dialog; the write shows on the files feature's progress card with Cancel. | No modal, the export sits where the list is, and every write shares one progress card. |
+| Rows pre-checked: the first | The row the panel shows, or every row with annotations when it shows all rows. | The list the user looks at is what they mean to export. |
+| "No data to export" message box | The button is disabled, its accessible name says why ("No data to export", "The decoder is still decoding"). | No modal for a state the button can show. |
+| Default name `decoder--yyMMdd-hhmmss` (PXTOOL's double dash) | `decoder-yyMMdd-hhmmss` | PXTOOL's double dash is a slip. |
 
 ## Design system (P3)
 
@@ -1293,6 +1309,167 @@ Menu accelerators are the modified keys and F-keys; the rest go through `keymap.
   other uses.
 - Cursor jumps keep the zoom: they set the left edge with `setScaleOffset` (`showRegion` may widen the region).
 
+## Post-processing and export options (P5, step 12)
+
+The Filter sidebar panel is the eighth (`mod+alt+8`; its View menu item comes from the sidebar list). Not done: a File menu item for the protocol list export (it is a popover in the Protocol panel, not a command yet).
+
+The step had converted `core/pxcore/pv/data/logicsnapshot.{cpp,h}` and `pv/storesession.h` from their CRLF line endings to LF; the merge put the original line endings back so the files differ from DSView only by the code change (27 lines).
+
+### Repeat interval (B3)
+
+### Motion inventory
+
+| Element | Motion |
+| --- | --- |
+| Interval popover (open, close) | The nsh-shadcn `Popover` defaults (fade and scale in, out). No custom animation. |
+| Interval button (appears when Repeat is on) | None. It is present or absent with the mode. |
+
+### Redesign
+
+| PXTOOL UI | Redesign | Reason |
+| --- | --- | --- |
+| Modal "Interval(s)" dialog (spin box and slider) shown when Repeat is chosen | A popover on an "Interval" button beside the Capture-mode select. Choosing Repeat opens it; OK sets the interval and the mode. The button stays while Repeat is on so the interval can be edited later. | One modal fewer, and the interval is editable after the mode is chosen. |
+| Demo and stream mode: interval fixed at 0.1 s without any UI | Same behaviour. No button. | A fixed value needs no control. |
+
+### Parity
+
+| PXTOOL function | Status | Note |
+| --- | --- | --- |
+| Repeat interval (parity matrix row 9, §4 B3) | Done on the demo. The non-demo path (popover, OK sets interval and mode, Cancel/Escape leaves the mode) is built but needs hardware to run. | The core rounds to 0.1 s and accepts 0.1 to 10 s, as PXTOOL's spin box. |
+| PXTOOL's slider (0 to 10, whole seconds) | Done | Kept in sync with the number field; the slider's 0 maps to the 0.1 s minimum. |
+| Demo pattern flips to `protocol` (Single) or `random` (Repeat, Loop) on a mode change | Not done | PXTOOL does this in `on_collect_mode`; out of scope for B3. |
+
+### Open points
+
+- The interval popover's hardware path cannot run in the headless tests (the demo is fixed).
+
+### Glitch filter and signal invert (Filter panel)
+
+Where it lives: a new sidebar panel, id `postproc`, title "Filter", icon `funnel`. Reason: PXTOOL gives
+it its own dock, a per-channel table does not fit the Device panel, and the filter edits the captured
+data rather than a device setting.
+
+### Motion inventory
+
+| Element | Motion |
+| --- | --- |
+| Status line text (Not applied, Applying, Applied, ...) | Text swaps in place, no animation. |
+| Applying state | The nsh-shadcn `Spinner` beside the status text while the core runs the filter. |
+| Apply, Clear | The `Button` press scale (`motionClass.press`). |
+| Threshold and mode controls enabling when removal is switched on | The controls' own state wash (`motionClass.state`). |
+| Rows | None. They are plain list rows. |
+
+No raw timings are written; all come from `src/ui/motion.ts` through the `ui` components.
+
+### Redesign
+
+| PXTOOL UI | Redesign | Reason |
+| --- | --- | --- |
+| "How it works" group box | One help line under the header. | A box of text the user reads once does not need to be a titled group. |
+| Channel grid with the columns Ch, Polarity, Glitch filter, Invert, Enable, Threshold, Mode | One compact row per channel: the name and index, an Invert switch, a "Remove glitches" switch, then threshold and mode that are disabled until removal is on. | A grid with two header rows and 7 columns does not fit a 320 pt sidebar. |
+| Spin box with the suffix " smp" | `NumberInput` with the unit `smp`. | The shared control. |
+| Apply and Clear in a button row below the grid | The same two buttons in a footer that stays visible while the rows scroll. | The result and the buttons stay together. |
+| Rows only for channels with data | One row for every logic channel the device has, named as in the Device panel. | Same as PXTOOL; the panel lists the channels the filter can address. |
+
+### Parity (docs/parity-matrix.md rows 87 and 88)
+
+| PXTOOL function | Status | Note |
+| --- | --- | --- |
+| Glitch filter per channel: threshold 1 to 9999 samples, mode Both / High only / Low only (row 87) | Done | `Session.applyGlitchFilter`, `clearGlitchFilter`, `glitchFilter()`. |
+| Signal invert (row 88) | Done | Part of the same config: one Apply covers both. |
+| Status strings "Not applied", "Applying...", "Applied (n region(s) flipped)", "No glitches found", "No data", "Capture is running", "Filter unavailable for loop captures" | Done | |
+| "No channels selected" | Done as a disabled Apply | |
+| Nothing selected with a filter applied: Apply undoes it | Done | |
+| Apply on a loop capture | Refused, as PXTOOL. | Differs from PXTOOL in one case: a loop-flagged capture that has not wrapped (the demo and loaded files count as stream captures) is filterable, see below. |
+
+### Findings and open points
+
+- `SessionService::set_glitch_filter`, `set_signal_invert` and `clear_signal_invert` return `ConfigNotSupported`;
+  the parity matrix lists them as existing. The bridge calls `SigSession` and `data::GlitchFilter` directly, as PXTOOL's dock does.
+- The demo device and loaded files are stream captures, so their snapshots are flagged "loop" and the filter
+  would never run on them (it never does in PXTOOL). `LogicSnapshot::is_linear()` (not a loop capture, or one that has not wrapped)
+  now gates the filter instead of `is_loop()`. Verified on the demo by `tests/glitch.rs` (invert swaps the edge lists, Clear restores them).
+- The filter runs synchronously on the core thread. A very large capture blocks the core until it ends. PXTOOL uses a worker thread.
+- The filter does not re-run decoders or the search results on its own: the decoders refresh on the data update, a search must be run again.
+- Needs hardware: filtering a real buffer-mode capture.
+
+### Export options and cancel
+
+### Motion inventory
+
+| Element | Motion |
+| --- | --- |
+| Export dialog sections (Range, Channels, Rows, format options) | None of their own: they are part of the dialog and open with it (the nsh-shadcn `Dialog` defaults). The format options section appears or goes with the chosen format, without animation. |
+| Range error and channel error lines | The `FieldError` text appears in place, no animation. |
+| Progress card Cancel button | The `Button` press scale (`motionClass.press`); the card leaves as before. |
+| "Export cancelled" | An nsh-shadcn info toast (its defaults). |
+
+### Redesign
+
+| PXTOOL UI | Redesign | Reason |
+| --- | --- | --- |
+| `StoreProgress`: start and end cursor `ComboBox`es and an Original / Compressed radio, in the progress modal before the write | One Export dialog with sections: Range ("From" and "To" selects listing "Start/End of capture" and each cursor with its time), Channels (a checkbox per logic channel that is on), Rows (a select: "Only where the data changes" / "Every sample", CSV only). | One dialog instead of a dialog then a modal; the choices sit with the format they apply to. |
+| A second "format options" modal (`InputOutputOptionsDlg`) for ascii, bits, hex, analog, wav | The format's own options render inside the Export dialog under the format select, a control per kind (Switch, NumberInput, Select, Input) with the module's description. | No second dialog. |
+| Channel subset | Added (PXTOOL has none). | Asked for by the task; the core builds a channel subset of the device instance for the output module. |
+| The progress modal's Cancel | A Cancel button on the progress card; a cancel shows a neutral "Export cancelled" toast and no error card. | The card is already the write's place in the UI. |
+| "Data range error" message box | The same text inline under the range, and Export is off. | No modal for a mistake the dialog can show. |
+
+### Parity (docs/parity-matrix.md rows 95 and 97)
+
+| PXTOOL function | Status | Note |
+| --- | --- | --- |
+| Export range between cursors (row 95) | Done | `ExportOptions.startSample` / `endSample`. The core now cuts at the sample (it used to send whole blocks). |
+| Original / compressed rows (row 95) | Done for CSV | A per-export flag on `StoreSession`, not PXTOOL's persisted global. Only CSV reads it, so the control shows only for CSV. |
+| Per-format options (row 95) | Done | `ExportFormat.options`; only the formats PXTOOL asks options for (ascii, bits, hex, analog, wav). The core's own options (csv `type`, srzip `filename`) are refused. |
+| Channel subset (row 95) | Done | Logic only; not in PXTOOL. |
+| Cancel a save or export (row 97) | Done | `Session.cancelTransfer`; the call rejects with code `cancelled` and the partial file is removed (also when Cancel lands while the core finishes the write). |
+| Remember the last choices | Done | Original and each format's option values are kept in Storage (`pxstudio.files.export-choices.v1`). The range and channels are per capture and not kept. |
+
+### Needs hardware
+
+- DSO and analog exports: the range, channels and rows controls are hidden (logic only); the format options still apply. Not run on hardware.
+
+### Open points
+
+- A cancel that arrives after the core has fully finished (its 300 ms tail ended) cannot be taken back; the export then reports success.
+
+### Shared with the decoder feature
+
+- `Files.writeExternal(request)`: another feature's file (the protocol list) goes through the system save dialog in its own remembered folder (`dirs.protocol`) and the same progress card, with Cancel. `Files.capturedAt()` gives the capture's time for default names.
+
+### Protocol list export
+
+### Motion inventory
+
+| Element | Motion |
+| --- | --- |
+| Export popover (open, close) | The nsh-shadcn `Popover` defaults (fade and scale). No custom animation. |
+| Export button disabled and enabled | The button's own state wash. |
+| Progress | The files feature's progress card (unchanged), with its Cancel. |
+
+### Redesign
+
+| PXTOOL UI | Redesign | Reason |
+| --- | --- | --- |
+| `ProtocolExp` modal: a checkbox per row and a format combo, then the save dialog, then a progress modal | An "Export" button in the Protocol panel header opens a popover with the row checklist (with counts) and a format select; "Export…" opens the system save dialog; the write shows on the files feature's progress card with Cancel. | No modal, the export sits where the list is, and every write shares one progress card. |
+| Rows pre-checked: the first | The row the panel shows, or every row with annotations when it shows all rows. | The list the user looks at is what they mean to export. |
+| "No data to export" message box | The button is disabled, its accessible name says why ("No data to export", "The decoder is still decoding"). | No modal for a state the button can show. |
+| Default name `decoder--yyMMdd-hhmmss` (PXTOOL's double dash) | `decoder-yyMMdd-hhmmss` | PXTOOL's double dash is a slip. |
+
+### Parity (docs/parity-matrix.md row 77)
+
+| PXTOOL function | Status | Note |
+| --- | --- | --- |
+| Protocol list export to CSV or TXT (row 77) | Done | `Session.exportProtocol`, written in Rust (`ext/pxstudio-core/src/protocol_export.rs`), the same header `Id,Time[ns],<rows>`, merge by start sample and time with 2 decimals as PXTOOL's `save_proc`. |
+| CSV escaping | Changed on purpose | PXTOOL writes cells unquoted, so a comma in an annotation breaks the columns; cells with a comma, quote or line break are now quoted. |
+| Cancel | Done | `Session.cancelTransfer`; the `.part` file is removed. |
+| Remembered folder | Done | Its own key (`protocol`) in the files feature's remembered folders. |
+
+### Open points
+
+- Headless tests cannot read the disk (no `fs` grant): the UI test checks the save dialog's title, name and filter and the "Exported" toast; the file's content is checked by `ext/pxstudio-core/tests/protocol_export.rs`.
+- The disabled Export button (no annotations, still decoding) has no headless test of its own.
+
 ## Parity decisions (P5)
 
 The full PXTOOL → PXStudio parity matrix (147 rows, behaviour differences B1–B11, gap classes and a suggested order) is `docs/parity-matrix.md`, rebuilt from both code bases at 5a9aa64. Decisions taken with the user on its behaviour differences:
@@ -1302,7 +1479,7 @@ The full PXTOOL → PXStudio parity matrix (147 rows, behaviour differences B1�
 | B4 file names | `<device>-<la/osc/daq>-<yyMMdd-hhmmss>` from libsigrok's lower-case acronyms and the capture's time (`storesession.cpp:2023-2100`) | Follow PXTOOL: lower-case `la`, `osc`, `daq`, and the capture's time, so existing files sort the same | Done (`names.ts`; the time is the capture's start, as the bridge reports no trigger time) |
 | B5 shortcuts | F1 start, F2 stop, F3/F4 previous/next cursor, F5/F6 previous/next tab, F7 jump to zero, F8/F9/F10 zoom in/out/fit, Ctrl+H add cursor, Ctrl+G measure, Ctrl+F search, Delete removes the active cursor (`appconfig.h:149-168`) | Keep PXTOOL's meaning of F1–F10 and its other keys. Find Next / Find Previous move from F3 / Shift+F3 to ⌘G / ⇧⌘G (Ctrl elsewhere), the platform's find keys. PXStudio's own keys (⌘R, ⌘+/−/0, ⌘B, ⌘J, ⌥⌘1…5) stay as extra keys | Done (waveform interaction; key table there) |
 | B6 collect mode names | Single, Repetitive, Loop | Single, Repeat, Loop ("Rolling" described something else) | Done (`options.ts`) |
-| B3 repeat interval | 0.1 s on the demo device and in stream mode; asked otherwise | Match PXTOOL | To do, next bridge batch |
+| B3 repeat interval | 0.1 s on the demo device and in stream mode; asked otherwise | Match PXTOOL | Done (an Interval popover where PXTOOL asks) |
 | B7 time text | `+1.250us` | Keep PXStudio's `1.25 µs` (four significant digits, unit with a space): a deliberate redesign; copied numbers differ | Recorded |
 | B8 trackpad zoom | Each event zooms a full 1.5× step | Keep PXStudio's proportional zoom (one step per three lines or 100 points): smoother on a trackpad, the same per mouse notch | Recorded |
 | B1 DSO zoom | Zoom steps the timebase | A bug in PXStudio (`ViewState::zoom` had no `hori_knob`) | Done (oscilloscope foundations) |

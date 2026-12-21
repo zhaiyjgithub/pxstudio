@@ -8,7 +8,8 @@ const shell = () => open("../../../App.tsx", { platform: "macos", width: 1280, h
 test("the horizontal thumb pans the view at the same zoom", async () => {
   const app = await shell();
   await app.waitFor("id:status-bar", { timeout: 150000 });
-  await app.waitFor("id:waveform");
+  // The waveform mounts once the core has started: up to a minute for a freshly built runner.
+  await app.waitFor("id:waveform", { timeout: 150000 });
   const session = await App.session();
   const view = await session.viewState();
   await session.setDemoPattern("protocol");

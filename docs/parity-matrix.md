@@ -56,7 +56,7 @@ Total 147 rows. Many "done" rows in the logic workflow are listed once here and 
 | 6 | DSO horizontal timebase ("Buffer" shows time/div; `hori_knob`) | needs core | none | bridge | `SessionService::set_time_base` exists, not on the bridge; `ViewState::hori_knob` is never assigned (B1). | **Update:** done (P5 DSO): `Session.setTimebase`; the capture toolbar's time per division; zoom steps it.
 | 7 | RLE flag derived from the buffer entry (`samplingbar.cpp:1266`) | needs core | none | bridge | Part of the SR_CONF work. |
 | 8 | Collect mode Single / Repetitive / Loop | done | `CaptureControls.tsx`, `Session.setCollectMode` | – | Loop is labelled "Rolling" (`options.ts:35`). |
-| 9 | Repetitive interval dialog, 0.1 s for demo/stream (`samplingbar.cpp:1526-1536`, `interval.cpp`) | needs core | none | bridge | `SigSession::set_repeat_intvl` exists. B3. |
+| 9 | Repetitive interval dialog, 0.1 s for demo/stream (`samplingbar.cpp:1526-1536`, `interval.cpp`) | needs core | none | bridge | `SigSession::set_repeat_intvl` exists. B3. | **Update:** done (P5 post-processing): B3.
 | 10 | Start / Stop (`samplingbar.cpp` `action_run_stop`) | done | `commands.ts` `capture.toggle`, toolbar, `mod+r` | – | "No channels" toast replaces the modal. |
 | 11 | Instant (logic) / Single (DSO) button, label follows mode | partial | `commands.ts` `capture.instant` (menu, `mod+shift+r`) | UI | No toolbar button; label does not follow DSO mode. |
 | 12 | Capture status text: waiting for trigger, triggered, % captured, samples captured | redesigned | `StatusBar.tsx`, `TriggerPanel` `phaseLabel` | – | DESIGN. |
@@ -151,7 +151,7 @@ All rows confirmed against `src/features/trigger/*`, `bridge.cpp` and PXTOOL `tr
 | 74 | Time-ordered list across rows | partial | rows one by one | needs core | DESIGN open point. |
 | 75 | Annotation keyword search with count and prev/next (`searchcombobox.cpp`, `keywordlineedit.cpp`) | not done | none | needs core | Needs a core query over annotation text. |
 | 76 | Protocol list viewer dialog (map zoom: fixed, fit) (`protocollist.cpp`) | not done | none | UI | The dock panel covers the common use. |
-| 77 | Export protocol list as CSV/TXT (`protocolexp.cpp`) | needs core | none | bridge | `export_decoder_table`, `export_data_table_csv` exist. |
+| 77 | Export protocol list as CSV/TXT (`protocolexp.cpp`) | needs core | none | bridge | `export_decoder_table`, `export_data_table_csv` exist. | **Update:** done (P5 post-processing): Protocol panel export.
 | 78 | Decoder trace states: error, "Zoom in for details", "Unshown" | partial | lanes show rows; card shows state | UI+renderer | |
 | 79 | Python/C engine switch | n/a | – | – | No Python. |
 
@@ -171,8 +171,8 @@ All rows confirmed against `src/features/trigger/*`, `bridge.cpp` and PXTOOL `tr
 
 | # | Function | Status | PXStudio | Gap | Note |
 | --- | --- | --- | --- | --- | --- |
-| 87 | Per-channel Invert | needs core | none | bridge | `ISessionService::set_signal_invert` exists. |
-| 88 | Per-channel glitch removal: threshold (samples), mode Both/High/Low, Apply, Clear, status ("n regions", "No glitches found") (`glitchfilterdock.cpp`) | needs core | none; no sidebar panel | bridge | `set_glitch_filter`, `clear_glitch_filter` exist. Unavailable while capturing and for Loop captures. |
+| 87 | Per-channel Invert | needs core | none | bridge | `ISessionService::set_signal_invert` exists. | **Update:** done (P5 post-processing): Filter panel.
+| 88 | Per-channel glitch removal: threshold (samples), mode Both/High/Low, Apply, Clear, status ("n regions", "No glitches found") (`glitchfilterdock.cpp`) | needs core | none; no sidebar panel | bridge | `set_glitch_filter`, `clear_glitch_filter` exist. Unavailable while capturing and for Loop captures. | **Update:** done (P5 post-processing): Filter panel.
 
 ### 3.9 Files and import / export
 
@@ -186,9 +186,9 @@ DESIGN.md has the full table (24 rows). I confirmed the status of each against `
 | 92 | Save session `.dsl` with progress | redesigned | `TransferDialog`, `TaskCard`, `Session.save` | – | |
 | 93 | Save As | redesigned | same command as Save | – | |
 | 94 | Export other formats, format select, last format and folder | redesigned | `TransferDialog`, `Session.export` | – | Default name differs (B4). |
-| 95 | Export range (cursor A to B), channel subset, original/compressed, analog down-sample, ISO-8601 timestamps | needs core | `ExportOptions` = path and format | bridge | `api::ExportConfig` has `channels`, `start_sample`, `end_sample`, `analog_downsample_ratio`, `iso8601_timestamp`, `include_headers` (`types.h:370`). |
+| 95 | Export range (cursor A to B), channel subset, original/compressed, analog down-sample, ISO-8601 timestamps | needs core | `ExportOptions` = path and format | bridge | `api::ExportConfig` has `channels`, `start_sample`, `end_sample`, `analog_downsample_ratio`, `iso8601_timestamp`, `include_headers` (`types.h:370`). | **Update:** done (P5 post-processing): range, channels, original/compressed, format options in the Export dialog.
 | 96 | Per-format options (`inputoutputoptionsdlg`, `sr_output_options_get`) | needs core | none | bridge | |
-| 97 | Cancel a running save/export | needs core | none | bridge | |
+| 97 | Cancel a running save/export | needs core | none | bridge | | **Update:** done (P5 post-processing): Cancel on the progress card.
 | 98 | Import other formats (CSV and other `sr_input` modules) | needs core | none | bridge | |
 | 99 | Session config `.dsc` Load / Store / Default (`mainwindow.cpp:2078-2707`, `gen_config_json`) | needs core | none | core | `AppConfig` and `SigSession` hold the settings; PXTOOL writes device, trigger, channel order and decoders into one JSON. |
 | 100 | Screenshot to PNG/JPEG (`on_screenShot`) | not done | none | UI | No window capture in NSH 0.10 per DESIGN. |
