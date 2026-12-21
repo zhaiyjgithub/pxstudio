@@ -44,6 +44,33 @@ pub async fn open_file(path: String) -> Result<Vec<DecoderLoadResult>, PxError> 
         .await
 }
 
+// ---- sessions ----
+
+/// The app's sessions, in tab order.
+pub async fn sessions() -> Result<Vec<SessionInfo>, PxError> {
+    core::call(|| ffi::session_list().into_iter().map(Into::into).collect()).await
+}
+
+/// Creates a session and makes it the active one: on the demo device (empty
+/// `path`) or on a data file, whose decoders come back too. Nothing is
+/// created when it fails.
+pub async fn create_session(path: String) -> Result<(i32, Vec<DecoderLoadResult>), PxError> {
+    core::try_call(move || {
+        cxx(ffi::session_create(&path)).map(|r| (r.id, r.decoders.into_iter().map(Into::into).collect()))
+    })
+    .await
+}
+
+/// Makes session `id` the active one; the outgoing session's capture stops.
+pub async fn activate_session(id: i32) -> Result<(), PxError> {
+    core::try_call(move || cxx(ffi::session_activate(id))).await
+}
+
+/// Closes session `id`; the last one stays.
+pub async fn close_session(id: i32) -> Result<(), PxError> {
+    core::try_call(move || cxx(ffi::session_close(id))).await
+}
+
 // ---- capture ----
 
 pub async fn capture_status() -> Result<CaptureStatus, PxError> {

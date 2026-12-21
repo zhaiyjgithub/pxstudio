@@ -59,6 +59,9 @@ pub mod ffi {
         TriggerChanged,
         /// An oscilloscope or analog channel's vertical settings changed.
         ProbesChanged,
+        /// A session was created, closed or activated, or one in the
+        /// background changed (its running state, data).
+        SessionsChanged,
         /// Math, FFT or Lissajous settings changed.
         FunctionsChanged,
     }
@@ -79,6 +82,27 @@ pub mod ffi {
         active: bool,
     }
 
+    /// A session of the app (one tab).
+    #[derive(Debug, Clone)]
+    struct SessionRaw {
+        id: i32,
+        /// The tab's name: the file's name, else the device's.
+        title: String,
+        /// `"device"` or `"file"`.
+        kind: String,
+        device_name: String,
+        /// The file's path; empty for a device.
+        path: String,
+        active: bool,
+        running: bool,
+        have_data: bool,
+    }
+    /// A session just created, and the decoders restored from its file.
+    #[derive(Debug, Clone)]
+    struct SessionCreateRaw {
+        id: i32,
+        decoders: Vec<DecoderLoadRaw>,
+    }
     /// The open device.
     #[derive(Debug, Clone)]
     struct DeviceDetail {
@@ -642,6 +666,11 @@ pub mod ffi {
         fn current_device() -> DeviceDetail;
         fn open_device(id: &str) -> Result<()>;
         fn open_file(path: &str) -> Result<Vec<DecoderLoadRaw>>;
+        // ---- sessions ----
+        fn session_list() -> Vec<SessionRaw>;
+        fn session_create(path: &str) -> Result<SessionCreateRaw>;
+        fn session_activate(id: i32) -> Result<()>;
+        fn session_close(id: i32) -> Result<()>;
 
         // ---- capture ----
         fn capture_status() -> CaptureRaw;

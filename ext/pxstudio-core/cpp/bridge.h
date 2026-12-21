@@ -39,6 +39,8 @@ namespace pxbridge {
 
 struct CoreOptions;
 struct DeviceEntry;
+struct SessionRaw;
+struct SessionCreateRaw;
 struct DeviceDetail;
 struct CaptureRaw;
 struct SampleConfigRaw;
@@ -84,6 +86,11 @@ rust::Vec<DeviceEntry> device_list();
 DeviceDetail current_device();
 void open_device(rust::Str id);
 rust::Vec<DecoderLoadRaw> open_file(rust::Str path);
+// ---- sessions ----
+rust::Vec<SessionRaw> session_list();
+SessionCreateRaw session_create(rust::Str path);
+void session_activate(int32_t id);
+void session_close(int32_t id);
 
 // ---- capture ----
 CaptureRaw capture_status();

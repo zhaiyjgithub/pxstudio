@@ -163,6 +163,26 @@ public:
 };
 
 class SessionCallback;
+struct Slot;
+struct TriggerSlotState;
+
+/* The active session's parts, reached through the old `core().session->`
+ * spelling; activating another session re-points them. */
+template <typename T>
+struct ActiveRef {
+    T *ptr = nullptr;
+    T *operator->() const { return ptr; }
+    T *get() const { return ptr; }
+    T &operator*() const { return *ptr; }
+};
+
+/* The slot id events are for: callbacks on other threads compare against it. */
+std::atomic<int> g_active_id{-1};
+
+// Defined once Slot is: the callbacks reach their own session by id.
+pv::SigSession *slot_session(int id);
+void slot_message(int id, int msg);
+double step_timebase(int dir);
 
 class SessionDataGetter : public ISessionDataGetter
 {
@@ -173,9 +193,12 @@ public:
 struct Core
 {
     std::unique_ptr<QCoreApplication> app;
-    std::unique_ptr<pv::SigSession> session;
-    std::unique_ptr<SessionCallback> callback;
-    std::unique_ptr<pv::api::SessionService> service;
+    std::vector<std::unique_ptr<Slot>> tabs;
+    Slot *active = nullptr;
+    int next_slot_id = 0;
+    ActiveRef<pv::SigSession> session;
+    ActiveRef<SessionCallback> callback;
+    ActiveRef<pv::api::SessionService> service;
     std::unique_ptr<pv::StoreSession> store;
     SessionDataGetter data_getter;
     bool store_is_save = false;
@@ -194,46 +217,32 @@ Core &core()
     return *g_core;
 }
 
-void handle_message(int msg)
-{
-    if (!g_core)
-        return;
-    pv::SigSession *session = g_core->session.get();
-    session->broadcast_msg(msg);
-
-    pv::model::ViewState *vs = session->view_state();
-    DeviceAgent *dev = session->get_device();
-    switch (msg) {
-    case DSV_MSG_START_COLLECT_WORK_PREV:
-        g_core->received_bytes = 0;
-        vs->capture_init();
-        break;
-    case DSV_MSG_CURRENT_DEVICE_CHANGED:
-    case DSV_MSG_DEVICE_MODE_CHANGED:
-        if (dev->have_instance() && dev->get_work_mode() == LOGIC && !dev->is_file())
-            vs->auto_set_max_scale();
-        break;
-    default:
-        break;
-    }
-    push(EventKind::CoreMessage, msg);
-}
-
 /* Session callbacks fire on libsigrok's and the decoders' threads as well
  * as on the core thread. They never touch NSH: they queue core-side work
  * (what the Qt MainWindow used to do) and push events to Rust. */
 class SessionCallback : public ISessionCallback, public IMessageSink
 {
 public:
+    explicit SessionCallback(int slot_id) : id(slot_id) {}
+
+    /* Events of a session in the background reach no one: the UI shows the
+     * active session only. */
+    bool live() const { return g_active_id.load() == id; }
+
     void session_error() override
     {
-        on_core([]() {
+        const int slot = id;
+        on_core([slot]() {
             if (!g_core)
                 return;
-            pv::SigSession *s = g_core->session.get();
+            pv::SigSession *s = slot_session(slot);
+            if (!s)
+                return;
             const int err = static_cast<int>(s->get_error());
             if (s->is_working())
                 s->stop_capture();
+            if (g_active_id.load() != slot)
+                return;
             push(EventKind::SessionError, err);
             const char *text = "The capture failed.";
             switch (err) {
@@ -248,35 +257,43 @@ public:
         });
     }
     void session_save() override {}
-    void data_updated() override { push(EventKind::DataUpdated); }
-    void update_capture() override { push(EventKind::DataUpdated); }
-    void cur_snap_samplerate_changed() override { push(EventKind::DataUpdated); }
-    void signals_changed() override { push(EventKind::SignalsChanged); }
+    void data_updated() override { if (live()) push(EventKind::DataUpdated); }
+    void update_capture() override { if (live()) push(EventKind::DataUpdated); }
+    void cur_snap_samplerate_changed() override { if (live()) push(EventKind::DataUpdated); }
+    void signals_changed() override { if (live()) push(EventKind::SignalsChanged); }
     void receive_trigger(quint64 pos) override
     {
-        on_core([pos]() {
-            if (g_core)
-                g_core->session->view_state()->set_trig_index(static_cast<int64_t>(pos));
+        const int slot = id;
+        on_core([slot, pos]() {
+            if (pv::SigSession *s = slot_session(slot))
+                s->view_state()->set_trig_index(static_cast<int64_t>(pos));
         });
+        if (!live())
+            return;
         push(EventKind::TriggerReceived, 0, pos);
     }
-    void frame_ended() override { push(EventKind::FrameEnded); }
-    void frame_began() override { push(EventKind::FrameBegan); }
+    void frame_ended() override { if (live()) push(EventKind::FrameEnded); }
+    void frame_began() override { if (live()) push(EventKind::FrameBegan); }
     void show_region(uint64_t start, uint64_t end, bool keep) override
     {
-        on_core([start, end, keep]() {
-            if (g_core)
-                g_core->session->view_state()->show_region(start, end, keep);
+        const int slot = id;
+        on_core([slot, start, end, keep]() {
+            if (pv::SigSession *s = slot_session(slot))
+                s->view_state()->show_region(start, end, keep);
         });
     }
-    void show_wait_trigger() override { push(EventKind::DataUpdated); }
+    void show_wait_trigger() override { if (live()) push(EventKind::DataUpdated); }
     void repeat_hold(int percent) override
     {
+        if (!live())
+            return;
         push(EventKind::RepeatHold, 0, percent < 0 ? 0 : static_cast<uint64_t>(percent));
     }
-    void decode_done() override { push(EventKind::DecodeDone); }
+    void decode_done() override { if (live()) push(EventKind::DecodeDone); }
     void receive_data_len(quint64 len) override
     {
+        if (!live())
+            return;
         if (g_core)
             g_core->received_bytes = len;
         push(EventKind::ReceivedLength, 0, len);
@@ -284,7 +301,8 @@ public:
     void receive_header() override {}
     void trigger_message(int msg) override
     {
-        on_core([msg]() { handle_message(msg); });
+        const int slot = id;
+        on_core([slot, msg]() { slot_message(slot, msg); });
     }
     void delay_prop_msg(QString text) override
     {
@@ -295,9 +313,119 @@ public:
     {
         push(EventKind::Message, level, 0, text.toStdString());
     }
+
+private:
+    int id;
 };
 
+/* One session of the app: PXTOOL's tab (MainWindow's SessionItem). The
+ * active one is what every `core().session` call reaches. A session in the
+ * background keeps its data, decoders and settings; its capture is stopped. */
+struct Slot
+{
+    int id = 0;
+    std::unique_ptr<pv::SigSession> session;
+    std::unique_ptr<SessionCallback> callback;
+    // Destroyed first: it listens to the session.
+    std::unique_ptr<pv::api::SessionService> service;
+    // The bridge-side trigger copy while the session is in the background.
+    std::shared_ptr<TriggerSlotState> trigger;
+};
+
+Slot *find_slot(int id)
+{
+    if (!g_core)
+        return nullptr;
+    for (auto &s : g_core->tabs)
+        if (s->id == id)
+            return s.get();
+    return nullptr;
+}
+
+pv::SigSession *slot_session(int id)
+{
+    Slot *s = find_slot(id);
+    return s ? s->session.get() : nullptr;
+}
+
+void slot_message(int id, int msg)
+{
+    Slot *slot = find_slot(id);
+    if (!slot)
+        return;
+    pv::SigSession *session = slot->session.get();
+    session->broadcast_msg(msg);
+
+    const bool live = slot == g_core->active;
+    pv::model::ViewState *vs = session->view_state();
+    DeviceAgent *dev = session->get_device();
+    switch (msg) {
+    case DSV_MSG_START_COLLECT_WORK_PREV:
+        if (live)
+            g_core->received_bytes = 0;
+        vs->capture_init();
+        break;
+    case DSV_MSG_CURRENT_DEVICE_CHANGED:
+    case DSV_MSG_DEVICE_MODE_CHANGED:
+        if (dev->have_instance() && dev->get_work_mode() == LOGIC && !dev->is_file())
+            vs->auto_set_max_scale();
+        break;
+    default:
+        break;
+    }
+    if (live)
+        push(EventKind::CoreMessage, msg);
+    else
+        push(EventKind::SessionsChanged);
+}
+
+pv::api::SessionService *new_service(pv::SigSession *session)
+{
+    return new pv::api::SessionService(session, session->get_device());
+}
+
+/* A new empty session: no device yet, never reused ids. */
+Slot *add_slot(Core &c)
+{
+    auto slot = std::make_unique<Slot>();
+    slot->id = c.next_slot_id++;
+    slot->callback.reset(new SessionCallback(slot->id));
+    slot->session.reset(new pv::SigSession());
+    slot->session->set_callback(slot->callback.get());
+    slot->session->set_message_sink(slot->callback.get());
+    slot->service.reset(new_service(slot->session.get()));
+
+    const int id = slot->id;
+    pv::model::ViewState *vs = slot->session->view_state();
+    vs->set_width(1000);
+    // The oscilloscope zooms by stepping the time per division.
+    vs->hori_knob = [](int dir) { return step_timebase(dir); };
+    // Every change, whoever makes it, reaches the renderer's mirror at once
+    // (core_view_published), then the pump through the event.
+    vs->on_changed = [id]() {
+        if (g_active_id.load() != id)
+            return;
+        core_view_published(view_state());
+        push(EventKind::ViewChanged);
+    };
+    Slot *raw = slot.get();
+    c.tabs.push_back(std::move(slot));
+    return raw;
+}
+
+/* Makes `slot` the one `core().session`, `.service` and `.callback` reach. */
+void point_at(Core &c, Slot *slot)
+{
+    c.active = slot;
+    c.session.ptr = slot->session.get();
+    c.callback.ptr = slot->callback.get();
+    c.service.ptr = slot->service.get();
+    g_active_id = slot->id;
+}
+
 // Defined in the trigger section below.
+void trigger_slot_save(Slot &slot);
+void trigger_slot_load(Slot &slot);
 QJsonObject trigger_to_json();
 bool trigger_from_json(const QJsonObject &session);
 void trigger_file_opened();
@@ -567,10 +695,9 @@ void init_core(const CoreOptions &options)
     const std::string lib_dir(options.lib_dir);
     ds_set_user_data_dir(resource_dir.c_str());
 
-    c->callback.reset(new SessionCallback());
-    c->session.reset(new pv::SigSession());
-    c->session->set_callback(c->callback.get());
-    c->session->set_message_sink(c->callback.get());
+    Slot *first = add_slot(*c);
+    point_at(*c, first);
+    c->session->set_as_current();
     if (!c->session->init())
         fail(ErrorCode::InternalError, "libsigrok failed to initialise");
     // SigSession::init() points libsigrok at the app folder's res/; the
@@ -583,23 +710,11 @@ void init_core(const CoreOptions &options)
     if (srd_decoder_load_all() != SRD_OK)
         fail(ErrorCode::InternalError, "the C decoder plugins failed to load");
 
-    pv::model::ViewState *vs = c->session->view_state();
-    vs->set_width(1000);
-    // The oscilloscope zooms by stepping the time per division.
-    vs->hori_knob = [](int dir) { return step_timebase(dir); };
-    // Every change, whoever makes it, reaches the renderer's mirror at once
-    // (core_view_published), then the pump through the event.
-    vs->on_changed = []() {
-        core_view_published(view_state());
-        push(EventKind::ViewChanged);
-    };
-
     g_core = c;
     if (!c->session->set_default_device()) {
         g_core = nullptr;
         fail(ErrorCode::MissingDevice, "no default device");
     }
-    c->service.reset(new pv::api::SessionService(c->session.get(), c->session->get_device()));
     core_view_published(view_state());
     g_ready = true;
 }
@@ -670,6 +785,14 @@ void open_device(rust::Str id)
         listed = listed || std::string(e.id) == text;
     if (!listed)
         fail(ErrorCode::MissingDevice, "no device has the id " + text);
+    // A device is open in one tab only; the demo runs in every tab.
+    for (auto &slot : core().tabs) {
+        if (slot.get() == core().active)
+            continue;
+        DeviceAgent *other = slot->session->get_device();
+        if (other->have_instance() && other->handle() == handle && !other->is_demo())
+            fail(ErrorCode::DeviceError, "the device is open in another tab");
+    }
     if (!core().session->set_device(handle))
         fail(ErrorCode::DeviceError, "the device could not be opened");
     trigger_device_opened();
@@ -721,6 +844,158 @@ rust::Vec<DecoderLoadRaw> open_file(rust::Str path)
     if (!core().session->start_capture(true))
         fail(ErrorCode::LoadFailed, "the file's data could not be read");
     return results;
+}
+
+// ===========================================================================
+// Sessions
+// ===========================================================================
+
+namespace {
+SessionRaw slot_raw(Slot &slot)
+{
+    SessionRaw r;
+    r.id = slot.id;
+    DeviceAgent *dev = slot.session->get_device();
+    const bool present = dev->have_instance();
+    const bool file = present && dev->is_file();
+    r.kind = rust::String(file ? "file" : "device");
+    const QString name = present ? dev->name() : QString();
+    r.device_name = rust::String(name.toStdString());
+    r.path = rust::String(file ? dev->path().toStdString() : std::string());
+    QString title = file ? QFileInfo(dev->path()).fileName() : name;
+    if (title.isEmpty())
+        title = name;
+    r.title = rust::String(title.toStdString());
+    r.active = &slot == core().active;
+    r.running = slot.session->is_working();
+    r.have_data = slot.session->have_view_data();
+    return r;
+}
+
+void refuse_when_storing()
+{
+    if (core().store && core().store->is_busy())
+        fail(ErrorCode::SessionBusy, "a save or export is running");
+}
+
+/* PXTOOL's switch_to_session: the outgoing session stops its capture and
+ * keeps its channel settings, the target takes libsigrok's one active
+ * device (a session in the background holds no device open). */
+void activate_slot(Slot *target)
+{
+    Core &c = core();
+    if (target == c.active)
+        return;
+    refuse_when_storing();
+    Slot *old = c.active;
+    if (old) {
+        if (old->session->is_working())
+            old->session->stop_capture();
+        old->session->save_channel_enabled_states();
+        trigger_slot_save(*old);
+    }
+    point_at(c, target);
+    pv::SigSession *session = target->session.get();
+    session->set_as_current();
+    DeviceAgent *dev = session->get_device();
+    if (dev->have_instance() && !dev->is_custom_device() && dev->handle() != NULL_HANDLE) {
+        struct ds_device_full_info info;
+        const bool held = ds_get_actived_device_info(&info) == SR_OK && info.handle == dev->handle();
+        if (!held && ds_active_device(dev->handle()) == SR_OK) {
+            // Opening a device recreates its channels: the signals follow.
+            dev->update();
+            session->restore_channel_enabled_states();
+            session->refresh_signal_probes();
+        }
+    }
+    trigger_slot_load(*target);
+    core_view_published(view_state());
+}
+
+/* Stops and destroys a session that is not the active one. A file's device
+ * stays in libsigrok's list, as after open_file: ds_remove_device cannot be
+ * trusted with it (the session driver's dev_destroy returns no value, so the
+ * removal can fail with the device freed and still listed). */
+void destroy_slot(Slot *slot)
+{
+    Core &c = core();
+    // Close() stops the decoders and the capture, and clears the global the
+    // library's callbacks use: the active session takes it back below.
+    slot->session->Close();
+    c.session->set_as_current();
+    for (auto it = c.tabs.begin(); it != c.tabs.end(); ++it) {
+        if (it->get() == slot) {
+            c.tabs.erase(it);
+            break;
+        }
+    }
+}
+} // namespace
+
+rust::Vec<SessionRaw> session_list()
+{
+    rust::Vec<SessionRaw> out;
+    for (auto &slot : core().tabs)
+        out.push_back(slot_raw(*slot));
+    return out;
+}
+
+SessionCreateRaw session_create(rust::Str path)
+{
+    Core &c = core();
+    refuse_when_storing();
+    if (c.session->is_working())
+        c.session->stop_capture();
+    Slot *previous = c.active;
+    Slot *slot = add_slot(c);
+    c.session->set_as_current();
+    SessionCreateRaw out;
+    out.id = slot->id;
+    try {
+        activate_slot(slot);
+        if (path.empty()) {
+            if (!slot->session->set_default_device())
+                fail(ErrorCode::MissingDevice, "no default device");
+        } else {
+            out.decoders = open_file(path);
+        }
+    } catch (...) {
+        if (c.active != previous)
+            activate_slot(previous);
+        destroy_slot(slot);
+        throw;
+    }
+    push(EventKind::SessionsChanged);
+    return out;
+}
+
+void session_activate(int32_t id)
+{
+    Slot *slot = find_slot(id);
+    if (!slot)
+        fail(ErrorCode::InvalidRequest, "no session has the id " + std::to_string(id));
+    activate_slot(slot);
+    push(EventKind::SessionsChanged);
+}
+
+void session_close(int32_t id)
+{
+    Core &c = core();
+    Slot *slot = find_slot(id);
+    if (!slot)
+        fail(ErrorCode::InvalidRequest, "no session has the id " + std::to_string(id));
+    if (c.tabs.size() <= 1)
+        fail(ErrorCode::InvalidRequest, "the last session cannot be closed");
+    refuse_when_storing();
+    if (slot == c.active) {
+        // The neighbour on the right, else the one on the left.
+        size_t at = 0;
+        while (c.tabs[at].get() != slot)
+            at++;
+        activate_slot(c.tabs[at + 1 < c.tabs.size() ? at + 1 : at - 1].get());
+    }
+    destroy_slot(slot);
+    push(EventKind::SessionsChanged);
 }
 
 // ===========================================================================
@@ -3013,6 +3288,48 @@ bool trigger_from_json(const QJsonObject &session)
         }
     }
     return ok;
+}
+
+/* The trigger the bridge keeps for a session that is in the background. */
+struct TriggerSlotState {
+    LogicTriggerRaw logic;
+    bool logic_ready = false;
+    DsoCache dso;
+    bool from_file = false;
+};
+
+void trigger_slot_save(Slot &slot)
+{
+    auto state = std::make_shared<TriggerSlotState>();
+    state->logic = g_logic;
+    state->logic_ready = g_logic_ready;
+    state->dso = g_dso;
+    state->from_file = g_trigger_from_file;
+    slot.trigger = std::move(state);
+}
+
+/* The session became the active one: its trigger replaces the bridge's copy,
+ * and a live logic device gets it back in libsigrok's global. */
+void trigger_slot_load(Slot &slot)
+{
+    TriggerSlotState state;
+    if (slot.trigger)
+        state = *slot.trigger;
+    g_logic = state.logic;
+    g_logic_ready = state.logic_ready;
+    g_dso = state.dso;
+    g_trigger_from_file = state.from_file;
+    ds_trigger_reset();
+    ds_trigger_set_pos(1);
+    DeviceAgent *dev = core().session->get_device();
+    if (g_logic_ready && dev->have_instance() && dev->get_work_mode() == LOGIC && !dev->is_file()) {
+        try {
+            apply_logic_trigger(g_logic, logic_channel_count());
+        } catch (const std::exception &) {
+            // The stored trigger does not fit the device any more: the defaults.
+            g_logic_ready = false;
+        }
+    }
 }
 
 /* Another device was opened: a trigger that came from a file goes. */

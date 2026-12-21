@@ -9,6 +9,7 @@ import { Menu, Window } from "nsh/desktop";
 import { createCore } from "../../../store/core";
 import { type Command, createCommands, type ShellActions } from "../../../shell/commands";
 import { buildMenu } from "../../../shell/menu";
+import { ShellTitleBar } from "../../../shell/TitleBar";
 import { Button, Toaster } from "../../../ui";
 import { type FilesDeps, filesOf, realDeps } from "../files";
 import { FilesHost } from "../FilesHost";
@@ -57,13 +58,16 @@ function Body(props: { existing: string[] }) {
     <Button label={c.label} variant="outline" disabled={!(c.enabled?.() ?? true)} onPress={c.run} />
   );
   return (
-    <View class="flex-1 gap-2 bg-background p-4 text-foreground">
-      <View class="flex-row gap-2">
+    <View class="flex-1 gap-2 bg-background text-foreground">
+      {/* The session tabs the file commands act on (open in a tab, close with a question). */}
+      <ShellTitleBar core={core} commands={commands} />
+      <View class="flex-row gap-2 px-4">
         {button(commands["file.open"])}
         {button(commands["file.save"])}
         {button(commands["file.export"])}
         {button(commands["capture.instant"])}
       </View>
+      <Text>{`Sessions: ${core.sessions().length}`}</Text>
       <Text>{`Draft: ${files.draft().path}`}</Text>
       <Text>{`Choices: ${JSON.stringify(files.draft().choices)}`}</Text>
       <Text>{`Open field: ${files.openText()}`}</Text>

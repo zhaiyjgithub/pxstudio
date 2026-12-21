@@ -137,6 +137,7 @@ export { ActivityBar, type ActivityBarProps, type ActivityItem } from "./Activit
 export { AppMenuBar, type AppMenuBarProps } from "./AppMenuBar";
 export { Split, SplitPanel, type SplitPanelProps, type SplitProps } from "./Split";
 export * from "./DataTable";
+export { DocumentTabs, type DocumentTab, type DocumentTabsProps } from "./DocumentTabs";
 export * from "./Dock";
 export { TitleBar, type TitleBarProps } from "./TitleBar";
 export { NumberInput, type NumberInputProps } from "./NumberInput";

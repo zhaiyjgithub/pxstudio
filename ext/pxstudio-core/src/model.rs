@@ -76,6 +76,45 @@ impl From<ffi::DeviceEntry> for DeviceInfo {
     }
 }
 
+/// A session of the app, shown as a tab. Only the active one streams its
+/// capture; a session in the background has its `running` and `haveData`
+/// refreshed on its events.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct SessionInfo {
+    /// Its id, for `App.activateSession` and `App.closeSession`; never
+    /// reused while the app runs.
+    pub id: i32,
+    /// The tab's name: the file's name, else the device's.
+    pub title: String,
+    /// `"device"` or `"file"`.
+    pub kind: String,
+    /// The device's name; empty before a device is open.
+    pub device_name: String,
+    /// The file's path; empty for a device.
+    pub path: String,
+    /// Whether it is the session `Session` reads and changes.
+    pub active: bool,
+    /// Whether a capture runs in it.
+    pub running: bool,
+    /// Whether it holds captured or loaded data.
+    pub have_data: bool,
+}
+
+impl From<ffi::SessionRaw> for SessionInfo {
+    fn from(s: ffi::SessionRaw) -> Self {
+        Self {
+            id: s.id,
+            title: s.title,
+            kind: s.kind,
+            device_name: s.device_name,
+            path: s.path,
+            active: s.active,
+            running: s.running,
+            have_data: s.have_data,
+        }
+    }
+}
+
 /// The open device.
 #[derive(Debug, Clone, Default, PartialEq, JsObject)]
 pub struct CurrentDevice {

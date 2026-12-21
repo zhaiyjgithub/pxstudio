@@ -69,9 +69,13 @@ const typeInto = async (app: App, selector: string, text: string) => {
 const closed = (app: App, selector: string) => app.waitUntil(() => app.count(selector) === 0, { timeout: 10000 });
 
 const askedOpen = (app: App) => app.texts().find((t) => t.startsWith("Asked open: ")) ?? "";
-const backToDemo = async () => {
-  const demo = (await (await App.devices())()).find((d) => d.name === "Demo Device");
-  if (demo) await App.openDevice(demo.id);
+/** Closes every session but the first and shows it: a test's files open in tabs of their own. */
+const backToFirstTab = async () => {
+  const list = await App.sessions();
+  const [first, ...rest] = list().map((s) => s.id);
+  if (first === undefined) return;
+  await App.activateSession(first);
+  for (const id of rest) await App.closeSession(id);
 };
 
 test("Open is on and Save and Export are off without data", async () => {
@@ -121,11 +125,12 @@ test("the menu's shortcuts open the dialogs (Mod+O, Mod+S, Mod+E)", async () => 
   await capture(app);
   // The menu is set once the commands are enabled.
   await new Promise((r) => setTimeout(r, 500));
-  // The capture is unsaved, so Open asks first.
+  // The capture is unsaved, and Open still shows its dialog: a file opens in a tab of its own.
   await app.keyboard.press("mod+o");
-  await app.waitFor("Save captured data?");
+  await app.waitFor("label:File path");
+  expect(app.count("Save captured data?")).toBe(0);
   await app.keyboard.press("escape");
-  await closed(app, "Save captured data?");
+  await closed(app, "label:File path");
   await app.keyboard.press("mod+s");
   await app.waitFor("label:Destination path");
   expect(app.count("label:Export format")).toBe(0);
@@ -148,7 +153,9 @@ test("Save writes a .dsl the core reopens, and the Open dialog lists it as recen
   await app.waitFor("Saved " + path.split("/").pop(), { timeout: 30000 });
   await closed(app, "label:Destination path");
   await app.waitFor("Unsaved: no");
-  // Open it again: the file becomes the device, and the Open dialog lists it.
+  // Open it again: the file opens in a tab of its own, and the Open dialog lists it.
+  const sessions = await App.sessions();
+  const first = sessions()[0].id;
   await app.press("label:Open…");
   await app.waitFor("label:File path");
   await typeInto(app, "label:File path", path);
@@ -157,13 +164,23 @@ test("Save writes a .dsl the core reopens, and the Open dialog lists it as recen
   const device = await App.device();
   await app.waitUntil(() => device()?.isFile === true, { timeout: 10000 });
   expect(device()?.path).toBe(path);
+  await app.waitFor("Sessions: 2");
+  await app.waitUntil(() => sessions().length === 2, { timeout: 10000 });
+  expect(sessions()[1].active).toBe(true);
+  expect(app.accessibility(`id:session-tab:${sessions()[1].id}`)?.name).toBe(path.split("/").pop());
+  // The first tab kept its capture.
+  await App.activateSession(first);
+  const status = await (await App.session()).capture();
+  await app.waitUntil(() => device()?.isFile === false && status().haveData, { timeout: 10000 });
+  await App.activateSession(sessions()[1].id);
+  await app.waitUntil(() => device()?.isFile === true, { timeout: 10000 });
   await app.waitFor("Recent: 1");
   await app.press("label:Open…");
   await app.waitFor("label:Use " + path);
   await app.press("label:Use " + path);
   await app.waitFor(`Open field: ${path}`);
   await app.keyboard.press("escape");
-  await backToDemo();
+  await backToFirstTab();
 }, 240000);
 
 test("a path without .dsl gets it", async () => {
@@ -273,34 +290,99 @@ test("an empty destination turns the button off", async () => {
   await app.waitUntil(() => app.accessibility("role:button[Save]")?.disabled === true, { timeout: 5000 });
 }, 180000);
 
-test("an unsaved capture is asked about before a file replaces it", async () => {
-  const { app } = await fixture();
+/** Two tabs: the first holds an unsaved capture, the second (empty, shown) was added with the plus. */
+const unsavedFirstTab = async (app: App) => {
   await capture(app);
-  // Cancel: nothing opens, the capture is still unsaved.
-  await app.press("label:Open…");
+  const list = await App.sessions();
+  const first = list()[0].id;
+  await app.press("label:New session");
+  await app.waitFor("Sessions: 2");
+  await app.waitFor("Unsaved: no");
+  await app.waitUntil(() => list().length === 2 && list()[0].haveData, { timeout: 10000 });
+  return { list, first };
+};
+test("closing a tab with an unsaved capture asks first", async () => {
+  const { app } = await fixture();
+  const { list, first } = await unsavedFirstTab(app);
+  const second = list()[1].id;
+  // Cancel: the tab stays, and is shown so the question is about what is on screen.
+  await app.press(`id:session-close:${first}`);
   await app.waitFor("Save captured data?");
   await app.press("role:button[Cancel]");
   await closed(app, "Save captured data?");
-  expect(app.count("label:File path")).toBe(0);
+  expect(list().length).toBe(2);
   await app.waitFor("Unsaved: yes");
-  // Don't Save: the Open dialog follows and the capture counts as saved.
-  await app.press("label:Open…");
+  expect(list()[0].active).toBe(true);
+  // Don't Save: it closes, and the tab that was empty takes over.
+  await app.press(`id:session-close:${first}`);
   await app.waitFor("Save captured data?");
   await app.press("role:button[Don't Save]");
-  await app.waitFor("label:File path");
+  await app.waitFor("Sessions: 1");
+  await app.waitUntil(() => list().length === 1 && list()[0].id === second, { timeout: 10000 });
   await app.waitFor("Unsaved: no");
-  await app.keyboard.press("escape");
-  await closed(app, "label:File path");
+  await backToFirstTab();
 }, 240000);
-
-test("Save… in the question leads to the Save dialog", async () => {
+test("Save… in the question writes the file, then closes the tab", async () => {
+  const path = tmp("closing.dsl");
   const { app } = await fixture();
-  await capture(app);
-  await app.press("label:Open…");
+  const { list, first } = await unsavedFirstTab(app);
+  await app.press(`id:session-close:${first}`);
   await app.waitFor("Save captured data?");
   await app.press("role:button[Save…]");
   await app.waitFor("label:Destination path");
   expect(app.count("label:File path")).toBe(0);
+  // The tab stays until the file is written.
+  expect(list().length).toBe(2);
+  await typeInto(app, "label:Destination path", path);
+  await app.press("role:button[Save]");
+  await app.waitFor("Saved " + path.split("/").pop(), { timeout: 30000 });
+  await app.waitFor("Sessions: 1");
+  await app.waitUntil(() => list().length === 1 && list()[0].id !== first, { timeout: 10000 });
+  await backToFirstTab();
+}, 240000);
+test("cancelling the Save dialog keeps the tab", async () => {
+  const { app } = await fixture();
+  const { list, first } = await unsavedFirstTab(app);
+  await app.press(`id:session-close:${first}`);
+  await app.waitFor("Save captured data?");
+  await app.press("role:button[Save…]");
+  await app.waitFor("label:Destination path");
+  await app.keyboard.press("escape");
+  await closed(app, "label:Destination path");
+  expect(list().length).toBe(2);
+  await backToFirstTab();
+}, 240000);
+test("opening a file adds a tab and keeps the first tab's capture", async () => {
+  const path = tmp("tab.dsl");
+  const { app } = await fixture();
+  const session = await capture(app);
+  const status = await session.capture();
+  const samples = status().samples;
+  await session.save(path, () => {});
+  const list = await App.sessions();
+  await app.waitFor("Unsaved: yes");
+  // Straight from the menu's path: no question, a second tab.
+  await app.press("label:Open…");
+  await app.waitFor("label:File path");
+  await typeInto(app, "label:File path", path);
+  await app.press("role:button[Open]");
+  await app.waitFor("Opened " + path.split("/").pop(), { timeout: 30000 });
+  await app.waitFor("Sessions: 2");
+  expect(app.count("Save captured data?")).toBe(0);
+  // The first tab still has its data and its flag; the file's tab is the saved one.
+  await app.waitFor("Unsaved: no");
+  await App.activateSession(list()[0].id);
+  await app.waitFor("Unsaved: yes");
+  await app.waitUntil(() => status().haveData && status().samples === samples, { timeout: 10000 });
+  // A file that fails adds no tab.
+  await app.press("label:Open…");
+  await app.waitFor("label:File path");
+  await typeInto(app, "label:File path", "/no/such/capture.dsl");
+  await app.press("role:button[Open]");
+  await app.waitFor("Could not open capture.dsl: no such file: /no/such/capture.dsl", { timeout: 10000 });
+  expect(list().length).toBe(2);
+  await app.keyboard.press("escape");
+  await backToFirstTab();
 }, 240000);
 test("Browse in the Open dialog takes the native open dialog's path and asks for .dsl files", async () => {
   const picked = "/no/such/picked.dsl";

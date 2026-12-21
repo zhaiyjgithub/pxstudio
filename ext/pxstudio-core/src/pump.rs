@@ -52,6 +52,8 @@ pub struct Dirty {
     pub measures: bool,
     /// Math, FFT and the XY plot.
     pub functions: bool,
+    /// The list of sessions (tabs).
+    pub sessions: bool,
     /// The batch has high-frequency events: hold it open for a frame.
     pub high_rate: bool,
 }
@@ -73,12 +75,13 @@ impl Dirty {
             probes: true,
             measures: true,
             functions: true,
+            sessions: true,
             high_rate: false,
         }
     }
 
     pub fn any(&self) -> bool {
-        self.capture || self.config || self.traces || self.view || self.decoders || self.device || self.devices || self.trigger || self.glitch || self.options || self.probes || self.measures || self.functions
+        self.sessions || self.capture || self.config || self.traces || self.view || self.decoders || self.device || self.devices || self.trigger || self.glitch || self.options || self.probes || self.measures || self.functions
     }
 
     /// Folds `event` in.
@@ -154,7 +157,14 @@ impl Dirty {
             EventKind::TriggerChanged => self.trigger = true,
             EventKind::ProbesChanged => self.probes = true,
             EventKind::FunctionsChanged => self.functions = true,
+            // Another session is the active one: everything the accessors
+            // read comes from it.
+            EventKind::SessionsChanged => *self = Self { high_rate: self.high_rate, ..Self::all() },
             _ => {}
+        }
+        // The tabs show whether a capture runs and whether there is data.
+        if self.capture {
+            self.sessions = true;
         }
     }
 }
@@ -245,6 +255,7 @@ struct Snapshot {
     probes: Option<Vec<ChannelConfig>>,
     measures: Option<Vec<DsoMeasurement>>,
     functions: Option<FunctionState>,
+    sessions: Option<Vec<SessionInfo>>,
 }
 
 /// Reads what `dirty` names from the core and writes the changed signals.
@@ -268,6 +279,7 @@ pub async fn refresh(dirty: Dirty) -> Result<(), PxError> {
             probes: d.probes.then(|| ffi::channel_configs().into_iter().map(Into::into).collect()),
             measures: d.measures.then(crate::api::read_dso_measurements),
             functions: d.functions.then(|| ffi::functions_state().into()),
+            sessions: d.sessions.then(|| ffi::session_list().into_iter().map(Into::into).collect()),
         }
     })
     .await?;
@@ -284,6 +296,7 @@ pub async fn refresh(dirty: Dirty) -> Result<(), PxError> {
     put(snapshot.probes);
     put(snapshot.measures);
     put(snapshot.functions);
+    put(snapshot.sessions);
     Ok(())
 }
 
@@ -389,6 +402,25 @@ mod tests {
         let mut d = Dirty::default();
         d.add(&event(EventKind::TriggerChanged, 0));
         assert!(!d.glitch);
+    }
+    #[test]
+    fn session_changes_mark_everything_and_the_list() {
+        let mut d = Dirty::default();
+        d.add(&event(EventKind::SessionsChanged, 0));
+        assert_eq!(d, Dirty::all());
+        assert!(d.sessions && d.traces && d.decoders && d.trigger && d.view && d.capture && !d.high_rate);
+        // The tabs show whether a capture runs and whether there is data.
+        let mut d = Dirty::default();
+        d.add(&event(EventKind::DataUpdated, 0));
+        assert!(d.sessions);
+        let mut d = Dirty::default();
+        d.add(&event(EventKind::CoreMessage, 5006)); // DSV_MSG_END_COLLECT_WORK
+        assert!(d.sessions);
+        // Nothing else touches the list.
+        let mut d = Dirty::default();
+        d.add(&event(EventKind::TriggerChanged, 0));
+        d.add(&event(EventKind::ViewChanged, 0));
+        assert!(!d.sessions);
     }
     #[test]
     fn messages_are_not_state() {

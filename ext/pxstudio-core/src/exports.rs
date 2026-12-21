@@ -75,6 +75,7 @@ const DEVICE_CHANGE: Dirty = Dirty {
     probes: true,
     measures: true,
     functions: true,
+    sessions: true,
     high_rate: false,
 };
 
@@ -92,6 +93,7 @@ const TRIGGER_ONLY: Dirty = Dirty {
     probes: false,
     measures: false,
     functions: false,
+    sessions: false,
     high_rate: false,
 };
 
@@ -103,7 +105,7 @@ const PROBES_ONLY: Dirty = Dirty { probes: true, measures: true, view: true, ..o
 /// Math, FFT or XY settings changed.
 const FUNCTIONS_ONLY: Dirty = Dirty { functions: true, view: true, ..only(false, false, false, false, false) };
 const fn only(capture: bool, config: bool, traces: bool, view: bool, decoders: bool) -> Dirty {
-    Dirty { capture, config, traces, view, decoders, device: false, devices: false, trigger: false, glitch: false, options: false, probes: false, measures: false, functions: false, high_rate: false }
+    Dirty { capture, config, traces, view, decoders, device: false, devices: false, trigger: false, glitch: false, options: false, probes: false, measures: false, functions: false, sessions: false, high_rate: false }
 }
 
 /// The results of the last decoder restore (`openFile`, `loadDecoders`).
@@ -123,6 +125,14 @@ impl App {
         global::<Vec<DeviceInfo>>()
     }
 
+    /// The app's sessions in tab order; exactly one is `active`. Updates
+    /// when one is created, closed or activated, and while a session in the
+    /// background changes.
+    pub fn sessions(_cx: &mut ModuleCx) -> Signal<Vec<SessionInfo>> {
+        pump::ensure();
+        global::<Vec<SessionInfo>>()
+    }
+
     /// The open device; `null` until the core has started.
     pub fn device(_cx: &mut ModuleCx) -> Signal<Option<CurrentDevice>> {
         pump::ensure();
@@ -136,7 +146,7 @@ impl App {
         global::<Vec<Message>>()
     }
 
-    /// The session (one per app for now), once the core has started.
+    /// The active session, once the core has started.
     pub async fn session() -> Result<Session, JsError> {
         settle(DEVICE_CHANGE).await?;
         Ok(Session {})
@@ -156,6 +166,43 @@ impl App {
         global::<LastLoad>().set(LastLoad(results));
         settle(DEVICE_CHANGE).await?;
         Ok(Session {})
+    }
+
+    /// Opens a data file in a session of its own and makes it the active
+    /// one: reads its data and restores its decoders (`Session.loadResults`).
+    /// Nothing is created when the file cannot be opened.
+    pub async fn open_file_in_new_tab(path: String) -> Result<Session, JsError> {
+        let (_, results) = api::create_session(path).await?;
+        global::<LastLoad>().set(LastLoad(results));
+        settle(DEVICE_CHANGE).await?;
+        Ok(Session {})
+    }
+
+    /// Creates a session on the demo device and makes it the active one.
+    pub async fn create_session() -> Result<SessionInfo, JsError> {
+        let (id, _) = api::create_session(String::new()).await?;
+        settle(DEVICE_CHANGE).await?;
+        let list = api::sessions().await?;
+        list.into_iter()
+            .find(|s| s.id == id)
+            .ok_or_else(|| PxError::new(crate::error::PxErrorCode::InternalError, "the new session is gone").into())
+    }
+
+    /// Makes session `id` (from `sessions`) the active one. The session that
+    /// leaves stops its capture and keeps its data and settings.
+    pub async fn activate_session(id: i32) -> Result<Session, JsError> {
+        api::activate_session(id).await?;
+        settle(DEVICE_CHANGE).await?;
+        Ok(Session {})
+    }
+
+    /// Closes session `id`; the neighbour on the right (else the left) becomes
+    /// the active one when it was. Rejects with `invalidRequest` for the last
+    /// session.
+    pub async fn close_session(id: i32) -> Result<(), JsError> {
+        api::close_session(id).await?;
+        settle(DEVICE_CHANGE).await?;
+        Ok(())
     }
 
     /// Shows the system's open dialog for one file and resolves the path

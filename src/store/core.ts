@@ -20,13 +20,30 @@ import {
   type Message,
   type SampleConfig,
   type Session,
+  type SessionInfo,
   type TraceInfo,
   type TriggerState,
   type ViewState,
 } from "pxstudio-core";
 export interface Core {
-  /** The session, once the core has started. */
+  /** The active session (the one the accessors below read), once the core has started. */
   session: Accessor<Session | undefined>;
+  /** The app's sessions in tab order; exactly one is active. */
+  sessions: Accessor<SessionInfo[]>;
+  /** The active session's id; `undefined` until the core has started. */
+  activeSessionId: Accessor<number | undefined>;
+  /** Creates a session on the demo device and shows it. */
+  newSession: () => void;
+  /** Shows session `id`; the one that leaves stops its capture. */
+  activateSession: (id: number) => void;
+  /** Closes session `id`; the last one stays. Does not ask about unsaved data: `filesOf(core).requestCloseSession` does. */
+  closeSession: (id: number) => void;
+  /** Shows the session before the active one (the last after the first). */
+  prevSession: () => void;
+  /** Shows the session after the active one (the first after the last). */
+  nextSession: () => void;
+  /** Opens a data file in a session of its own; rejects, creating nothing, when it cannot be read. */
+  openFileInNewTab: (path: string) => Promise<Session>;
   devices: Accessor<DeviceInfo[]>;
   device: Accessor<CurrentDevice | null | undefined>;
   messages: Accessor<Message[]>;
@@ -59,6 +76,7 @@ export function createCore(): Core {
   const device = resource(() => App.device());
   const messages = resource(() => App.messages());
   const session = resource(() => App.session());
+  const sessions = resource(() => App.sessions());
   const live = <T,>(read: (s: Session) => Promise<Accessor<T>>) =>
     resource(async () => read(await App.session()));
   const capture = live((s) => s.capture());
@@ -76,8 +94,29 @@ export function createCore(): Core {
     const state = capture()?.()?.state;
     return state === "starting" || state === "recording" || state === "stopping";
   });
+  const sessionList = (): SessionInfo[] => sessions()?.() ?? [];
+  const activeSessionId = () => sessionList().find((s) => s.active)?.id;
+  const activate = (id: number) => {
+    if (id !== activeSessionId()) act(App.activateSession(id));
+  };
+  const step = (by: number) => {
+    const list = sessionList();
+    const at = list.findIndex((s) => s.active);
+    if (list.length < 2 || at < 0) return;
+    activate(list[(at + by + list.length) % list.length].id);
+  };
   return {
     session: () => session(),
+    sessions: sessionList,
+    activeSessionId,
+    newSession: () => act(App.createSession()),
+    activateSession: activate,
+    closeSession: (id) => {
+      if (sessionList().length > 1) act(App.closeSession(id));
+    },
+    prevSession: () => step(-1),
+    nextSession: () => step(1),
+    openFileInNewTab: (path) => App.openFileInNewTab(path),
     devices: () => devices()?.() ?? [],
     device: () => device()?.(),
     messages: () => messages()?.() ?? [],
