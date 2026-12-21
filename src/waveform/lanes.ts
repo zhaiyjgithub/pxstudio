@@ -2,6 +2,7 @@
 // laid out from the session's traces and decoders. The trace headers (P5)
 // use the same layout, so headers and lanes line up.
 import type { DecoderState, FunctionState, TraceInfo } from "pxstudio-core";
+import { t } from "../i18n";
 
 /** A lane as the `pxstudio/waveform` renderer takes it (points). */
 export interface WaveLane {
@@ -66,7 +67,7 @@ export function layoutLanes(
   }
   // The math channel follows the traces; the XY plot shows no lanes at all.
   if (functions?.math.enabled && !functions.xy.enabled) {
-    lanes.push({ kind: "math", y, height: sizes.analog, label: "Math" });
+    lanes.push({ kind: "math", y, height: sizes.analog, label: t("fn.math") });
     y += sizes.analog;
   }
   for (const d of decoders) {

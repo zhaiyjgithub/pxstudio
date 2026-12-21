@@ -12,6 +12,7 @@ import type { Session } from "pxstudio-core";
 import type { WaveLane } from "./lanes";
 
 import type { WavePalette } from "../ui";
+import { t } from "../i18n";
 
 /** The renderer's colors: `wavePalette()` from `src/ui`, read from the theme tokens. */
 export type { WavePalette };
@@ -153,7 +154,7 @@ export function Waveform(props: WaveformProps) {
     <View
       class={props.class}
       testID={props.testID}
-      accessibilityLabel={props.accessibilityLabel ?? "Waveform"}
+      accessibilityLabel={props.accessibilityLabel ?? t("panel.waveform")}
       onLayout={(e) => {
         const w = Math.max(1, Math.round(e.bounds.size.width));
         width.set(w);

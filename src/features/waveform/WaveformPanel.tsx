@@ -4,6 +4,7 @@ import { Menu } from "nsh/desktop";
 import { signal, View } from "nsh";
 import { act } from "../../store/act";
 import type { Core } from "../../store/core";
+import { t } from "../../i18n";
 import { activeCursor } from "../measure/cursors";
 import { defaultLaneSizes, layoutLanes } from "../../waveform/lanes";
 import { channelHeights, rowHeights } from "../../waveform/rows";
@@ -44,11 +45,11 @@ export function WaveformPanel(props: { core: Core }) {
     if (!s) return;
     void Menu.popup(
       [
-        { label: "Add Cursor Here", onSelect: () => void s.addCursor(e.sample) },
-        e.cursor !== null && { label: "Remove Cursor", onSelect: () => void s.removeCursor(e.cursor!) },
-        !!core.viewState()?.measurePoint && { label: "Clear Measure Point", onSelect: () => act(s.clearMeasurePoint()) },
+        { label: t("wave.addCursorHere"), onSelect: () => void s.addCursor(e.sample) },
+        e.cursor !== null && { label: t("wave.removeCursor"), onSelect: () => void s.removeCursor(e.cursor!) },
+        !!core.viewState()?.measurePoint && { label: t("wave.clearMeasurePoint"), onSelect: () => act(s.clearMeasurePoint()) },
         { type: "separator" },
-        { label: "Zoom to Fit", onSelect: () => void s.zoomFit() },
+        { label: t("wave.zoomFit"), onSelect: () => void s.zoomFit() },
       ],
       e.pagePosition,
     );
@@ -78,7 +79,7 @@ export function WaveformPanel(props: { core: Core }) {
                 <View style={{ height: ruler }} />
                 <WaveScrollBar
                   orientation="vertical"
-                  label="Lanes scroll bar"
+                  label={t("wave.lanesScrollBar")}
                   testID="lanes-scroll"
                   class="flex-1"
                   contentSize={Math.max(1, laneEnd() - ruler)}
@@ -94,7 +95,7 @@ export function WaveformPanel(props: { core: Core }) {
                 {(b) => (
                   <WaveScrollBar
                     orientation="horizontal"
-                    label="Waveform scroll bar"
+                    label={t("wave.waveScrollBar")}
                     testID="wave-scroll"
                     class="flex-1"
                     contentSize={b().content}
@@ -111,7 +112,7 @@ export function WaveformPanel(props: { core: Core }) {
                 <Waveform
                   class="flex-1"
                   testID="spectrum"
-                  accessibilityLabel="Spectrum"
+                  accessibilityLabel={t("wave.spectrum")}
                   view="spectrum"
                   session={s()}
                   lanes={[]}
@@ -122,7 +123,7 @@ export function WaveformPanel(props: { core: Core }) {
           </>
             }
           >
-            <Waveform class="flex-1" testID="xy" accessibilityLabel="XY plot" view="xy" session={s()} lanes={[]} palette={wavePalette()} />
+            <Waveform class="flex-1" testID="xy" accessibilityLabel={t("wave.xyPlot")} view="xy" session={s()} lanes={[]} palette={wavePalette()} />
           </If>
         )}
       </If>

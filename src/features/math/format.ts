@@ -1,17 +1,49 @@
 // Names and numbers of the Function panel's controls. The lists themselves
 // (sources, lengths, intervals, V/div, dBV ranges) come from the bridge.
 import type { FftWindow, FftYMode, MathOp, TraceInfo } from "pxstudio-core";
+import { t } from "../../i18n";
 import { formatHertz } from "../dso/format";
 
-export const opTitles: Record<MathOp, string> = { add: "Add", sub: "Subtract", mul: "Multiply", div: "Divide" };
-export const windowTitles: Record<FftWindow, string> = {
-  rectangle: "Rectangle",
-  hann: "Hann",
-  hamming: "Hamming",
-  blackman: "Blackman",
-  flatTop: "Flat top",
+/** The names below are read when asked so they follow the language. */
+export const opTitles: Record<MathOp, string> = {
+  get add() {
+    return t("fn.ops.add");
+  },
+  get sub() {
+    return t("fn.ops.sub");
+  },
+  get mul() {
+    return t("fn.ops.mul");
+  },
+  get div() {
+    return t("fn.ops.div");
+  },
 };
-export const yModeTitles: Record<FftYMode, string> = { linear: "Linear RMS", dbv: "dBV RMS" };
+export const windowTitles: Record<FftWindow, string> = {
+  get rectangle() {
+    return t("fn.win.rectangle");
+  },
+  get hann() {
+    return t("fn.win.hann");
+  },
+  get hamming() {
+    return t("fn.win.hamming");
+  },
+  get blackman() {
+    return t("fn.win.blackman");
+  },
+  get flatTop() {
+    return t("fn.win.flatTop");
+  },
+};
+export const yModeTitles: Record<FftYMode, string> = {
+  get linear() {
+    return t("fn.ymode.linear");
+  },
+  get dbv() {
+    return t("fn.ymode.dbv");
+  },
+};
 
 const num = (n: number) => String(Number(n.toPrecision(4)));
 
@@ -34,5 +66,5 @@ export const formatDbv = (db: number) => `${db} dB`;
 
 /** A channel's name from the traces, else `Channel n`. */
 export function channelName(traces: readonly TraceInfo[], index: number): string {
-  return traces.find((t) => t.index === index)?.name ?? `Channel ${index}`;
+  return traces.find((t) => t.index === index)?.name ?? t("scope.channel", { index });
 }

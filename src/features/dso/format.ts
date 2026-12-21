@@ -1,11 +1,12 @@
 // Numbers and names of the oscilloscope's controls and measurements.
 import type { Coupling, DsoMeasurementKind } from "pxstudio-core";
+import { t } from "../../i18n";
 
 const num = (n: number) => String(Number(n.toPrecision(4)));
 
 /** A time per division in ns: `500` → `"500 ns/div"`, `2e6` → `"2 ms/div"`. */
 export function formatTimebase(ns: number): string {
-  return `${formatTime(ns / 1e9)}/div`;
+  return t("wave.perDiv", { value: formatTime(ns / 1e9) });
 }
 
 /** Seconds with a fitting unit: `2.5e-6` → `"2.5 µs"`. */
@@ -39,12 +40,23 @@ export function formatHertz(hz: number): string {
   return `${num(hz)} Hz`;
 }
 
-export const couplingTitles: Record<Coupling, string> = { dc: "DC", ac: "AC", gnd: "Ground" };
+/** The couplings' names, read when asked so they follow the language. */
+export const couplingTitles: Record<Coupling, string> = {
+  get dc() {
+    return t("scope.couplingDc");
+  },
+  get ac() {
+    return t("scope.couplingAc");
+  },
+  get gnd() {
+    return t("scope.couplingGnd");
+  },
+};
 
 export const factorTitle = (factor: number) => `${factor}×`;
 
 interface MeasureSpec {
-  title: string;
+  readonly title: string;
   format: (value: number) => string;
 }
 
@@ -54,26 +66,26 @@ const percent = (v: number) => `${num(v)} %`;
 
 /** The measurements in the order PXTOOL lists them, with their units. */
 export const measureSpecs: Record<DsoMeasurementKind, MeasureSpec> = {
-  frequency: { title: "Frequency", format: formatHertz },
-  period: { title: "Period", format: time },
-  positiveDuty: { title: "Positive duty", format: percent },
-  negativeDuty: { title: "Negative duty", format: percent },
-  pulseCount: { title: "Pulse count", format: (v) => String(Math.round(v)) },
-  riseTime: { title: "Rise time", format: time },
-  fallTime: { title: "Fall time", format: time },
-  positiveWidth: { title: "Positive width", format: time },
-  negativeWidth: { title: "Negative width", format: time },
-  burstWidth: { title: "Burst width", format: time },
-  amplitude: { title: "Amplitude", format: volts },
-  highLevel: { title: "High level", format: volts },
-  lowLevel: { title: "Low level", format: volts },
-  rms: { title: "RMS", format: volts },
-  mean: { title: "Mean", format: volts },
-  peakToPeak: { title: "Peak to peak", format: volts },
-  maximum: { title: "Maximum", format: volts },
-  minimum: { title: "Minimum", format: volts },
-  positiveOvershoot: { title: "Positive overshoot", format: percent },
-  negativeOvershoot: { title: "Negative overshoot", format: percent },
+  frequency: { get title() { return t("scope.measure.frequency"); }, format: formatHertz },
+  period: { get title() { return t("scope.measure.period"); }, format: time },
+  positiveDuty: { get title() { return t("scope.measure.positiveDuty"); }, format: percent },
+  negativeDuty: { get title() { return t("scope.measure.negativeDuty"); }, format: percent },
+  pulseCount: { get title() { return t("scope.measure.pulseCount"); }, format: (v) => String(Math.round(v)) },
+  riseTime: { get title() { return t("scope.measure.riseTime"); }, format: time },
+  fallTime: { get title() { return t("scope.measure.fallTime"); }, format: time },
+  positiveWidth: { get title() { return t("scope.measure.positiveWidth"); }, format: time },
+  negativeWidth: { get title() { return t("scope.measure.negativeWidth"); }, format: time },
+  burstWidth: { get title() { return t("scope.measure.burstWidth"); }, format: time },
+  amplitude: { get title() { return t("scope.measure.amplitude"); }, format: volts },
+  highLevel: { get title() { return t("scope.measure.highLevel"); }, format: volts },
+  lowLevel: { get title() { return t("scope.measure.lowLevel"); }, format: volts },
+  rms: { get title() { return t("scope.measure.rms"); }, format: volts },
+  mean: { get title() { return t("scope.measure.mean"); }, format: volts },
+  peakToPeak: { get title() { return t("scope.measure.peakToPeak"); }, format: volts },
+  maximum: { get title() { return t("scope.measure.maximum"); }, format: volts },
+  minimum: { get title() { return t("scope.measure.minimum"); }, format: volts },
+  positiveOvershoot: { get title() { return t("scope.measure.positiveOvershoot"); }, format: percent },
+  negativeOvershoot: { get title() { return t("scope.measure.negativeOvershoot"); }, format: percent },
 };
 
 export const measureKinds = Object.keys(measureSpecs) as DsoMeasurementKind[];

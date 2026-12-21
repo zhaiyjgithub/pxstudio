@@ -2,6 +2,7 @@
 // Each change goes to the core at once (`Session.setMath`).
 import { Text, View } from "nsh";
 import type { MathOp, MathPatch } from "pxstudio-core";
+import { t } from "../../i18n";
 import { act } from "../../store/act";
 import type { Core } from "../../store/core";
 import { Card, CardContent, CardHeader, CardTitle, Field, FieldLabel, Select, Switch } from "../../ui";
@@ -18,14 +19,14 @@ export function MathCard(props: { core: Core }) {
   return (
     <Card testID="function:math:card">
       <CardHeader>
-        <CardTitle title="Math" />
+        <CardTitle title={t("fn.math")} />
       </CardHeader>
       <CardContent class="gap-3">
         <View class="h-7 flex-row items-center gap-2">
-          <Text class="min-w-0 flex-1 text-sm">Enable</Text>
+          <Text class="min-w-0 flex-1 text-sm">{t("fn.enable")}</Text>
           <Switch
             size="sm"
-            accessibilityLabel="Enable math"
+            accessibilityLabel={t("fn.enableMath")}
             testID="function:math:enable"
             checked={m().enabled}
             disabled={!m().available}
@@ -34,13 +35,13 @@ export function MathCard(props: { core: Core }) {
         </View>
         <If when={!m().available}>
           <Text class="text-xs text-muted-foreground" testID="function:math:unavailable">
-            Math needs two enabled oscilloscope channels.
+            {t("fn.mathUnavailable")}
           </Text>
         </If>
         <Field disabled={off()}>
-          <FieldLabel label="Operation" />
+          <FieldLabel label={t("fn.operation")} />
           <Select
-            accessibilityLabel="Math operation"
+            accessibilityLabel={t("fn.mathOp")}
             testID="function:math:op"
             class="w-full"
             items={ops.map((o) => ({ value: o, title: opTitles[o] }))}
@@ -50,9 +51,9 @@ export function MathCard(props: { core: Core }) {
           />
         </Field>
         <Field disabled={off()}>
-          <FieldLabel label="Source 1" />
+          <FieldLabel label={t("fn.source1")} />
           <Select
-            accessibilityLabel="Math source 1"
+            accessibilityLabel={t("fn.mathSource1")}
             testID="function:math:source1"
             class="w-full"
             items={sources()}
@@ -62,9 +63,9 @@ export function MathCard(props: { core: Core }) {
           />
         </Field>
         <Field disabled={off()}>
-          <FieldLabel label="Source 2" />
+          <FieldLabel label={t("fn.source2")} />
           <Select
-            accessibilityLabel="Math source 2"
+            accessibilityLabel={t("fn.mathSource2")}
             testID="function:math:source2"
             class="w-full"
             items={sources()}
@@ -74,9 +75,9 @@ export function MathCard(props: { core: Core }) {
           />
         </Field>
         <Field disabled={off()}>
-          <FieldLabel label="Volts per division" />
+          <FieldLabel label={t("scope.vdiv")} />
           <Select
-            accessibilityLabel="Math V/div"
+            accessibilityLabel={t("fn.mathVdiv")}
             testID="function:math:vdiv"
             class="w-full"
             items={m().vdivs.map((v) => ({ value: String(v), title: formatMathVdiv(v, m().unit) }))}

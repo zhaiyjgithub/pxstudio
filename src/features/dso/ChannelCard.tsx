@@ -3,6 +3,7 @@
 // core at once (`Session.setChannelConfig`), also while the scope runs.
 import { Text, View } from "nsh";
 import type { ChannelConfig, ChannelConfigPatch, Coupling } from "pxstudio-core";
+import { t } from "../../i18n";
 import { act } from "../../store/act";
 import type { Core } from "../../store/core";
 import { Card, CardContent, CardHeader, CardTitle, Field, FieldLabel, NumberInput, Select } from "../../ui";
@@ -11,12 +12,11 @@ import { couplingTitles, factorTitle, formatVdiv } from "./format";
 export function ChannelCard(props: { core: Core; config: ChannelConfig }) {
   const core = props.core;
   const c = () => props.config;
-  const name = () => core.traces().find((t) => t.index === c().index)?.name ?? `Channel ${c().index}`;
+  const name = () => core.traces().find((t) => t.index === c().index)?.name ?? t("scope.channel", { index: c().index });
   const instant = () => core.running() && core.capture()?.instant === true;
   const off = () => !c().enabled || instant();
   const apply = (patch: ChannelConfigPatch) => act(core.session()?.setChannelConfig(c().index, patch));
   const id = (what: string) => `scope:${what}:${c().index}`;
-  const label = (what: string) => `${what} of channel ${c().index}`;
   return (
     <Card testID={id("card")}>
       <CardHeader>
@@ -25,13 +25,13 @@ export function ChannelCard(props: { core: Core; config: ChannelConfig }) {
       <CardContent class="gap-3">
         <If when={!c().enabled}>
           <Text class="text-xs text-muted-foreground" testID={id("off")}>
-            The channel is off. Turn it on in the Device panel.
+            {t("scope.channelOff")}
           </Text>
         </If>
         <Field disabled={off()}>
-          <FieldLabel label="Volts per division" />
+          <FieldLabel label={t("scope.vdiv")} />
           <Select
-            accessibilityLabel={label("V/div")}
+            accessibilityLabel={t("scope.vdivOf", { index: c().index })}
             testID={id("vdiv")}
             class="w-full"
             items={c().vdivsMv.map((mv) => ({ value: String(mv), title: formatVdiv(mv) }))}
@@ -41,9 +41,9 @@ export function ChannelCard(props: { core: Core; config: ChannelConfig }) {
           />
         </Field>
         <Field disabled={off()}>
-          <FieldLabel label="Offset" />
+          <FieldLabel label={t("scope.offset")} />
           <NumberInput
-            accessibilityLabel={label("Offset")}
+            accessibilityLabel={t("scope.offsetOf", { index: c().index })}
             testID={id("offset")}
             class="w-full"
             min={c().offsetMin}
@@ -59,9 +59,9 @@ export function ChannelCard(props: { core: Core; config: ChannelConfig }) {
           />
         </Field>
         <Field disabled={off()}>
-          <FieldLabel label="Coupling" />
+          <FieldLabel label={t("scope.coupling")} />
           <Select
-            accessibilityLabel={label("Coupling")}
+            accessibilityLabel={t("scope.couplingOf", { index: c().index })}
             testID={id("coupling")}
             class="w-full"
             items={c().couplings.map((k) => ({ value: k, title: couplingTitles[k] }))}
@@ -72,9 +72,9 @@ export function ChannelCard(props: { core: Core; config: ChannelConfig }) {
         </Field>
         <If when={c().kind === "dso"}>
           <Field disabled={off()}>
-            <FieldLabel label="Probe" />
+            <FieldLabel label={t("scope.probe")} />
             <Select
-              accessibilityLabel={label("Probe factor")}
+              accessibilityLabel={t("scope.factorOf", { index: c().index })}
               testID={id("factor")}
               class="w-full"
               items={c().factors.map((f) => ({ value: String(f), title: factorTitle(f) }))}
