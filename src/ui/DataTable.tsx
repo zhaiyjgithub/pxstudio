@@ -4,6 +4,7 @@
 // selection, 28pt rows and tabular numerals.
 import { split, Text, View } from "nsh";
 import { DataTable as BaseDataTable, type DataTableClasses, type DataTableProps as BaseProps } from "nsh/base";
+import { t } from "../i18n";
 import { rowHeight } from "./density";
 
 export type {
@@ -63,7 +64,7 @@ export function DataTable<T = any>(props: DataTableProps<T>) {
       classes={dataTableClasses}
       empty={
         <View class="items-center gap-1">
-          <Text class="text-sm text-muted-foreground">{own.emptyText ?? "No rows"}</Text>
+          <Text class="text-sm text-muted-foreground">{own.emptyText ?? t("ui.noRows")}</Text>
         </View>
       }
       class={own.class}

@@ -3,6 +3,7 @@
 // of numbers. It shows nothing while there is nothing to read. Meant for
 // the status bar (DESIGN.md, Measure and cursors); numbers are never animated.
 import { Text, View } from "nsh";
+import { t } from "../../i18n";
 import type { Core } from "../../store/core";
 import { cursorDeltas, deltaText, pulseRows } from "./format";
 import { createMeasureState } from "./state";
@@ -12,7 +13,7 @@ export function MeasureReadout(props: { core: Core }) {
   const pulse = () => (state.point() ? pulseRows(state.measurements()) : []);
   return (
     <If when={delta() || state.point()}>
-      <View testID="measure-readout" accessibilityLabel="Measurements" class="flex-row items-center gap-3">
+      <View testID="measure-readout" accessibilityLabel={t("measure.readout")} class="flex-row items-center gap-3">
         <If when={delta()}>
           {(d) => (
             <Text class="text-xs tabular-nums text-muted-foreground">

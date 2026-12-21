@@ -8,7 +8,7 @@
 // through the app's controls.
 import { expect, open, test } from "nsh/test";
 import { App } from "pxstudio-core";
-import { cursorDeltas, formatAt, formatMeasurement, formatTime, pulseRows } from "./format";
+import { cursorDeltas, formatAt, formatMeasurement, formatTime, parseTime, pulseRows } from "./format";
 const shell = () => open("../../../App.tsx", { platform: "macos", width: 1280, height: 800 });
 type Session = Awaited<ReturnType<typeof App.session>>;
 type Harness = { waitUntil: Awaited<ReturnType<typeof shell>>["waitUntil"] };
@@ -57,6 +57,23 @@ test("times, deltas and measurements are formatted with units", () => {
   expect(deltas[0]).toMatchObject({ from: 9, to: 7, fromLabel: 2, toLabel: 1, samples: 2000, seconds: 80e-6 });
   expect(Math.round(deltas[0].hz!)).toBe(12500);
 });
+test("typed cursor times are parsed with units", () => {
+  expect(parseTime("40 µs", 25e6)).toBe(1000);
+  expect(parseTime("40us", 25e6)).toBe(1000);
+  expect(parseTime("0.04ms", 25e6)).toBe(1000);
+  expect(parseTime("4e-5", 25e6)).toBe(1000);
+  expect(parseTime("1.5 s", 1000)).toBe(1500);
+  // A bare number keeps the unit the field showed.
+  expect(parseTime("80", 25e6, "40 µs")).toBe(2000);
+  expect(parseTime("80", 25e6)).toBe(2e9);
+  expect(parseTime("1000", 0)).toBe(1000);
+  expect(parseTime("1000 samples", 0)).toBe(1000);
+  expect(parseTime("5 µs", 0)).toBeNull();
+  expect(parseTime("abc", 25e6)).toBeNull();
+  expect(parseTime("-3 us", 25e6)).toBeNull();
+  expect(parseTime("3 parsec", 25e6)).toBeNull();
+  expect(parseTime("", 25e6)).toBeNull();
+});
 test("the Measure panel lists the cursors and the distance between them", async () => {
   const app = await shell();
   const { session, capture, viewState } = await ready(app);
@@ -69,8 +86,8 @@ test("the Measure panel lists the cursors and the distance between them", async 
   await app.waitUntil(() => viewState().cursors.length === 2, { timeout: 5000 });
   await app.waitFor(`id:cursor:${a}`);
   await app.waitFor(`id:cursor:${b}`);
-  await app.waitFor(formatAt(1000, rate));
-  await app.waitFor(formatAt(3000, rate));
+  await app.waitUntil(() => app.value(`id:cursor-time:${a}`) === formatAt(1000, rate), { timeout: 5000 });
+  await app.waitUntil(() => app.value(`id:cursor-time:${b}`) === formatAt(3000, rate), { timeout: 5000 });
   const delta = cursorDeltas(viewState().cursors, rate)[0];
   await app.waitFor(`Δ ${formatTime(delta.seconds!)}`);
   expect(app.count("id:measure:deltas")).toBe(1);
@@ -102,6 +119,26 @@ test("add, jump, remove and clear change the session's cursors", async () => {
   await app.waitUntil(() => viewState().cursors.length === 0, { timeout: 5000 });
   await app.waitFor(noCursors);
   await session.zoomFit(false);
+}, 180000);
+test("a typed cursor time moves the cursor; text that is not a time changes nothing", async () => {
+  const app = await shell();
+  const { session, capture, viewState } = await ready(app);
+  const rate = capture().sampleRate;
+  const cursor = await session.addCursor(1000);
+  const field = `id:cursor-time:${cursor}`;
+  await app.waitFor(field);
+  expect(app.accessibility("label:Time of cursor 1")).not.toBeNull();
+  await app.clear("label:Time of cursor 1");
+  await app.type("label:Time of cursor 1", formatTime(3000 / rate));
+  await app.submit("label:Time of cursor 1");
+  await app.waitUntil(() => viewState().cursors[0]?.sample === 3000, { timeout: 5000 });
+  await app.waitUntil(() => app.value(field) === formatAt(3000, rate), { timeout: 5000 });
+  // Text that is not a time changes nothing.
+  await app.clear("label:Time of cursor 1");
+  await app.type("label:Time of cursor 1", "soon");
+  await app.submit("label:Time of cursor 1");
+  expect(viewState().cursors[0].sample).toBe(3000);
+  await session.clearCursors();
 }, 180000);
 test("the pulse card shows the measurements and Clear removes the measure point", async () => {
   const app = await shell();

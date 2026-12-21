@@ -2,6 +2,7 @@
 // the "Interval" button; OK applies it. Devices that fix the interval (the
 // demo, stream mode) never show it.
 import { signal, Text, View } from "nsh";
+import { t } from "../../i18n";
 import { Button, DropdownMenuTrigger, NumberInput, Popover, PopoverContent, Slider } from "../../ui";
 export const MIN_INTERVAL = 0.1;
 export const MAX_INTERVAL = 10;
@@ -31,8 +32,8 @@ export function RepeatInterval(props: {
         <DropdownMenuTrigger
           variant="outline"
           size="sm"
-          label="Interval"
-          accessibilityLabel="Repeat interval"
+          label={t("capture.interval")}
+          accessibilityLabel={t("capture.repeatInterval")}
           testID="capture:interval"
           role="button"
           class="h-7 px-2.5"
@@ -40,10 +41,10 @@ export function RepeatInterval(props: {
       }
     >
       <PopoverContent class="w-64 gap-3">
-        <Text class="text-sm font-medium">Repeat interval</Text>
+        <Text class="text-sm font-medium">{t("capture.repeatInterval")}</Text>
         <View class="flex-row items-center gap-2">
           <NumberInput
-            accessibilityLabel="Repeat interval (s)"
+            accessibilityLabel={t("capture.repeatIntervalSeconds")}
             testID="capture:interval-value"
             class="flex-1"
             min={MIN_INTERVAL}
@@ -56,7 +57,7 @@ export function RepeatInterval(props: {
           />
         </View>
         <Slider
-          accessibilityLabel="Repeat interval slider"
+          accessibilityLabel={t("capture.repeatIntervalSlider")}
           testID="capture:interval-slider"
           min={0}
           max={10}
@@ -68,15 +69,15 @@ export function RepeatInterval(props: {
           <Button
             variant="outline"
             size="sm"
-            label="Cancel"
-            accessibilityLabel="Cancel interval"
+            label={t("common.cancel")}
+            accessibilityLabel={t("capture.cancelInterval")}
             testID="capture:interval-cancel"
             onPress={() => props.onOpenChange(false)}
           />
           <Button
             size="sm"
-            label="OK"
-            accessibilityLabel="Apply interval"
+            label={t("common.ok")}
+            accessibilityLabel={t("capture.applyInterval")}
             testID="capture:interval-ok"
             onPress={() => props.onApply(clampInterval(shown(), props.value))}
           />

@@ -17,6 +17,8 @@ import {
   toast,
   type ToolbarAction,
 } from "../ui";
+import { t } from "../i18n";
+import { loadLanguage } from "../i18n/language";
 import { CaptureControls } from "../features/capture/CaptureControls";
 import { FilesHost } from "../features/files/FilesHost";
 import { AboutHost } from "../features/about/AboutHost";
@@ -33,7 +35,7 @@ import {
   saveSidebar,
   type Prefs,
 } from "../store/prefs";
-import { bindCommandKeys, type Command, createCommands, type ShellActions, shortcutLabel } from "./commands";
+import { bindCommandKeys, type Command, createCommands, describe, type ShellActions, shortcutLabel } from "./commands";
 import { buildMenu } from "./menu";
 import {
   defaultLayout,
@@ -50,6 +52,7 @@ import { ShellTitleBar } from "./TitleBar";
 const toolbarAction = (c: Command): ToolbarAction => ({
   id: c.id,
   label: c.label,
+  hint: c.hint ? describe(c) : undefined,
   icon: c.icon!,
   shortcut: shortcutLabel(c.shortcut),
   disabled: !(c.enabled?.() ?? true),
@@ -97,6 +100,14 @@ function ShellBody(props: { core: Core; prefs: Prefs }) {
         dock?.selectPanel(id);
       }
     },
+    showPanel: (id) => {
+      if (hidden().includes(id)) {
+        hidden.set(hidden().filter((h) => h !== id));
+        saveHidden(hidden());
+      }
+      dock?.setDockOpen("bottom", true);
+      dock?.selectPanel(id);
+    },
     listsOpen: () => layout().bottom?.open !== false,
     toggleLists: () => dock?.toggleDock("bottom"),
     sidebarPanel: sidePanel,
@@ -131,21 +142,21 @@ function ShellBody(props: { core: Core; prefs: Prefs }) {
     <View class="flex-1">
       <ShellTitleBar core={core} commands={commands} />
       <Toolbar
-        label="Capture"
+        label={t("toolbar.capture")}
         class="h-10 shrink-0 border-b border-border px-2"
         groups={[
-          { id: "capture", label: "Capture", priority: 3, actions: [toolbarAction(commands["capture.toggle"])] },
-          { id: "sampling", label: "Sampling", content: () => <CaptureControls core={core} /> },
+          { id: "capture", label: t("toolbar.capture"), priority: 3, actions: [toolbarAction(commands["capture.toggle"])] },
+          { id: "sampling", label: t("toolbar.sampling"), content: () => <CaptureControls core={core} /> },
           {
             // PXTOOL's FileBar; the first group to collapse into More.
             id: "file",
-            label: "File",
+            label: t("menu.file"),
             priority: 0,
             actions: ["file.open", "file.save", "file.export"].map((id) => toolbarAction(commands[id])),
           },
           {
             id: "view",
-            label: "View",
+            label: t("menu.view"),
             priority: 1,
             actions: ["view.zoomOut", "view.zoomIn", "view.fit"].map((id) => toolbarAction(commands[id])),
           },
@@ -154,7 +165,7 @@ function ShellBody(props: { core: Core; prefs: Prefs }) {
       <View class="flex-1 flex-row">
         <Split
           class="flex-1"
-          handleLabel="Resize sidebar"
+          handleLabel={t("shell.resizeSidebar")}
           onResize={(e) => {
             // The sidebar is the last visible panel.
             const w = e.sizes[e.sizes.length - 1];
@@ -199,7 +210,7 @@ function ShellBody(props: { core: Core; prefs: Prefs }) {
           </SplitPanel>
         </Split>
         <ActivityBar
-          label="Sidebar panels"
+          label={t("shell.sidebarPanels")}
           testID="activity-bar"
           items={sidebarSpecs.map((p) => ({
             id: p.id,
@@ -220,14 +231,15 @@ function ShellBody(props: { core: Core; prefs: Prefs }) {
 }
 export function Shell() {
   const core = createCore();
-  const prefs = resource(() =>
-    loadPrefs(dockPanelIds, {
+  const prefs = resource(async () => {
+    await loadLanguage();
+    return loadPrefs(dockPanelIds, {
       ids: sidebarSpecs.map((p) => p.id),
       initial: { active: firstSidebar, width: sidebarWidth.initial },
       min: sidebarWidth.min,
       max: sidebarWidth.max,
-    }),
-  );
+    });
+  });
   return (
     <View class="flex-1 bg-background text-foreground">
       <If when={prefs()}>{(p) => <ShellBody core={core} prefs={p()} />}</If>

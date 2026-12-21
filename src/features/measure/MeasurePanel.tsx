@@ -3,6 +3,7 @@
 // numbers with units. Cursors and the measure point are the session's;
 // this panel only calls its methods.
 import { signal, Text, View } from "nsh";
+import { t } from "../../i18n";
 import { act } from "../../store/act";
 import type { Core } from "../../store/core";
 import {
@@ -13,12 +14,43 @@ import {
   CardHeader,
   CardTitle,
   IconButton,
+  Input,
   ScrollArea,
   Select,
 } from "../../ui";
 import { activeCursor, addAtCentre, jumpTo } from "./cursors";
-import { cursorDeltas, deltaText, formatAt, pulseRows } from "./format";
+import { cursorDeltas, deltaText, formatAt, parseTime, pulseRows } from "./format";
 import { createMeasureState } from "./state";
+/** A cursor's time as a field: typing a time and pressing Enter moves the cursor; leaving the field puts the time back. */
+function CursorTime(props: { core: Core; cursorKey: number; sample: number; rate: number; label: string }) {
+  const draft = signal<string | null>(null);
+  const shown = () => formatAt(props.sample, props.rate);
+  const bad = () => {
+    const d = draft();
+    return d !== null && parseTime(d, props.rate, shown()) === null;
+  };
+  const commit = (text: string) => {
+    const at = parseTime(text, props.rate, shown());
+    if (at === null) return;
+    // The last sample the capture has.
+    const last = Math.max(0, (props.core.capture()?.samples ?? 1) - 1);
+    draft.set(null);
+    act(props.core.session()?.moveCursor(props.cursorKey, Math.min(last, at)));
+  };
+  return (
+    <Input
+      size="sm"
+      class="flex-1 tabular-nums"
+      accessibilityLabel={props.label}
+      testID={`cursor-time:${props.cursorKey}`}
+      value={draft() ?? shown()}
+      invalid={bad()}
+      onChange={({ value }) => draft.set(value)}
+      onSubmit={({ value }) => commit(value)}
+      onBlur={() => draft.set(null)}
+    />
+  );
+}
 export function MeasurePanel(props: { core: Core }) {
   const core = props.core;
   const state = createMeasureState(core);
@@ -29,7 +61,7 @@ export function MeasurePanel(props: { core: Core }) {
     const list = channels();
     return list.find((t) => String(t.index) === chosen())?.index ?? list[0]?.index ?? null;
   };
-  const nameOf = (index: number) => core.traces().find((t) => t.index === index)?.name ?? `Channel ${index}`;
+  const nameOf = (index: number) => core.traces().find((t) => t.index === index)?.name ?? t("measure.channel", { index });
   const deltas = () => cursorDeltas(state.cursors(), state.rate());
   const hasData = () => (core.capture()?.samples ?? 0) > 0;
   return (
@@ -37,11 +69,11 @@ export function MeasurePanel(props: { core: Core }) {
       <View class="gap-4 p-3">
         <View class="gap-1">
           <View class="h-7 flex-row items-center gap-1">
-            <Text class="flex-1 text-sm font-medium">Cursors</Text>
-            <IconButton icon="plus" label="Add cursor" testID="measure:add" disabled={!hasData()} onPress={() => addAtCentre(core)} />
+            <Text class="flex-1 text-sm font-medium">{t("measure.cursors")}</Text>
+            <IconButton icon="plus" label={t("measure.addCursor")} testID="measure:add" disabled={!hasData()} onPress={() => addAtCentre(core)} />
             <IconButton
               icon="trash-2"
-              label="Clear cursors"
+              label={t("measure.clearCursors")}
               testID="measure:clear"
               disabled={state.cursors().length === 0}
               onPress={() => act(core.session()?.clearCursors())}
@@ -49,17 +81,23 @@ export function MeasurePanel(props: { core: Core }) {
           </View>
           <If
             when={state.cursors().length > 0}
-            else={<Text class="text-xs text-muted-foreground">No cursors. Add one here or right-click the waveform.</Text>}
+            else={<Text class="text-xs text-muted-foreground">{t("measure.noCursors")}</Text>}
           >
             <Each of={state.cursors()} key={(c) => c.key}>
               {(c, i) => (
                 <View class="h-7 flex-row items-center gap-1" testID={`cursor:${c().key}`}>
                   <View class="size-2.5 rounded-full bg-cursor" />
                   <Text class="w-6 text-xs tabular-nums text-muted-foreground">{`C${i() + 1}`}</Text>
-                  <Text class="flex-1 text-sm tabular-nums">{formatAt(c().sample, state.rate())}</Text>
+                  <CursorTime
+                    core={core}
+                    cursorKey={c().key}
+                    sample={c().sample}
+                    rate={state.rate()}
+                    label={t("measure.cursorTime", { n: i() + 1 })}
+                  />
                   <IconButton
                     icon="locate-fixed"
-                    label={`Jump to cursor ${i() + 1}`}
+                    label={t("measure.jumpTo", { n: i() + 1 })}
                     size="sm"
                     onPress={() => {
                       activeCursor.set(c().key);
@@ -68,7 +106,7 @@ export function MeasurePanel(props: { core: Core }) {
                   />
                   <IconButton
                     icon="ruler"
-                    label={`Measure pulse at cursor ${i() + 1}`}
+                    label={t("measure.pulseAt", { n: i() + 1 })}
                     size="sm"
                     disabled={channel() === null}
                     onPress={() => {
@@ -78,7 +116,7 @@ export function MeasurePanel(props: { core: Core }) {
                   />
                   <IconButton
                     icon="x"
-                    label={`Remove cursor ${i() + 1}`}
+                    label={t("measure.remove", { n: i() + 1 })}
                     size="sm"
                     onPress={() => act(core.session()?.removeCursor(c().key))}
                   />
@@ -89,7 +127,7 @@ export function MeasurePanel(props: { core: Core }) {
         </View>
         <If when={deltas().length > 0}>
           <View class="gap-1" testID="measure:deltas">
-            <Text class="h-7 text-sm font-medium">Distance</Text>
+            <Text class="h-7 text-sm font-medium">{t("measure.distance")}</Text>
             <Each of={deltas()} key={(d) => `${d.from}:${d.to}`}>
               {(d) => (
                 <View class="h-7 flex-row items-center gap-2">
@@ -103,10 +141,10 @@ export function MeasurePanel(props: { core: Core }) {
         </If>
         <View class="gap-2">
           <View class="h-7 flex-row items-center gap-1">
-            <Text class="flex-1 text-sm font-medium">Pulse</Text>
+            <Text class="flex-1 text-sm font-medium">{t("measure.pulse")}</Text>
             <If when={state.point()}>
               <Button
-                label="Clear"
+                label={t("common.clear")}
                 size="sm"
                 variant="ghost"
                 testID="measure:clear-point"
@@ -115,10 +153,10 @@ export function MeasurePanel(props: { core: Core }) {
             </If>
           </View>
           <Select
-            accessibilityLabel="Measure channel"
+            accessibilityLabel={t("measure.channelLabel")}
             testID="measure:channel"
             class="w-full"
-            placeholder="No logic channel is on"
+            placeholder={t("measure.noLogicChannel")}
             items={channels().map((t) => ({ value: String(t.index), title: t.name }))}
             value={channel() === null ? null : String(channel())}
             disabled={channels().length === 0}
@@ -127,16 +165,14 @@ export function MeasurePanel(props: { core: Core }) {
           <If
             when={state.point()}
             else={
-              <Text class="text-xs text-muted-foreground">
-                Use a cursor's ruler button to measure the pulse under it on the channel above.
-              </Text>
+              <Text class="text-xs text-muted-foreground">{t("measure.pulseHelp")}</Text>
             }
           >
             {(p) => (
-              <Card testID="measure:card" accessibilityLabel="Pulse measurement">
+              <Card testID="measure:card" accessibilityLabel={t("measure.pulseMeasurement")}>
                 <CardHeader>
                   <CardTitle title={nameOf(p().channel)} />
-                  <CardDescription description={`At ${formatAt(p().sample, state.rate())}`} />
+                  <CardDescription description={t("measure.at", { time: formatAt(p().sample, state.rate()) })} />
                 </CardHeader>
                 <CardContent>
                   <Each of={pulseRows(state.measurements())} key={(r) => r.kind}>

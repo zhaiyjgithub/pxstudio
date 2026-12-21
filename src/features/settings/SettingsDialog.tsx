@@ -23,6 +23,8 @@ import {
   ToggleGroup,
   ToggleGroupItem,
 } from "../../ui";
+import { t } from "../../i18n";
+import { type Language, language, languages, setLanguage } from "../../i18n/language";
 import { type Command, isBindable, type ShellActions } from "../../shell/commands";
 import { checkShortcut, type Settings } from "./settings";
 const hintOf = (keys: string | undefined) => {
@@ -70,12 +72,12 @@ function KeyboardTab(props: { settings: Settings; commands: Record<string, Comma
   return (
     <View class="gap-3">
       <Input
-        accessibilityLabel="Filter commands"
-        placeholder="Filter commands"
+        accessibilityLabel={t("settings.filter")}
+        placeholder={t("settings.filter")}
         value={filter()}
         onChange={({ value }) => filter.set(value)}
       />
-      <FieldDescription label="Type a keystroke such as mod+shift+k or f5 and press Enter. Leave it empty for no shortcut." />
+      <FieldDescription label={t("settings.keystrokeHelp")} />
       <Scroll class="h-72" contentClass="gap-2 pr-3">
         <Each of={rows()} key={(c) => c.id}>
           {(c) => (
@@ -87,7 +89,7 @@ function KeyboardTab(props: { settings: Settings; commands: Record<string, Comma
                 <Text class="w-16 text-right text-sm text-muted-foreground">{hintOf(c().shortcut)}</Text>
                 <Input
                   class="w-44"
-                  accessibilityLabel={`Shortcut for ${c().label}`}
+                  accessibilityLabel={t("settings.shortcutFor", { command: c().label })}
                   invalid={errors()[c().id] !== undefined}
                   value={drafts()[c().id] ?? c().shortcut ?? ""}
                   onChange={({ value }) => {
@@ -98,7 +100,7 @@ function KeyboardTab(props: { settings: Settings; commands: Record<string, Comma
                 />
                 <IconButton
                   icon="rotate-cw"
-                  label={`Reset ${c().label} shortcut`}
+                  label={t("settings.resetShortcut", { command: c().label })}
                   disabled={settings.overrides()[c().id] === undefined && drafts()[c().id] === undefined}
                   onPress={() => {
                     settings.resetShortcut(c().id);
@@ -114,7 +116,7 @@ function KeyboardTab(props: { settings: Settings; commands: Record<string, Comma
       <View class="flex-row">
         <Button
           variant="outline"
-          label="Reset all shortcuts"
+          label={t("settings.resetAll")}
           disabled={Object.keys(settings.overrides()).length === 0}
           onPress={() => {
             settings.resetAll();
@@ -142,34 +144,53 @@ export function SettingsDialog(props: {
     >
       <DialogContent>
         <DialogHeader>
-          <DialogTitle text="Settings" />
-          <DialogDescription text="Changes apply and are saved as you make them." />
+          <DialogTitle text={t("settings.title")} />
+          <DialogDescription text={t("settings.description")} />
         </DialogHeader>
         <Tabs value={tab()} onValueChange={({ value }) => tab.set(value)}>
-          <TabsList accessibilityLabel="Settings sections">
-            <TabsTrigger value="general" label="General" />
-            <TabsTrigger value="keyboard" label="Keyboard" />
+          <TabsList accessibilityLabel={t("settings.sections")}>
+            <TabsTrigger value="general" label={t("settings.general")} />
+            <TabsTrigger value="keyboard" label={t("settings.keyboard")} />
           </TabsList>
           <TabsContent value="general" class="pt-3">
             <Field>
-              <FieldLabel label="Appearance" />
+              <FieldLabel label={t("appearance.title")} />
               <ToggleGroup
                 type="single"
                 size="sm"
                 variant="outline"
                 spacing={0}
                 value={[shell.appearance()]}
-                accessibilityLabel="Appearance"
+                accessibilityLabel={t("appearance.title")}
                 onValueChange={({ value }) => {
                   const next = value[0];
                   if (next === "system" || next === "light" || next === "dark") shell.setAppearance(next);
                 }}
               >
-                <ToggleGroupItem value="system" label="System" />
-                <ToggleGroupItem value="light" label="Light" />
-                <ToggleGroupItem value="dark" label="Dark" />
+                <ToggleGroupItem value="system" label={t("appearance.system")} />
+                <ToggleGroupItem value="light" label={t("appearance.light")} />
+                <ToggleGroupItem value="dark" label={t("appearance.dark")} />
               </ToggleGroup>
-              <FieldDescription label="System follows the operating system's light or dark setting." />
+              <FieldDescription label={t("appearance.help")} />
+            </Field>
+            <Field class="pt-4">
+              <FieldLabel label={t("language.title")} />
+              <ToggleGroup
+                type="single"
+                size="sm"
+                variant="outline"
+                spacing={0}
+                value={[language()]}
+                accessibilityLabel={t("language.title")}
+                onValueChange={({ value }) => {
+                  const next = value[0] as Language | undefined;
+                  if (next) setLanguage(next);
+                }}
+              >
+                <ToggleGroupItem value="system" label={t("language.system")} testID="language:system" />
+                <Each of={languages}>{(l) => <ToggleGroupItem value={l().value} label={l().name} testID={`language:${l().value}`} />}</Each>
+              </ToggleGroup>
+              <FieldDescription label={t("language.help")} />
             </Field>
           </TabsContent>
           <TabsContent value="keyboard" class="pt-3">
@@ -177,7 +198,7 @@ export function SettingsDialog(props: {
           </TabsContent>
         </Tabs>
         <DialogFooter>
-          <Button label="Done" onPress={settings.close} />
+          <Button label={t("common.done")} onPress={settings.close} />
         </DialogFooter>
       </DialogContent>
     </Dialog>

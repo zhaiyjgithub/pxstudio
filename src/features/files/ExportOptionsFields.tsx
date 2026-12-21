@@ -5,6 +5,7 @@
 import { Text, View } from "nsh";
 import type { ExportFormat, ExportOption } from "pxstudio-core";
 import { Checkbox, Field, FieldDescription, FieldError, FieldLabel, Input, NumberInput, Select, Switch } from "../../ui";
+import { t } from "../../i18n";
 import type { Core } from "../../store/core";
 import { formatSample } from "../decoder/spec";
 import { EDGE, currentValue, rangeError, channelsError } from "./exportChoices";
@@ -16,7 +17,7 @@ export function rangeItems(core: Core, edge: string) {
     { value: EDGE, title: edge },
     ...core.viewState()?.cursors.map((c, i) => ({
       value: String(c.key),
-      title: `Cursor ${i + 1} (${formatSample(c.sample, rate)})`,
+      title: t("files.cursorAt", { n: i + 1, at: formatSample(c.sample, rate) }),
     })) ?? [],
   ];
 }
@@ -94,39 +95,39 @@ export function ExportOptionsFields(props: { core: Core; files: Files; format: E
     <View class="gap-3" testID="files:options">
       <If when={files.logicExport()}>
         <Field invalid={rangeError(choices(), cursors()) !== null}>
-          <FieldLabel label="Range" />
+          <FieldLabel label={t("files.range")} />
           <View class="flex-row items-center gap-2">
             <Select
-              accessibilityLabel="Export from"
+              accessibilityLabel={t("files.exportFrom")}
               testID="files:from"
               class="min-w-0 flex-1"
-              items={rangeItems(props.core, "Start of capture")}
+              items={rangeItems(props.core, t("files.startOfCapture"))}
               value={choices().from}
               onValueChange={({ value }) => value && files.setRange("from", value)}
             />
-            <Text class="text-sm text-muted-foreground">to</Text>
+            <Text class="text-sm text-muted-foreground">{t("files.to")}</Text>
             <Select
-              accessibilityLabel="Export to"
+              accessibilityLabel={t("files.exportTo")}
               testID="files:to"
               class="min-w-0 flex-1"
-              items={rangeItems(props.core, "End of capture")}
+              items={rangeItems(props.core, t("files.endOfCapture"))}
               value={choices().to}
               onValueChange={({ value }) => value && files.setRange("to", value)}
             />
           </View>
           <If when={rangeError(choices(), cursors())}>{(message) => <FieldError errors={[message()]} />}</If>
           <If when={rangeError(choices(), cursors()) === null}>
-            <FieldDescription label="Place cursors in the waveform to export the part between them." />
+            <FieldDescription label={t("files.rangeHelp")} />
           </If>
         </Field>
         <Field invalid={channelsError(choices()) !== null}>
-          <FieldLabel label="Channels" />
+          <FieldLabel label={t("files.channels")} />
           <View class="flex-row flex-wrap gap-x-3 gap-y-1" testID="files:channels">
             <Each of={files.exportChannels()} key={(c) => c}>
               {(c) => (
                 <View class="flex-row items-center gap-1">
                   <Checkbox
-                    accessibilityLabel={`Export channel ${c()}`}
+                    accessibilityLabel={t("files.exportChannel", { index: c() })}
                     checked={selected(c())}
                     onCheckedChange={({ checked }) => toggle(c(), checked)}
                   />
@@ -139,14 +140,14 @@ export function ExportOptionsFields(props: { core: Core; files: Files; format: E
         </Field>
         <If when={props.format?.id === "csv"}>
           <Field>
-            <FieldLabel label="Rows" />
+            <FieldLabel label={t("files.rows")} />
             <Select
-              accessibilityLabel="Export rows"
+              accessibilityLabel={t("files.exportRows")}
               testID="files:original"
               class="w-full"
               items={[
-                { value: "changes", title: "Only where the data changes" },
-                { value: "every", title: "Every sample" },
+                { value: "changes", title: t("files.rowsChanges") },
+                { value: "every", title: t("files.rowsEvery") },
               ]}
               value={choices().original ? "every" : "changes"}
               onValueChange={({ value }) => value && files.setOriginal(value === "every")}

@@ -3,30 +3,27 @@
 // Windows and Linux draw it in the title bar (`AppMenuBar`).
 import { platform } from "nsh";
 import type { MenuItem } from "nsh/desktop";
-import { type Command, menuKeyOf, recentSlots, type ShellActions } from "./commands";
+import { type Command, describe, menuKeyOf, recentSlots, type ShellActions } from "./commands";
 import { panelSpecs, sidebarSpecs } from "./panels";
 import type { Appearance } from "../store/prefs";
+import { keyOf, t } from "../i18n";
 const item = (c: Command): MenuItem => ({
-  label: c.label,
+  label: describe(c),
   shortcut: menuKeyOf(c),
   disabled: !(c.enabled?.() ?? true),
   ...(c.checked ? { checked: c.checked() } : {}),
   onSelect: c.run,
 });
-const appearances: [Appearance, string][] = [
-  ["system", "System"],
-  ["light", "Light"],
-  ["dark", "Dark"],
-];
+const appearances: Appearance[] = ["system", "light", "dark"];
 export function buildMenu(commands: Record<string, Command>, shell: ShellActions): MenuItem[] {
   const c = commands;
   return [
     {
-      label: "File",
+      label: t("menu.file"),
       submenu: [
         item(c["file.open"]),
         {
-          label: "Open Recent",
+          label: t("menu.openRecent"),
           disabled: !c["file.recent.0"].enabled?.(),
           submenu: [
             ...Array.from({ length: recentSlots }, (_, i) => c[`file.recent.${i}`])
@@ -39,13 +36,14 @@ export function buildMenu(commands: Record<string, Command>, shell: ShellActions
         { type: "separator" },
         item(c["file.save"]),
         item(c["file.export"]),
+        item(c["file.exportProtocol"]),
         { type: "separator" },
         item(c["app.settings"]),
         ...(platform.os === "macos" ? [] : [{ type: "separator" } as MenuItem, { role: "quit" } as MenuItem]),
       ],
     },
     {
-      label: "Capture",
+      label: t("menu.capture"),
       submenu: [
         item(c["capture.toggle"]),
         item(c["capture.instant"]),
@@ -57,7 +55,7 @@ export function buildMenu(commands: Record<string, Command>, shell: ShellActions
       ],
     },
     {
-      label: "View",
+      label: t("menu.view"),
       submenu: [
         item(c["view.zoomIn"]),
         item(c["view.zoomOut"]),
@@ -92,15 +90,15 @@ export function buildMenu(commands: Record<string, Command>, shell: ShellActions
         item(c["view.resetLayout"]),
         { type: "separator" },
         {
-          label: "Appearance",
-          submenu: appearances.map(([id, label]): MenuItem => ({
-            label,
+          label: t("appearance.title"),
+          submenu: appearances.map((id): MenuItem => ({
+            label: t(keyOf(`appearance.${id}`)),
             checked: shell.appearance() === id,
             onSelect: () => shell.setAppearance(id),
           })),
         },
       ],
     },
-    { label: "Help", submenu: [item(c["app.about"])] },
+    { label: t("menu.help"), submenu: [item(c["app.about"])] },
   ];
 }

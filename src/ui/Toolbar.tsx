@@ -17,6 +17,7 @@ import {
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "nsh-shadcn";
+import { t } from "../i18n";
 import { type ControlSize, controlHeight, controlIcon } from "./density";
 import { Icon } from "./Icon";
 import type { IconName } from "./icons";
@@ -28,6 +29,8 @@ export interface ToolbarAction {
   id: string;
   /** What it does: its screen reader name, hint and overflow menu label. */
   label: string;
+  /** What the pointer hint says when `label` is not all of it. */
+  hint?: string;
   icon: IconName;
   /** The keys that do the same, shown in the hint and the menu. */
   shortcut?: string;
@@ -122,7 +125,7 @@ export function Toolbar(props: ToolbarProps) {
       <BaseButton
         accessibilityLabel={a().label}
         disabled={a().disabled ?? false}
-        tooltip={hint(a().label, a().shortcut)}
+        tooltip={hint(a().hint ?? a().label, a().shortcut)}
         testID={`toolbar:${a().id}`}
         onPress={() => a().onPress?.()}
         class={cls()}
@@ -134,7 +137,7 @@ export function Toolbar(props: ToolbarProps) {
         accessibilityLabel={a().label}
         pressed={a().pressed ?? false}
         disabled={a().disabled ?? false}
-        tooltip={hint(a().label, a().shortcut)}
+        tooltip={hint(a().hint ?? a().label, a().shortcut)}
         testID={`toolbar:${a().id}`}
         onChange={({ pressed }) => a().onPressedChange?.(pressed)}
         class={`${cls()} ${TOGGLE_ON}`}
@@ -178,7 +181,7 @@ export function Toolbar(props: ToolbarProps) {
               <DropdownMenuTrigger
                 variant="ghost"
                 size={size() === "sm" ? "icon-xs" : "icon-sm"}
-                accessibilityLabel="More"
+                accessibilityLabel={t("ui.more")}
                 // nsh-shadcn's trigger has no role of its own (see DESIGN.md).
                 role="button"
                 class={SQUARE[size()]}

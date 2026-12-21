@@ -1,5 +1,6 @@
 // The choices of the sampling controls, as `Select` items.
 import type { CollectMode, SampleConfig, WorkMode } from "pxstudio-core";
+import { keyOf, t } from "../../i18n";
 import { formatCount, formatRate } from "../../shell/format";
 import type { SelectItem } from "../../ui";
 import { formatTimebase } from "../dso/format";
@@ -28,21 +29,14 @@ export function timebaseItems(config: SampleConfig | undefined): SelectItem[] {
   return all.map((ns) => ({ value: String(ns), title: formatTimebase(ns) }));
 }
 
-export const workModeTitles: Record<WorkMode, string> = {
-  logic: "Logic analyzer",
-  dso: "Oscilloscope",
-  analog: "Data logger",
-  unknown: "Unknown",
-};
+export const workModeTitles = (): Record<WorkMode, string> => ({
+  logic: t("mode.logic"),
+  dso: t("mode.dso"),
+  analog: t("mode.analog"),
+  unknown: t("mode.unknown"),
+});
 export function modeItems(config: SampleConfig | undefined): SelectItem[] {
-  return (config?.workModes ?? []).filter((m) => m !== "unknown").map((m) => ({ value: m, title: workModeTitles[m] }));
+  return (config?.workModes ?? []).filter((m) => m !== "unknown").map((m) => ({ value: m, title: workModeTitles()[m] }));
 }
-export const collectTitles: Record<CollectMode, string> = {
-  single: "Single",
-  repeat: "Repeat",
-  loop: "Loop",
-};
-export const collectItems: SelectItem[] = (Object.keys(collectTitles) as CollectMode[]).map((m) => ({
-  value: m,
-  title: collectTitles[m],
-}));
+export const collectItems = (): SelectItem[] =>
+  (["single", "repeat", "loop"] as CollectMode[]).map((m) => ({ value: m, title: t(keyOf(`collect.${m}`)) }));

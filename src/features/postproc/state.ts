@@ -1,4 +1,5 @@
 // The Filter panel's draft and status, pure so they test without a device.
+import { t } from "../../i18n";
 import type { GlitchBlock, GlitchChannel, GlitchFilterState } from "pxstudio-core";
 export const MIN_THRESHOLD = 1;
 export const MAX_THRESHOLD = 9999;
@@ -27,20 +28,20 @@ export function canApply(state: GlitchFilterState | undefined, rows: GlitchChann
   if (!state || busy || state.block !== "none") return false;
   return anySelected(rows) || (state.applied && changed(rows, state));
 }
-const blocked: Record<Exclude<GlitchBlock, "none">, string> = {
-  noData: "No data",
-  capturing: "Capture is running",
-  loop: "Filter unavailable for loop captures",
-  notLogic: "The glitch filter is for logic analyzer data",
-};
+const blocked = (): Record<Exclude<GlitchBlock, "none">, string> => ({
+  noData: t("postproc.noData"),
+  capturing: t("postproc.capturing"),
+  loop: t("postproc.loop"),
+  notLogic: t("postproc.notLogic"),
+});
 export type Outcome = "none" | "noGlitches";
 export function statusText(state: GlitchFilterState | undefined, applying: boolean, outcome: Outcome): string {
-  if (applying) return "Applying…";
-  if (!state) return "Not applied";
-  if (state.block !== "none") return blocked[state.block];
+  if (applying) return t("postproc.applying");
+  if (!state) return t("postproc.notApplied");
+  if (state.block !== "none") return blocked()[state.block];
   if (state.applied) {
     const n = state.regions;
-    return `Applied (${n} region${n === 1 ? "" : "s"} flipped)`;
+    return t(n === 1 ? "postproc.appliedOne" : "postproc.appliedMany", { count: n });
   }
-  return outcome === "noGlitches" ? "No glitches found" : "Not applied";
+  return outcome === "noGlitches" ? t("postproc.noGlitches") : t("postproc.notApplied");
 }

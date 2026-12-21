@@ -12,6 +12,7 @@ import {
   EmptyTitle,
   Select,
 } from "../../ui";
+import { t } from "../../i18n";
 import { act } from "../../store/act";
 import type { Core } from "../../store/core";
 import { ProtocolExport } from "./ProtocolExport";
@@ -27,11 +28,11 @@ interface Line {
   row: string;
   text: string;
 }
-const columns: DataTableColumn[] = [
-  { key: "start", title: "Start", width: 110, align: "end" },
-  { key: "length", title: "Length", width: 90, align: "end" },
-  { key: "row", title: "Row", width: 120 },
-  { key: "text", title: "Annotation", width: 320, grow: 1 },
+const columns = (): DataTableColumn[] => [
+  { key: "start", title: t("protocol.start"), width: 110, align: "end" },
+  { key: "length", title: t("protocol.length"), width: 90, align: "end" },
+  { key: "row", title: t("protocol.row"), width: 120 },
+  { key: "text", title: t("protocol.annotation"), width: 320, grow: 1 },
 ];
 interface Page {
   key: string;
@@ -122,8 +123,8 @@ export function ProtocolPanel(props: { core: Core }) {
         else={
           <Empty>
             <EmptyHeader>
-              <EmptyTitle title="No decoders" />
-              <EmptyDescription description="Add a decoder in the Decoders panel to list its annotations here." />
+              <EmptyTitle title={t("decoder.none")} />
+              <EmptyDescription description={t("protocol.noneHelp")} />
             </EmptyHeader>
           </Empty>
         }
@@ -136,7 +137,7 @@ export function ProtocolPanel(props: { core: Core }) {
                 else={<Text class="text-sm font-medium">{plain(d().name)}</Text>}
               >
                 <Select
-                  accessibilityLabel="Decoder"
+                  accessibilityLabel={t("protocol.decoder")}
                   testID="protocol:decoder"
                   class="w-48"
                   items={core.decoders().map((x) => ({ value: x.instanceId, title: plain(x.name) }))}
@@ -145,31 +146,31 @@ export function ProtocolPanel(props: { core: Core }) {
                 />
               </If>
               <Select
-                accessibilityLabel="Annotation row"
+                accessibilityLabel={t("protocol.annotationRow")}
                 testID="protocol:row"
                 class="w-56"
                 items={[
-                  { value: ALL, title: "All rows" },
+                  { value: ALL, title: t("protocol.allRows") },
                   ...d().rows.map((r) => ({ value: String(r.index), title: `${plain(r.title)} (${r.count})` })),
                 ]}
                 value={row()}
                 onValueChange={({ value }) => value && choice.set({ id: d().instanceId, row: value })}
               />
               <Text class="flex-1 text-right text-xs tabular-nums text-muted-foreground" testID="protocol:count">
-                {d().running ? `${count()} annotations, decoding` : `${count()} annotations`}
+                {d().running ? t("protocol.countDecoding", { count: count() }) : t("protocol.count", { count: count() })}
               </Text>
               <ProtocolExport core={core} decoder={d()} preferredRow={row() === ALL ? null : Number(row())} />
             </View>
             <View class="flex-1 px-3 pb-3">
               <DataTable<Line>
-                accessibilityLabel="Annotations"
+                accessibilityLabel={t("protocol.annotations")}
                 class="flex-1"
-                columns={columns}
+                columns={columns()}
                 data={lines()}
                 dataStart={page().start}
                 rowCount={count()}
                 columnSelectable={false}
-                emptyText={d().missingChannels ? "A required channel is not assigned" : "No annotations"}
+                emptyText={d().missingChannels ? t("protocol.missingChannel") : t("protocol.noAnnotations")}
                 onVisibleRowsChange={({ range }) => {
                   visible.start = range.start;
                   visible.end = range.end;

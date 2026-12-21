@@ -4,6 +4,7 @@
 // reports "not available" with its reason, and offers what needs no server, the
 // commands that connect a tool to it. The rest is a request to the core (DESIGN.md, MCP).
 import { Clipboard, signal, type Accessor } from "nsh";
+import { t } from "../../i18n";
 /** PXTOOL's port. */
 export const port = 10110;
 export const address = `http://127.0.0.1:${port}`;
@@ -26,7 +27,9 @@ export const connectCommands: ConnectCommand[] = [
 /** What the server is doing; always unavailable until the core has a server. */
 export const mcpStatus = (): McpStatus => ({
   state: "unavailable",
-  reason: "The MCP server needs support in PXStudio's core, which has none yet.",
+  get reason() {
+    return t("mcp.reason");
+  },
 });
 export interface Mcp {
   status: Accessor<McpStatus>;

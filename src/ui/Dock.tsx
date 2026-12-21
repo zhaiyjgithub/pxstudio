@@ -3,6 +3,7 @@
 // muted drop indicator, and panel titles from the app.
 import { split, Text, View, type JSX } from "nsh";
 import { DockArea, type DockAreaProps, type DockTab } from "nsh/base";
+import { t } from "../i18n";
 import { motionClass } from "./motion";
 
 export type {
@@ -52,7 +53,7 @@ export function Dock(props: DockProps) {
       drawerClass="border-e border-border bg-background"
       sheetClass="rounded-t-lg border-t border-border bg-background"
       backdropClass="bg-foreground/20"
-      handleAccessibilityLabel="Resize"
+      handleAccessibilityLabel={t("ui.resize")}
       renderTab={(tab: DockTab): JSX.Element => <Text class="text-sm">{own.title(tab.panel)}</Text>}
       renderDragPreview={(tab: DockTab) => (
         <View class="rounded-md border border-border bg-popover px-3 py-1 shadow-md">

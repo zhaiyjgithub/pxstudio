@@ -1,5 +1,6 @@
 // Numbers as the status bar and panels show them.
 import type { CaptureStatus } from "pxstudio-core";
+import { t } from "../i18n";
 /** `131072` → `"131,072"`. */
 export function formatCount(n: number): string {
   return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
@@ -20,20 +21,20 @@ export function formatRate(hz: number): string {
 export function captureLabel(status: CaptureStatus | undefined): string {
   switch (status?.state) {
     case undefined:
-      return "Starting";
+      return t("capture.state.starting");
     case "empty":
-      return "No data";
+      return t("capture.state.empty");
     case "starting":
-      return "Starting";
+      return t("capture.state.starting");
     case "recording":
-      return "Recording";
+      return t("capture.state.recording");
     case "stopping":
-      return "Stopping";
+      return t("capture.state.stopping");
     case "stopped":
-      return "Stopped";
+      return t("capture.state.stopped");
     case "paused":
-      return "Paused";
+      return t("capture.state.paused");
     case "error":
-      return "Error";
+      return t("capture.state.error");
   }
 }

@@ -410,3 +410,52 @@ test("0 picks an oscilloscope channel's V/div dial; Up and Down step it", async 
     await session.setWorkMode(mode);
   }
 }, 180000);
+test("in oscilloscope mode the zoom items say they change the time per division", async () => {
+  // Windows draws the application menu in the title bar, so the test can read it. A menu item's name ends with its keys.
+  const app = await open("../../App.tsx", { platform: "windows", width: 1280, height: 800 });
+  await app.waitFor("id:status-bar", { timeout: 150000 });
+  const session = await App.session();
+  const config = await session.sampleConfig();
+  const mode = config().workMode;
+  await app.waitUntil(() => app.accessibility("label:Sample rate")?.disabled === false, { timeout: 10000 });
+  try {
+    await app.press("text:View");
+    await app.waitFor("role:menuitem[Zoom In F8]");
+    expect(app.count("role:menuitem[Zoom In: shorter time per division F8]")).toBe(0);
+    await app.keyboard.press("escape");
+    await session.setWorkMode("dso");
+    await app.waitFor("Oscilloscope", { timeout: 10000 });
+    await app.press("text:View");
+    await app.waitFor("role:menuitem[Zoom In: shorter time per division F8]");
+    expect(app.count("role:menuitem[Zoom Out: longer time per division F9]")).toBe(1);
+    expect(app.count("role:menuitem[Zoom to Fit: fits 10 divisions at the current time per division F10]")).toBe(1);
+    await app.keyboard.press("escape");
+    // The toolbar buttons keep their names; their hint says what they do.
+    expect(app.accessibility("label:Zoom In")).not.toBeNull();
+    await app.hover("id:toolbar:view.zoomIn");
+    await app.waitFor("text:Zoom In: shorter time per division", { timeout: 5000 });
+  } finally {
+    if (config().workMode !== mode) {
+      await session.setWorkMode(mode);
+      await app.waitUntil(() => config().workMode === mode, { timeout: 10000 });
+    }
+  }
+}, 180000);
+test("the shell shows the language saved in the settings, in the window and in the menu", async () => {
+  // Windows draws the application menu in the title bar, so the test can read it.
+  const app = await open("../../App.tsx", {
+    platform: "windows",
+    width: 1280,
+    height: 800,
+    storage: { "pxstudio.language.v1": "zh-CN" },
+  });
+  await app.waitFor("id:status-bar", { timeout: 150000 });
+  await app.waitFor("label:开始采集", { timeout: 150000 });
+  expect(app.accessibility("role:tab[波形]")?.selected).toBe(true);
+  expect(app.accessibility("role:tablist[侧边栏面板]")).not.toBeNull();
+  await app.waitFor("0 个采样点");
+  await app.press("text:视图");
+  await app.waitFor("role:menuitem[放大 F8]");
+  await app.keyboard.press("escape");
+  expect(app.count("role:menuitem[Zoom In F8]")).toBe(0);
+}, 180000);

@@ -10,6 +10,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "../../ui";
+import { t } from "../../i18n";
 import type { Files } from "./files";
 
 export function UnsavedAlert(props: { files: Files }) {
@@ -23,13 +24,13 @@ export function UnsavedAlert(props: { files: Files }) {
     >
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle text="Save captured data?" />
-          <AlertDialogDescription text="The last capture has not been saved. Opening a file replaces it." />
+          <AlertDialogTitle text={t("files.unsavedTitle")} />
+          <AlertDialogDescription text={t("files.unsavedDescription")} />
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel label="Cancel" />
-          <AlertDialogAction label="Don't Save" variant="outline" onPress={() => files.answerUnsaved("discard")} />
-          <AlertDialogAction label="Save…" onPress={() => files.answerUnsaved("save")} />
+          <AlertDialogCancel label={t("common.cancel")} />
+          <AlertDialogAction label={t("files.dontSave")} variant="outline" onPress={() => files.answerUnsaved("discard")} />
+          <AlertDialogAction label={t("files.saveEllipsis")} onPress={() => files.answerUnsaved("save")} />
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

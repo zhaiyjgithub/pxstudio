@@ -4,6 +4,7 @@
 // colors, which stay legible on both the light and the dark waveform.
 import { signal, View } from "nsh";
 import { Popover, PopoverContent } from "nsh-shadcn";
+import { t } from "../i18n";
 import { Input } from "./Input";
 import { motionClass, pressClass } from "./motion";
 
@@ -79,7 +80,7 @@ export function ColorPicker(props: ColorPickerProps) {
                 <View
                   role="button"
                   focusable
-                  accessibilityLabel={`Color ${c()}`}
+                  accessibilityLabel={t("ui.color", { value: c() })}
                   accessibilityState={{ selected: shown() === c() }}
                   style={{ backgroundColor: c() }}
                   class={`size-5 rounded-sm border outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 ${
@@ -92,7 +93,7 @@ export function ColorPicker(props: ColorPickerProps) {
           </View>
           <Input
             size="sm"
-            accessibilityLabel="Hex color"
+            accessibilityLabel={t("ui.hexColor")}
             value={entered()}
             invalid={draft() !== null && parseHex(draft()!) === null}
             onChange={(e) => draft.set(e.value)}

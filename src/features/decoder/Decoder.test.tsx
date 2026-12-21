@@ -370,3 +370,36 @@ test("Export in the Protocol panel writes the chosen rows through the save dialo
     await session.setDemoPattern(pattern);
   }
 }, 240000);
+test("File > Export Protocol List… shows the Protocol panel and opens its export popover", async () => {
+  try {
+    const s = await App.session();
+    for (const d of (await s.decoders())()) await s.removeDecoder(d.instanceId);
+  } catch {
+    // No core yet.
+  }
+  // Windows draws the application menu in the title bar, so the test can press it.
+  const app = await open("../../../App.tsx", { platform: "windows", width: 1280, height: 800 });
+  const { session } = await ready(app);
+  const pattern = await capture(session);
+  // No decoder: the item is there and off.
+  await app.press("text:File");
+  await app.waitFor("role:menuitem[Export Protocol List…]");
+  expect(app.accessibility("role:menuitem[Export Protocol List…]")?.disabled).toBe(true);
+  await app.keyboard.press("escape");
+  await session.addDecoder({ id: "uart_c", channels: { rx: 5 }, options: { baudrate: 115200 } });
+  try {
+    await session.waitForDecoders();
+    await app.press("text:File");
+    await app.waitUntil(() => app.accessibility("role:menuitem[Export Protocol List…]")?.disabled === false, { timeout: 10000 });
+    await app.press("role:menuitem[Export Protocol List…]");
+    await app.waitFor("role:tab[Protocol]", { timeout: 5000 });
+    await app.waitFor("id:protocol:export-rows", { timeout: 5000 });
+    expect(app.count("id:protocol:export-run")).toBe(1);
+    await app.keyboard.press("escape");
+  } finally {
+    await app.press("role:tab[Decoders]");
+    await app.press("label:Remove UART");
+    await app.waitFor("No decoders");
+    await session.setDemoPattern(pattern);
+  }
+}, 240000);

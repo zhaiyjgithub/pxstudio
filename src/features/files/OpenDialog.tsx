@@ -15,6 +15,7 @@ import {
   FieldLabel,
   Input,
 } from "../../ui";
+import { t } from "../../i18n";
 import type { Files } from "./files";
 import { baseName, labelsOf } from "./names";
 
@@ -29,31 +30,31 @@ export function OpenDialog(props: { files: Files }) {
     >
       <DialogContent>
         <DialogHeader>
-          <DialogTitle text="Open File" />
-          <DialogDescription text="Opens a PXStudio data file (.dsl) with its decoders." />
+          <DialogTitle text={t("files.openTitle")} />
+          <DialogDescription text={t("files.openDescription")} />
         </DialogHeader>
         <Field invalid={files.openError() !== null}>
-          <FieldLabel label="File path" />
+          <FieldLabel label={t("files.filePath")} />
           <View class="flex-row items-center gap-2">
             <Input
               class="flex-1"
-              accessibilityLabel="File path"
+              accessibilityLabel={t("files.filePath")}
               testID="files:open-path"
-              placeholder="/path/to/capture.dsl"
+              placeholder={t("files.pathPlaceholder")}
               value={files.openText()}
               invalid={files.openError() !== null}
               onChange={({ value }) => files.setOpenText(value)}
               onSubmit={() => void files.submitOpen()}
             />
-            <Button variant="outline" icon="folder-open" label="Browse…" onPress={() => void files.browseOpen()} />
+            <Button variant="outline" icon="folder-open" label={t("files.browse")} onPress={() => void files.browseOpen()} />
           </View>
           <If when={files.openError()}>
             {(message) => <FieldError errors={[message()]} />}
           </If>
         </Field>
         <If when={files.recent().length > 0}>
-          <View class="gap-1" accessibilityLabel="Recent files" role="list">
-            <FieldDescription label="Recent files" />
+          <View class="gap-1" accessibilityLabel={t("files.recent")} role="list">
+            <FieldDescription label={t("files.recent")} />
             <Each of={files.recent().slice(0, 5)}>
               {(path, i) => (
                 <Button
@@ -62,7 +63,7 @@ export function OpenDialog(props: { files: Files }) {
                   icon="file-up"
                   class="justify-start"
                   label={labelsOf(files.recent().slice(0, 5))[i()] ?? baseName(path())}
-                  accessibilityLabel={`Use ${path()}`}
+                  accessibilityLabel={t("files.use", { path: path() })}
                   onPress={() => files.setOpenText(path())}
                 />
               )}
@@ -70,9 +71,9 @@ export function OpenDialog(props: { files: Files }) {
           </View>
         </If>
         <DialogFooter>
-          <Button variant="outline" label="Cancel" onPress={files.closeDialog} />
+          <Button variant="outline" label={t("common.cancel")} onPress={files.closeDialog} />
           <Button
-            label="Open"
+            label={t("files.open")}
             icon="folder-open"
             disabled={files.opening() || files.openText().trim() === ""}
             onPress={() => void files.submitOpen()}

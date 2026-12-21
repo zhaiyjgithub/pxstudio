@@ -3,10 +3,12 @@
 // a check mark or a disabled state is never defined twice.
 import { effect, keymap, platform, signal } from "nsh";
 import type { IconName } from "../ui";
+import { keyOf, t } from "../i18n";
 import { act } from "../store/act";
 import { requestStep } from "../features/search/steps";
 import type { Core } from "../store/core";
 import { aboutOf } from "../features/about/about";
+import { exportBlockedReason, requestExportOpen } from "../features/decoder/exportRequest";
 import { filesOf } from "../features/files/files";
 import { labelsOf } from "../features/files/names";
 import { settingsOf } from "../features/settings/settings";
@@ -27,6 +29,8 @@ export interface Command {
   /** What `shortcut` is until the user changes it. */
   readonly defaultShortcut?: string;
   icon?: IconName;
+  /** What it does in the current mode, when `label` alone is not enough (the oscilloscope's zoom steps the time per division). The menu and the toolbar hint show it after the label. */
+  readonly hint?: string;
   enabled?: () => boolean;
   /** Set for a command that is on or off. */
   checked?: () => boolean;
@@ -36,6 +40,8 @@ export interface Command {
 export interface ShellActions {
   panelVisible: (id: string) => boolean;
   togglePanel: (id: string) => void;
+  /** Shows a panel of the bottom dock (a hidden one comes back, the dock opens) and selects it. */
+  showPanel: (id: string) => void;
   /** The bottom dock (the lists). */
   listsOpen: () => boolean;
   toggleLists: () => void;
@@ -49,6 +55,8 @@ export interface ShellActions {
   appearance: () => Appearance;
   setAppearance: (a: Appearance) => void;
 }
+/** The label with its hint: `Zoom In: shorter time per division`. */
+export const describe = (c: Command) => (c.hint ? `${c.label}: ${c.hint}` : c.label);
 /** The bare key that shows each sidebar panel (PXTOOL's T, D, M, R, O). */
 const sidebarLetters: Record<string, string> = { device: "o", trigger: "t", measure: "m", decoders: "d", search: "r" };
 /** Whether the user can give the command other keys: all but the recent-file slots. */
@@ -96,6 +104,8 @@ export function bindCommandKeys(commands: Record<string, Command>) {
   });
 }
 
+/** A command as written below: its label comes from the text `command.<id>`, unless it has a `label` of its own. */
+type Def = Omit<Command, "label"> & { label?: string };
 export function createCommands(core: Core, shell: ShellActions): Record<string, Command> {
   const ready = () => core.session() !== undefined;
   const files = filesOf(core);
@@ -118,10 +128,21 @@ export function createCommands(core: Core, shell: ShellActions): Record<string, 
     const next = steps[at + dir];
     if (next !== undefined) act(core.session()?.setChannelConfig(c.index, { vdivMv: next }));
   };
-  const defs: Command[] = [
-    { id: "file.open", label: "Open…", shortcut: "mod+o", icon: "folder-open", enabled: files.canOpen, run: files.showOpen },
-    { id: "file.save", label: "Save Data…", shortcut: "mod+s", icon: "save", enabled: files.canWrite, run: files.showSave },
-    { id: "file.export", label: "Export Data…", shortcut: "mod+e", icon: "download", enabled: files.canWrite, run: files.showExport },
+  // The oscilloscope's zoom steps the time per division and fit shows its ten divisions.
+  const dso = () => core.sampleConfig()?.workMode === "dso";
+  const defs: Def[] = [
+    { id: "file.open", shortcut: "mod+o", icon: "folder-open", enabled: files.canOpen, run: files.showOpen },
+    { id: "file.save", shortcut: "mod+s", icon: "save", enabled: files.canWrite, run: files.showSave },
+    { id: "file.export", shortcut: "mod+e", icon: "download", enabled: files.canWrite, run: files.showExport },
+    {
+      id: "file.exportProtocol",
+      icon: "download",
+      enabled: () => ready() && exportBlockedReason(core) === null,
+      run: () => {
+        shell.showPanel("protocol");
+        requestExportOpen();
+      },
+    },
     // The recent files, a slot each: the menu shows the ones in use.
     ...Array.from({ length: recentSlots }, (_, i): Command => ({
       id: `file.recent.${i}`,
@@ -134,14 +155,14 @@ export function createCommands(core: Core, shell: ShellActions): Record<string, 
         if (path) files.requestOpen(path);
       },
     })),
-    { id: "file.clearRecent", label: "Clear Menu", enabled: () => files.recent().length > 0, run: files.clearRecent },
-    { id: "app.settings", label: "Settings…", shortcut: "mod+,", icon: "settings", run: settings.show },
-    { id: "app.about", label: "About PXStudio", icon: "info", run: about.show },
+    { id: "file.clearRecent", enabled: () => files.recent().length > 0, run: files.clearRecent },
+    { id: "app.settings", shortcut: "mod+,", icon: "settings", run: settings.show },
+    { id: "app.about", icon: "info", run: about.show },
     {
       id: "capture.toggle",
       // Follows the capture: the menu and the toolbar read it each time they build.
       get label() {
-        return core.running() ? "Stop Capture" : "Start Capture";
+        return core.running() ? t("command.capture.toggle.stop") : t("command.capture.toggle.start");
       },
       get icon(): IconName {
         return core.running() ? "square" : "play";
@@ -156,7 +177,6 @@ export function createCommands(core: Core, shell: ShellActions): Record<string, 
     },
     {
       id: "capture.start",
-      label: "Start",
       shortcut: "f1",
       keymapOnly: true,
       enabled: () => ready() && !core.running(),
@@ -167,7 +187,6 @@ export function createCommands(core: Core, shell: ShellActions): Record<string, 
     },
     {
       id: "capture.stop",
-      label: "Stop",
       shortcut: "f2",
       keymapOnly: true,
       enabled: () => core.running(),
@@ -175,7 +194,6 @@ export function createCommands(core: Core, shell: ShellActions): Record<string, 
     },
     {
       id: "capture.clearTrigger",
-      label: "Clear Trigger",
       // A simple trigger with no condition: captures start at once.
       enabled: () => {
         const t = core.trigger();
@@ -191,7 +209,6 @@ export function createCommands(core: Core, shell: ShellActions): Record<string, 
     },
     {
       id: "search.next",
-      label: "Find Next",
       shortcut: "mod+g",
       enabled: () => ready() && !core.running() && core.sampleConfig()?.workMode === "logic" && !!core.capture()?.haveData,
       run: () => {
@@ -201,7 +218,6 @@ export function createCommands(core: Core, shell: ShellActions): Record<string, 
     },
     {
       id: "search.previous",
-      label: "Find Previous",
       shortcut: "mod+shift+g",
       enabled: () => ready() && !core.running() && core.sampleConfig()?.workMode === "logic" && !!core.capture()?.haveData,
       run: () => {
@@ -211,7 +227,6 @@ export function createCommands(core: Core, shell: ShellActions): Record<string, 
     },
     {
       id: "capture.instant",
-      label: "Instant Capture",
       shortcut: "i",
       extraShortcuts: ["mod+shift+r"],
       enabled: () => ready() && !core.running(),
@@ -222,20 +237,17 @@ export function createCommands(core: Core, shell: ShellActions): Record<string, 
     },
     {
       id: "search.focus",
-      label: "Find…",
       shortcut: "mod+f",
       run: () => shell.showSidebar("search"),
     },
     {
       id: "measure.show",
-      label: "Measure",
       // Control on macOS (⌘G is Find Next elsewhere in the menu); Ctrl+Alt+G where Ctrl+G is Find Next.
       shortcut: platform.os === "macos" ? "ctrl+g" : "ctrl+alt+g",
       run: () => shell.showSidebar("measure"),
     },
     {
       id: "cursor.add",
-      label: "Add Cursor",
       // ⌘H hides the app on macOS.
       shortcut: platform.os === "macos" ? "ctrl+h" : "mod+h",
       enabled: () => ready() && (core.capture()?.samples ?? 0) > 0,
@@ -243,7 +255,6 @@ export function createCommands(core: Core, shell: ShellActions): Record<string, 
     },
     {
       id: "cursor.delete",
-      label: "Delete Cursor",
       shortcut: "delete",
       extraShortcuts: ["backspace"],
       keymapOnly: true,
@@ -252,33 +263,32 @@ export function createCommands(core: Core, shell: ShellActions): Record<string, 
     },
     {
       id: "cursor.prev",
-      label: "Previous Cursor",
       shortcut: "f3",
       enabled: () => (core.viewState()?.cursors.length ?? 0) > 0,
       run: () => navCursor(core, -1),
     },
     {
       id: "cursor.next",
-      label: "Next Cursor",
       shortcut: "f4",
       enabled: () => (core.viewState()?.cursors.length ?? 0) > 0,
       run: () => navCursor(core, 1),
     },
     // Several sessions (tabs) are not in the bridge yet: the keys are kept and do nothing.
-    { id: "session.prev", label: "Previous Session", shortcut: "f5", keymapOnly: true, enabled: () => false, run: () => {} },
-    { id: "session.next", label: "Next Session", shortcut: "f6", keymapOnly: true, enabled: () => false, run: () => {} },
-    { id: "view.jumpZero", label: "Jump to Start", shortcut: "f7", enabled: ready, run: () => jumpToStart(core) },
+    { id: "session.prev", shortcut: "f5", keymapOnly: true, enabled: () => false, run: () => {} },
+    { id: "session.next", shortcut: "f6", keymapOnly: true, enabled: () => false, run: () => {} },
+    { id: "view.jumpZero", shortcut: "f7", enabled: ready, run: () => jumpToStart(core) },
     {
       id: "view.jumpTrigger",
-      label: "Jump to Trigger",
       enabled: () => core.viewState()?.triggerSample != null,
       run: () => jumpToTrigger(core),
     },
-    { id: "view.pageLeft", label: "Page Left", shortcut: "pageup", keymapOnly: true, enabled: ready, run: () => page(core, -1) },
-    { id: "view.pageRight", label: "Page Right", shortcut: "pagedown", keymapOnly: true, enabled: ready, run: () => page(core, 1) },
+    { id: "view.pageLeft", shortcut: "pageup", keymapOnly: true, enabled: ready, run: () => page(core, -1) },
+    { id: "view.pageRight", shortcut: "pagedown", keymapOnly: true, enabled: ready, run: () => page(core, 1) },
     {
       id: "view.zoomIn",
-      label: "Zoom In",
+      get hint() {
+        return dso() ? t("hint.zoomIn") : undefined;
+      },
       shortcut: "f8",
       extraShortcuts: ["mod+plus", "left"],
       icon: "zoom-in",
@@ -287,7 +297,9 @@ export function createCommands(core: Core, shell: ShellActions): Record<string, 
     },
     {
       id: "view.zoomOut",
-      label: "Zoom Out",
+      get hint() {
+        return dso() ? t("hint.zoomOut") : undefined;
+      },
       shortcut: "f9",
       extraShortcuts: ["mod+minus", "right"],
       icon: "zoom-out",
@@ -296,7 +308,9 @@ export function createCommands(core: Core, shell: ShellActions): Record<string, 
     },
     {
       id: "view.fit",
-      label: "Zoom to Fit",
+      get hint() {
+        return dso() ? t("hint.fit") : undefined;
+      },
       shortcut: "f10",
       extraShortcuts: ["mod+0"],
       icon: "maximize-2",
@@ -307,7 +321,9 @@ export function createCommands(core: Core, shell: ShellActions): Record<string, 
     ...[0, 1].map(
       (index): Command => ({
         id: `dso.dial.${index}`,
-        label: `Volts per Division, Channel ${index}`,
+        get label() {
+          return t("command.dso.dial", { channel: index });
+        },
         shortcut: String(index),
         keymapOnly: true,
         enabled: () => core.channelConfigs().some((c) => c.index === index),
@@ -316,7 +332,6 @@ export function createCommands(core: Core, shell: ShellActions): Record<string, 
     ),
     {
       id: "dso.dialUp",
-      label: "Volts per Division Up",
       shortcut: "up",
       keymapOnly: true,
       enabled: () => dialConfig() !== undefined,
@@ -324,7 +339,6 @@ export function createCommands(core: Core, shell: ShellActions): Record<string, 
     },
     {
       id: "dso.dialDown",
-      label: "Volts per Division Down",
       shortcut: "down",
       keymapOnly: true,
       enabled: () => dialConfig() !== undefined,
@@ -332,7 +346,6 @@ export function createCommands(core: Core, shell: ShellActions): Record<string, 
     },
     {
       id: "view.sidebar",
-      label: "Sidebar",
       shortcut: "mod+b",
       icon: "panel-right",
       checked: () => shell.sidebarPanel() !== null,
@@ -340,7 +353,6 @@ export function createCommands(core: Core, shell: ShellActions): Record<string, 
     },
     {
       id: "view.lists",
-      label: "Lists",
       shortcut: "mod+j",
       icon: "panel-bottom",
       checked: () => shell.listsOpen(),
@@ -349,7 +361,9 @@ export function createCommands(core: Core, shell: ShellActions): Record<string, 
     ...sidebarSpecs.map(
       (p, i): Command => ({
         id: `sidebar.${p.id}`,
-        label: p.title,
+        get label() {
+          return p.title;
+        },
         shortcut: `mod+alt+${i + 1}`,
         extraShortcuts: sidebarLetters[p.id] ? [sidebarLetters[p.id]] : undefined,
         icon: p.icon,
@@ -357,8 +371,13 @@ export function createCommands(core: Core, shell: ShellActions): Record<string, 
         run: () => shell.showSidebar(p.id),
       }),
     ),
-    { id: "view.resetLayout", label: "Reset Layout", run: shell.resetLayout },
+    { id: "view.resetLayout", run: shell.resetLayout },
   ];
+  // The labels follow the language (read each time the menu and the hints build).
+  for (const c of defs) {
+    if (Object.getOwnPropertyDescriptor(c, "label")) continue;
+    Object.defineProperty(c, "label", { get: () => t(keyOf(`command.${c.id}`)), enumerable: true });
+  }
   // The keys follow what the user set in Settings (read each time the menu and the hints build).
   for (const c of defs) {
     if (!isBindable(c.id)) continue;
@@ -368,7 +387,7 @@ export function createCommands(core: Core, shell: ShellActions): Record<string, 
       shortcut: { get: () => settings.shortcutOf(c.id, fallback), enumerable: true },
     });
   }
-  return Object.fromEntries(defs.map((c) => [c.id, c]));
+  return Object.fromEntries(defs.map((c) => [c.id, c as Command]));
 }
 /** A shortcut as hints show it where the app runs (`⌘R`, `Ctrl+R`). */
 export function shortcutLabel(shortcut?: string): string | undefined {

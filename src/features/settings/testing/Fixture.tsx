@@ -6,14 +6,18 @@ import { Menu, Window } from "nsh/desktop";
 import { type Core, createCore } from "../../../store/core";
 import { createCommands, shortcutLabel, type ShellActions } from "../../../shell/commands";
 import { buildMenu } from "../../../shell/menu";
+import { loadLanguage } from "../../../i18n/language";
 import { type Appearance, saveAppearance } from "../../../store/prefs";
 import { SettingsHost } from "../SettingsHost";
 function Fixture() {
   const core: Core = createCore();
+  // As the shell does at launch: the saved language, else the system's.
+  void loadLanguage();
   const appearance = signal<Appearance>("system");
   const shell: ShellActions = {
     panelVisible: () => true,
     togglePanel: () => {},
+    showPanel: () => {},
     listsOpen: () => false,
     toggleLists: () => {},
     sidebarPanel: () => null,

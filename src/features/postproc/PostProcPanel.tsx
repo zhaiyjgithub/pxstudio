@@ -4,6 +4,7 @@
 // panel holds only the edits not applied yet. Data events do not touch them.
 import { signal, Text, View } from "nsh";
 import type { GlitchChannel } from "pxstudio-core";
+import { t } from "../../i18n";
 import { act } from "../../store/act";
 import { messageOf } from "../../store/act";
 import type { Core } from "../../store/core";
@@ -51,22 +52,20 @@ export function PostProcPanel(props: { core: Core }) {
         else={
           <Empty>
             <EmptyHeader>
-              <EmptyTitle title="No logic channels" />
-              <EmptyDescription description="The glitch filter works on logic analyzer data." />
+              <EmptyTitle title={t("postproc.noChannels")} />
+              <EmptyDescription description={t("postproc.noChannelsHelp")} />
             </EmptyHeader>
           </Empty>
         }
       >
-        <Text class="px-3 pt-3 text-xs text-muted-foreground">
-          Invert flips a channel's level. Remove glitches flips runs no longer than the width back to the level around them. It changes the captured data until you clear it.
-        </Text>
+        <Text class="px-3 pt-3 text-xs text-muted-foreground">{t("postproc.help")}</Text>
         <ScrollArea class="flex-1">
           <View class="px-3 pb-2" testID="postproc:rows">
             <Each of={rows()} key={(r) => r.index}>
               {(r) => (
                 <ChannelRow
                   row={r()}
-                  name={names().get(r().index) ?? `Channel ${r().index}`}
+                  name={names().get(r().index) ?? t("measure.channel", { index: r().index })}
                   disabled={busy()}
                   onEdit={(change) => edit(r().index, change)}
                 />
@@ -85,14 +84,14 @@ export function PostProcPanel(props: { core: Core }) {
           </View>
           <View class="flex-row gap-2">
             <Button
-              label="Apply"
+              label={t("postproc.apply")}
               icon="check"
               testID="postproc:apply"
               disabled={!canApply(state(), rows(), busy())}
               onPress={() => void apply()}
             />
             <Button
-              label="Clear"
+              label={t("common.clear")}
               variant="outline"
               testID="postproc:clear"
               disabled={busy() || !state()?.applied}

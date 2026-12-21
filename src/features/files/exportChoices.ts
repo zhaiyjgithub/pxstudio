@@ -2,6 +2,7 @@
 // range between two cursors, the channels, original or compressed rows, and
 // the format's own options. Pure: nothing here touches the core or the disk,
 // so the tests drive it directly.
+import { t } from "../../i18n";
 import type { Cursor, ExportFormat, ExportOption, ExportOptions, ExportOptionValue } from "pxstudio-core";
 /** The values the user set for a format's options, by option id. */
 export type OptionValues = Record<string, ExportOptionValue>;
@@ -34,10 +35,10 @@ export function cursorSample(cursors: Cursor[], key: string): number | null {
 export function rangeError(choices: ExportChoices, cursors: Cursor[]): string | null {
   const a = cursorSample(cursors, choices.from);
   const b = cursorSample(cursors, choices.to);
-  return a !== null && b !== null && a === b ? "Data range error: the two ends are at the same sample." : null;
+  return a !== null && b !== null && a === b ? t("files.rangeError") : null;
 }
 export function channelsError(choices: ExportChoices): string | null {
-  return choices.channels !== null && choices.channels.length === 0 ? "Choose at least one channel." : null;
+  return choices.channels !== null && choices.channels.length === 0 ? t("files.channelsError") : null;
 }
 /** The first thing that stops the export, for logic data. */
 export function choicesError(choices: ExportChoices, cursors: Cursor[], logic: boolean): string | null {

@@ -3,24 +3,23 @@
 // (`Session.setDsoTrigger`), also while the scope runs.
 import { signal, Text, View } from "nsh";
 import type { DsoTrigger, DsoTriggerSlope, DsoTriggerSource } from "pxstudio-core";
+import { t } from "../../i18n";
 import { act } from "../../store/act";
 import type { Core } from "../../store/core";
 import { Button, Field, FieldLabel, NumberInput, Select, Slider } from "../../ui";
 import { PositionField } from "./LogicTriggerForm";
 
-const sources: { value: DsoTriggerSource; title: string }[] = [
-  { value: "auto", title: "Auto (no trigger)" },
-  { value: "ch0", title: "Channel 0" },
-  { value: "ch1", title: "Channel 1" },
-  { value: "ch0AndCh1", title: "Channel 0 and 1" },
-  { value: "ch0OrCh1", title: "Channel 0 or 1" },
+const sources = (): { value: DsoTriggerSource; title: string }[] => [
+  { value: "auto", title: t("trigger.sourceAuto") },
+  { value: "ch0", title: t("trigger.channel0") },
+  { value: "ch1", title: t("trigger.channel1") },
+  { value: "ch0AndCh1", title: t("trigger.channel01And") },
+  { value: "ch0OrCh1", title: t("trigger.channel01Or") },
 ];
-
-const slopes: { value: DsoTriggerSlope; title: string }[] = [
-  { value: "rising", title: "Rising edge" },
-  { value: "falling", title: "Falling edge" },
+const slopes = (): { value: DsoTriggerSlope; title: string }[] => [
+  { value: "rising", title: t("trigger.risingEdge") },
+  { value: "falling", title: t("trigger.fallingEdge") },
 ];
-
 /** Hold-off units, in nanoseconds. */
 const units = [
   { value: "s", title: "s", ns: 1e9 },
@@ -62,24 +61,24 @@ export function DsoTriggerForm(props: { core: Core; trigger: DsoTrigger; locked:
         onValue={(position) => apply({ position })}
       />
       <Field disabled={props.locked}>
-        <FieldLabel label="Source" />
+        <FieldLabel label={t("trigger.source")} />
         <Select
-          accessibilityLabel="Trigger source"
+          accessibilityLabel={t("trigger.sourceLabel")}
           testID="trigger:source"
           class="w-full"
-          items={sources}
+          items={sources()}
           value={props.trigger.source}
           disabled={props.locked}
           onValueChange={({ value }) => value && apply({ source: value as DsoTriggerSource })}
         />
       </Field>
       <Field disabled={props.locked}>
-        <FieldLabel label="Channel" />
+        <FieldLabel label={t("trigger.channel")} />
         <Select
-          accessibilityLabel="Trigger channel"
+          accessibilityLabel={t("trigger.channelLabel")}
           testID="trigger:dso-channel"
           class="w-full"
-          placeholder="No oscilloscope channel"
+          placeholder={t("trigger.noScopeChannel")}
           items={channels()}
           value={String(props.trigger.channel)}
           disabled={props.locked || channels().length === 0}
@@ -87,10 +86,10 @@ export function DsoTriggerForm(props: { core: Core; trigger: DsoTrigger; locked:
         />
       </Field>
       <Field disabled={props.locked}>
-        <FieldLabel label="Level" />
+        <FieldLabel label={t("trigger.level")} />
         <View class="flex-row items-center gap-2">
           <NumberInput
-            accessibilityLabel="Trigger level"
+            accessibilityLabel={t("trigger.levelLabel")}
             testID="trigger:level"
             class="flex-1"
             min={props.trigger.levelMin}
@@ -106,7 +105,7 @@ export function DsoTriggerForm(props: { core: Core; trigger: DsoTrigger; locked:
             }}
           />
           <Button
-            label="Auto set"
+            label={t("trigger.autoSet")}
             testID="trigger:auto-set"
             variant="outline"
             disabled={!canAuto()}
@@ -115,22 +114,22 @@ export function DsoTriggerForm(props: { core: Core; trigger: DsoTrigger; locked:
         </View>
       </Field>
       <Field disabled={props.locked}>
-        <FieldLabel label="Slope" />
+        <FieldLabel label={t("trigger.slope")} />
         <Select
-          accessibilityLabel="Trigger slope"
+          accessibilityLabel={t("trigger.slopeLabel")}
           testID="trigger:slope"
           class="w-full"
-          items={slopes}
+          items={slopes()}
           value={props.trigger.slope}
           disabled={props.locked}
           onValueChange={({ value }) => value && apply({ slope: value as DsoTriggerSlope })}
         />
       </Field>
       <Field disabled={props.locked}>
-        <FieldLabel label="Hold off" />
+        <FieldLabel label={t("trigger.holdOff")} />
         <View class="flex-row items-center gap-2">
           <NumberInput
-            accessibilityLabel="Hold off time"
+            accessibilityLabel={t("trigger.holdOffTime")}
             testID="trigger:holdoff"
             class="flex-1"
             min={0}
@@ -145,7 +144,7 @@ export function DsoTriggerForm(props: { core: Core; trigger: DsoTrigger; locked:
             }}
           />
           <Select
-            accessibilityLabel="Hold off unit"
+            accessibilityLabel={t("trigger.holdOffUnit")}
             testID="trigger:holdoff-unit"
             class="w-20"
             items={units.map((u) => ({ value: u.value, title: u.title }))}
@@ -157,13 +156,13 @@ export function DsoTriggerForm(props: { core: Core; trigger: DsoTrigger; locked:
       </Field>
       <Field disabled={props.locked}>
         <View class="flex-row items-center">
-          <FieldLabel label="Noise sensitivity" class="flex-1" />
+          <FieldLabel label={t("trigger.noise")} class="flex-1" />
           <Text class="text-xs tabular-nums text-muted-foreground" testID="trigger:margin:value">
             {String(margin() ?? props.trigger.margin)}
           </Text>
         </View>
         <Slider
-          accessibilityLabel="Noise sensitivity"
+          accessibilityLabel={t("trigger.noise")}
           testID="trigger:margin"
           min={0}
           max={15}

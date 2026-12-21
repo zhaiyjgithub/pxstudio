@@ -4,6 +4,7 @@
 // search are the core's (`Session.search`, `searchAll`, `setScaleOffset`);
 // the panel holds only the pattern asked for and the last answer.
 import { cleanup, Text, View } from "nsh";
+import { t } from "../../i18n";
 import type { Core } from "../../store/core";
 import { messageOf } from "../../store/act";
 import {
@@ -40,10 +41,10 @@ interface Line {
   sample: string;
 }
 
-const columns: DataTableColumn[] = [
+const columns = (): DataTableColumn[] => [
   { key: "index", title: "#", width: 64, align: "end" },
-  { key: "time", title: "Time", width: 110, align: "end" },
-  { key: "sample", title: "Sample", width: 110, align: "end", grow: 1 },
+  { key: "time", title: t("search.time"), width: 110, align: "end" },
+  { key: "sample", title: t("search.sample"), width: 110, align: "end", grow: 1 },
 ];
 
 export function SearchPanel(props: { core: Core }) {
@@ -58,9 +59,9 @@ export function SearchPanel(props: { core: Core }) {
 
   // Why the controls are off, when they are.
   const reason = (): string | null => {
-    if (core.sampleConfig()?.workMode !== "logic") return "Search works on logic analyzer data.";
-    if (core.running()) return "Search is off while capturing.";
-    if (!core.capture()?.haveData) return "Capture or open data to search it.";
+    if (core.sampleConfig()?.workMode !== "logic") return t("search.logicOnly");
+    if (core.running()) return t("search.capturing");
+    if (!core.capture()?.haveData) return t("search.noData");
     return null;
   };
 
@@ -91,7 +92,7 @@ export function SearchPanel(props: { core: Core }) {
       if (!session) return;
       const from = answers().current ?? Math.max(0, Math.floor(core.viewState()?.offsetSamples ?? 0));
       const hit = await session.search(from, forward, pattern());
-      if (hit === null) answer({ note: forward ? "No later match." : "No earlier match." });
+      if (hit === null) answer({ note: forward ? t("search.noLater") : t("search.noEarlier") });
       else await show(hit);
     });
 
@@ -125,9 +126,9 @@ export function SearchPanel(props: { core: Core }) {
   };
   const summary = () => {
     const a = answers();
-    if (!a.listed) return "Search All lists every match.";
-    if (a.hits.length === 0) return "No match.";
-    return a.truncated ? `${a.hits.length} results, more exist` : `${a.hits.length} results`;
+    if (!a.listed) return t("search.allHelp");
+    if (a.hits.length === 0) return t("search.noMatch");
+    return a.truncated ? t("search.resultsMore", { count: a.hits.length }) : t("search.results", { count: a.hits.length });
   };
   const off = () => reason() !== null || busy();
 
@@ -137,8 +138,8 @@ export function SearchPanel(props: { core: Core }) {
       else={
         <Empty>
           <EmptyHeader>
-            <EmptyTitle title="No device" />
-            <EmptyDescription description="Open a device to search its data." />
+            <EmptyTitle title={t("search.noDevice")} />
+            <EmptyDescription description={t("search.openDevice")} />
           </EmptyHeader>
         </Empty>
       }
@@ -154,12 +155,12 @@ export function SearchPanel(props: { core: Core }) {
           </If>
           <View class="gap-1">
             <View class="h-7 flex-row items-center gap-2">
-              <Text class="flex-1 text-sm font-medium">Conditions</Text>
+              <Text class="flex-1 text-sm font-medium">{t("trigger.conditions")}</Text>
               <Text class="text-xs tabular-nums text-muted-foreground" testID="search:count">
-                {count() === 0 ? "None set" : `${count()} set`}
+                {count() === 0 ? t("search.noneSet") : t("trigger.countSet", { count: count() })}
               </Text>
               <Button
-                label="Clear"
+                label={t("common.clear")}
                 size="sm"
                 variant="ghost"
                 testID="search:clear"
@@ -169,36 +170,36 @@ export function SearchPanel(props: { core: Core }) {
             </View>
             <If
               when={traces().length > 0}
-              else={<Text class="text-xs text-muted-foreground">No logic channels are on.</Text>}
+              else={<Text class="text-xs text-muted-foreground">{t("search.noChannels")}</Text>}
             >
-              <Each of={traces()} key={(t) => t.index}>
-                {(t) => (
-                  <View class="h-7 flex-row items-center gap-2" testID={`search:channel:${t().index}`}>
+              <Each of={traces()} key={(ch) => ch.index}>
+                {(ch) => (
+                  <View class="h-7 flex-row items-center gap-2" testID={`search:channel:${ch().index}`}>
                     {/* The channel's own color is user data (the trace model), not a theme token. */}
-                    <View class="size-2.5 rounded-full" style={{ backgroundColor: t().color || undefined }} />
-                    <Text class="w-6 text-xs tabular-nums text-muted-foreground">{String(t().index)}</Text>
-                    <Text class="min-w-0 flex-1 text-sm line-clamp-1">{t().name}</Text>
+                    <View class="size-2.5 rounded-full" style={{ backgroundColor: ch().color || undefined }} />
+                    <Text class="w-6 text-xs tabular-nums text-muted-foreground">{String(ch().index)}</Text>
+                    <Text class="min-w-0 flex-1 text-sm line-clamp-1">{ch().name}</Text>
                     <Select
                       size="sm"
                       class="w-32"
-                      accessibilityLabel={`Search condition of channel ${t().index}`}
-                      items={conditions}
-                      value={conditionAt(pattern(), t().index)}
+                      accessibilityLabel={t("search.conditionOf", { index: ch().index })}
+                      items={conditions()}
+                      value={conditionAt(pattern(), ch().index)}
                       disabled={busy()}
                       onValueChange={({ value }) =>
-                        value && change(withCondition(pattern(), t().index, value as Condition, channels()))
+                        value && change(withCondition(pattern(), ch().index, value as Condition, channels()))
                       }
                     />
                   </View>
                 )}
               </Each>
             </If>
-            <Text class="text-xs text-muted-foreground">0 low · 1 high · R rising · F falling · C either edge</Text>
+            <Text class="text-xs text-muted-foreground">{t("search.legend")}</Text>
           </View>
           <View class="gap-2">
             <View class="flex-row gap-2">
               <Button
-                label="Previous"
+                label={t("search.previous")}
                 icon="chevron-left"
                 variant="outline"
                 class="flex-1"
@@ -207,7 +208,7 @@ export function SearchPanel(props: { core: Core }) {
                 onPress={() => void step(false)}
               />
               <Button
-                label="Next"
+                label={t("search.next")}
                 icon="chevron-right"
                 variant="outline"
                 class="flex-1"
@@ -217,7 +218,7 @@ export function SearchPanel(props: { core: Core }) {
               />
             </View>
             <Button
-              label={busy() ? "Searching…" : "Search all"}
+              label={busy() ? t("search.searching") : t("search.all")}
               icon="search"
               testID="search:all"
               disabled={off() || count() === 0}
@@ -237,12 +238,12 @@ export function SearchPanel(props: { core: Core }) {
             </Text>
             <View class="h-72" testID="search:results">
               <DataTable<Line>
-                accessibilityLabel="Search results"
+                accessibilityLabel={t("search.resultsLabel")}
                 class="flex-1"
-                columns={columns}
+                columns={columns()}
                 data={lines()}
                 columnSelectable={false}
-                emptyText="No results"
+                emptyText={t("search.noResults")}
                 selection={selected()}
                 onSelectionChange={({ selection }) => {
                   const hit = selection?.row == null ? undefined : hits()[selection.row];

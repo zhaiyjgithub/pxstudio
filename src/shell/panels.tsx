@@ -4,6 +4,7 @@
 // the activity bar. The features fill `render`; a panel with none shows its
 // placeholder until its feature lands.
 import { type JSX } from "nsh";
+import { keyOf, t } from "../i18n";
 import type { Core } from "../store/core";
 import { DevicePanel } from "../features/capture/DevicePanel";
 import { DecodersPanel } from "../features/decoder/DecodersPanel";
@@ -28,18 +29,21 @@ export interface PanelSpec {
   /** The panel's content; the placeholder without it. */
   render?: (core: Core) => JSX.Element;
 }
+// The title is the text `panel.<id>`: it follows the language.
+const spec = (s: Omit<PanelSpec, "title">): PanelSpec =>
+  Object.defineProperty({ ...s }, "title", { get: () => t(keyOf(`panel.${s.id}`)), enumerable: true }) as PanelSpec;
 export const panelSpecs: PanelSpec[] = [
-  { id: "waveform", title: "Waveform", placement: "center", render: (core) => <WaveformPanel core={core} /> },
-  { id: "device", title: "Device", placement: "sidebar", icon: "cpu", render: (core) => <DevicePanel core={core} /> },
-  { id: "trigger", title: "Trigger", placement: "sidebar", icon: "flag-triangle-right", render: (core) => <TriggerPanel core={core} /> },
-  { id: "measure", title: "Measure", placement: "sidebar", icon: "ruler", render: (core) => <MeasurePanel core={core} /> },
-  { id: "decoders", title: "Decoders", placement: "sidebar", icon: "binary", render: (core) => <DecodersPanel core={core} /> },
-  { id: "search", title: "Search", placement: "sidebar", icon: "search", render: (core) => <SearchPanel core={core} /> },
-  { id: "scope", title: "Scope", placement: "sidebar", icon: "activity", render: (core) => <ScopePanel core={core} /> },
-  { id: "mcp", title: "MCP", placement: "sidebar", icon: "plug", render: () => <McpPanel /> },
-  { id: "postproc", title: "Filter", placement: "sidebar", icon: "funnel", render: (core) => <PostProcPanel core={core} /> },
-  { id: "protocol", title: "Protocol", placement: "bottom", render: (core) => <ProtocolPanel core={core} /> },
-  { id: "log", title: "Log", placement: "bottom", render: (core) => <LogPanel core={core} /> },
+  spec({ id: "waveform", placement: "center", render: (core) => <WaveformPanel core={core} /> }),
+  spec({ id: "device", placement: "sidebar", icon: "cpu", render: (core) => <DevicePanel core={core} /> }),
+  spec({ id: "trigger", placement: "sidebar", icon: "flag-triangle-right", render: (core) => <TriggerPanel core={core} /> }),
+  spec({ id: "measure", placement: "sidebar", icon: "ruler", render: (core) => <MeasurePanel core={core} /> }),
+  spec({ id: "decoders", placement: "sidebar", icon: "binary", render: (core) => <DecodersPanel core={core} /> }),
+  spec({ id: "search", placement: "sidebar", icon: "search", render: (core) => <SearchPanel core={core} /> }),
+  spec({ id: "scope", placement: "sidebar", icon: "activity", render: (core) => <ScopePanel core={core} /> }),
+  spec({ id: "mcp", placement: "sidebar", icon: "plug", render: () => <McpPanel /> }),
+  spec({ id: "postproc", placement: "sidebar", icon: "funnel", render: (core) => <PostProcPanel core={core} /> }),
+  spec({ id: "protocol", placement: "bottom", render: (core) => <ProtocolPanel core={core} /> }),
+  spec({ id: "log", placement: "bottom", render: (core) => <LogPanel core={core} /> }),
 ];
 export const specOf = (id: string) => panelSpecs.find((p) => p.id === id);
 export const titleOf = (id: string) => specOf(id)?.title ?? id;
@@ -62,7 +66,7 @@ export function Placeholder(props: { title: string }) {
     <Empty>
       <EmptyHeader>
         <EmptyTitle title={props.title} />
-        <EmptyDescription description="Not available yet." />
+        <EmptyDescription description={t("panel.unavailable")} />
       </EmptyHeader>
     </Empty>
   );

@@ -4,6 +4,7 @@
 import { Text, View } from "nsh";
 import type { DecoderInfo, DecoderOption, TraceInfo } from "pxstudio-core";
 import { Checkbox, Field, FieldLabel, Input, NumberInput, Select } from "../../ui";
+import { t } from "../../i18n";
 import { defaultOption, type Draft, missingRequired, plainDesc } from "./spec";
 const NONE = "none";
 function OptionControl(props: {
@@ -71,7 +72,7 @@ export function DecoderEditor(props: {
   scope: string;
 }) {
   const traceItems = () => [
-    { value: NONE, title: "Not assigned" },
+    { value: NONE, title: t("decoder.notAssigned") },
     ...props.traces.map((t) => ({ value: String(t.index), title: `${t.index} · ${t.name}` })),
   ];
   const missing = () => missingRequired(props.info, props.draft);
@@ -79,13 +80,13 @@ export function DecoderEditor(props: {
     <View class="gap-3" testID={`${props.scope}:editor`}>
       <If when={props.info.channels.length > 0}>
         <View class="gap-2">
-          <Text class="text-xs font-medium text-muted-foreground">Channels</Text>
+          <Text class="text-xs font-medium text-muted-foreground">{t("decoder.channels")}</Text>
           <Each of={props.info.channels} key={(c) => c.id}>
             {(c) => (
               <Field>
-                <FieldLabel label={c().optional ? `${c().name} (optional)` : c().name} />
+                <FieldLabel label={c().optional ? t("decoder.optional", { name: c().name }) : c().name} />
                 <Select
-                  accessibilityLabel={`${c().name} channel`}
+                  accessibilityLabel={t("decoder.channelOf", { name: c().name })}
                   testID={`${props.scope}:channel:${c().id}`}
                   class="w-full"
                   invalid={!c().optional && props.draft.channels[c().id] === undefined}
@@ -103,14 +104,14 @@ export function DecoderEditor(props: {
           </Each>
           <If when={missing().length > 0}>
             <Text class="text-xs text-warning" testID={`${props.scope}:missing`}>
-              {`Assign ${missing().join(", ")} to decode.`}
+              {t("decoder.assign", { names: missing().join(", ") })}
             </Text>
           </If>
         </View>
       </If>
       <If when={props.info.options.length > 0}>
         <View class="gap-2">
-          <Text class="text-xs font-medium text-muted-foreground">Options</Text>
+          <Text class="text-xs font-medium text-muted-foreground">{t("decoder.options")}</Text>
           <Each of={props.info.options} key={(o) => o.id}>
             {(o) => (
               <Field>

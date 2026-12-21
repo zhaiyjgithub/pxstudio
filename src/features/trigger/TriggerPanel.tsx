@@ -4,6 +4,7 @@
 // `setLogicTrigger` / `setDsoTrigger`.
 import { Text, View } from "nsh";
 import type { TriggerPhase } from "pxstudio-core";
+import { t } from "../../i18n";
 import type { Core } from "../../store/core";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle, ScrollArea } from "../../ui";
 import { DsoTriggerForm } from "./DsoTriggerForm";
@@ -13,11 +14,11 @@ import { LogicTriggerForm } from "./LogicTriggerForm";
 export function phaseLabel(phase: TriggerPhase | undefined): string | null {
   switch (phase) {
     case "waiting":
-      return "Waiting for trigger";
+      return t("trigger.waiting");
     case "triggered":
-      return "Triggered";
+      return t("trigger.triggered");
     case "auto":
-      return "Auto";
+      return t("trigger.auto");
     default:
       return null;
   }
@@ -30,13 +31,13 @@ export function TriggerPanel(props: { core: Core }) {
   const phase = () => phaseLabel(core.capture()?.triggerPhase);
   // Why the controls are locked, when they are.
   const logicLock = () => {
-    if (!caps()?.editable) return "The trigger saved with this file, read-only.";
-    if (core.running()) return "The trigger is locked while capturing.";
+    if (!caps()?.editable) return t("trigger.fileReadOnly");
+    if (core.running()) return t("trigger.lockedCapturing");
     return null;
   };
   const dsoLock = () => {
-    if (!caps()?.editable) return "The trigger saved with this file, read-only.";
-    if (core.running() && core.capture()?.instant) return "The trigger is locked during a single capture.";
+    if (!caps()?.editable) return t("trigger.fileReadOnly");
+    if (core.running() && core.capture()?.instant) return t("trigger.lockedInstant");
     return null;
   };
   const lock = () => (caps()?.dso ? dsoLock() : logicLock());
@@ -46,12 +47,12 @@ export function TriggerPanel(props: { core: Core }) {
       else={
         <Empty>
           <EmptyHeader>
-            <EmptyTitle title="No trigger" />
+            <EmptyTitle title={t("trigger.none")} />
             <EmptyDescription
               description={
                 caps()?.present
-                  ? "The trigger works in logic analyzer and oscilloscope modes."
-                  : "Open a device to set its trigger."
+                  ? t("trigger.modesOnly")
+                  : t("trigger.openDevice")
               }
             />
           </EmptyHeader>

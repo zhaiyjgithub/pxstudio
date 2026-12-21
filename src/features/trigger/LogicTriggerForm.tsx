@@ -20,12 +20,13 @@ import {
   TabsList,
   TabsTrigger,
 } from "../../ui";
+import { t } from "../../i18n";
 import { PatternField, PatternLegend } from "./PatternField";
 import { anyPattern, clampPosition, type Condition, conditionAt, conditionCount, conditions, withCondition } from "./pattern";
 
-const logicItems = [
-  { value: "and", title: "And" },
-  { value: "or", title: "Or" },
+const logicItems = () => [
+  { value: "and", title: t("trigger.and") },
+  { value: "or", title: t("trigger.or") },
 ];
 
 export function LogicTriggerForm(props: { core: Core; trigger: LogicTrigger; caps: TriggerCapabilities; locked: boolean }) {
@@ -58,18 +59,16 @@ export function LogicTriggerForm(props: { core: Core; trigger: LogicTrigger; cap
         onValue={(position) => apply({ position })}
       />
       <If when={props.caps.stream}>
-        <Text class="text-xs text-muted-foreground" testID="trigger:stream">
-          Stream mode: the trigger position is fixed and only the simple trigger works.
-        </Text>
+        <Text class="text-xs text-muted-foreground" testID="trigger:stream">{t("trigger.stream")}</Text>
       </If>
       <Tabs value={props.trigger.mode} onValueChange={({ value }) => setMode(value as TriggerMode)} class="gap-3">
-        <TabsList accessibilityLabel="Trigger type" class="w-full">
-          <TabsTrigger value="simple" label="Simple" disabled={props.locked} class="flex-1" />
-          <TabsTrigger value="advanced" label="Advanced" disabled={props.locked || !props.caps.advanced} class="flex-1" />
-          <TabsTrigger value="serial" label="Serial" disabled={props.locked || !props.caps.advanced} class="flex-1" />
+        <TabsList accessibilityLabel={t("trigger.type")} class="w-full">
+          <TabsTrigger value="simple" label={t("trigger.simple")} disabled={props.locked} class="flex-1" />
+          <TabsTrigger value="advanced" label={t("trigger.advanced")} disabled={props.locked || !props.caps.advanced} class="flex-1" />
+          <TabsTrigger value="serial" label={t("trigger.serial")} disabled={props.locked || !props.caps.advanced} class="flex-1" />
         </TabsList>
         <If when={!props.caps.advanced && !props.caps.stream}>
-          <Text class="text-xs text-muted-foreground">This device has the simple trigger only.</Text>
+          <Text class="text-xs text-muted-foreground">{t("trigger.simpleOnly")}</Text>
         </If>
         <TabsContent value="simple">
           <SimpleForm
@@ -119,9 +118,9 @@ export function PositionField(props: {
   return (
     <Field disabled={props.disabled}>
       <View class="flex-row items-center gap-2">
-        <FieldLabel label="Position before the trigger" class="flex-1" />
+        <FieldLabel label={t("trigger.position")} class="flex-1" />
         <NumberInput
-          accessibilityLabel="Trigger position"
+          accessibilityLabel={t("trigger.positionLabel")}
           testID={`${props.testID}:value`}
           class="w-28"
           size="sm"
@@ -136,7 +135,7 @@ export function PositionField(props: {
         />
       </View>
       <Slider
-        accessibilityLabel="Trigger position slider"
+        accessibilityLabel={t("trigger.positionSlider")}
         testID={`${props.testID}:slider`}
         min={props.min}
         max={props.max}
@@ -165,13 +164,13 @@ function SimpleForm(props: {
   return (
     <View class="gap-1">
       <View class="h-7 flex-row items-center gap-2">
-        <Text class="shrink-0 text-sm font-medium">Conditions</Text>
+        <Text class="shrink-0 text-sm font-medium">{t("trigger.conditions")}</Text>
         {/* The count gives way to the title in a narrow sidebar: it shortens to one line. */}
         <Text class="min-w-0 flex-1 text-end text-xs tabular-nums text-muted-foreground line-clamp-1" testID="trigger:count">
-          {count() === 0 ? "None: captures start at once" : `${count()} set`}
+          {count() === 0 ? t("trigger.noneSet") : t("trigger.countSet", { count: count() })}
         </Text>
         <Button
-          label="Clear"
+          label={t("common.clear")}
           size="sm"
           variant="ghost"
           testID="trigger:clear"
@@ -179,22 +178,22 @@ function SimpleForm(props: {
           onPress={() => props.onPattern(anyPattern(props.channels))}
         />
       </View>
-      <Each of={traces()} key={(t) => t.index}>
-        {(t) => (
-          <View class="h-7 flex-row items-center gap-2" testID={`trigger:channel:${t().index}`}>
+      <Each of={traces()} key={(ch) => ch.index}>
+        {(ch) => (
+          <View class="h-7 flex-row items-center gap-2" testID={`trigger:channel:${ch().index}`}>
             {/* The channel's own color is user data (the trace model), not a theme token. */}
-            <View class="size-2.5 rounded-full" style={{ backgroundColor: t().color || undefined }} />
-            <Text class="w-6 text-xs tabular-nums text-muted-foreground">{String(t().index)}</Text>
-            <Text class="min-w-0 flex-1 text-sm line-clamp-1">{t().name}</Text>
+            <View class="size-2.5 rounded-full" style={{ backgroundColor: ch().color || undefined }} />
+            <Text class="w-6 text-xs tabular-nums text-muted-foreground">{String(ch().index)}</Text>
+            <Text class="min-w-0 flex-1 text-sm line-clamp-1">{ch().name}</Text>
             <Select
               size="sm"
               class="w-32"
-              accessibilityLabel={`Trigger condition of channel ${t().index}`}
-              items={conditions}
-              value={conditionAt(props.pattern, t().index)}
+              accessibilityLabel={t("trigger.conditionOf", { index: ch().index })}
+              items={conditions()}
+              value={conditionAt(props.pattern, ch().index)}
               disabled={props.locked}
               onValueChange={({ value }) =>
-                value && props.onPattern(withCondition(props.pattern, t().index, value as Condition, props.channels))
+                value && props.onPattern(withCondition(props.pattern, ch().index, value as Condition, props.channels))
               }
             />
           </View>
@@ -228,77 +227,77 @@ function StagesForm(props: {
   return (
     <View class="gap-3">
       <View class="h-7 flex-row items-center gap-2">
-        <Text class="flex-1 text-sm font-medium">Stages</Text>
-        <Text class="text-xs tabular-nums text-muted-foreground">{`${props.stages.length} of ${props.max}`}</Text>
+        <Text class="flex-1 text-sm font-medium">{t("trigger.stages")}</Text>
+        <Text class="text-xs tabular-nums text-muted-foreground">{t("trigger.stagesOf", { count: props.stages.length, max: props.max })}</Text>
         <IconButton
           icon="plus"
-          label="Add stage"
+          label={t("trigger.addStage")}
           size="sm"
           testID="trigger:add-stage"
           disabled={props.locked || props.stages.length >= props.max}
           onPress={() => props.onStages([...props.stages, newStage(props.channels)])}
         />
       </View>
-      <Text class="text-xs text-muted-foreground">Each stage waits for its patterns, then the next stage starts.</Text>
+      <Text class="text-xs text-muted-foreground">{t("trigger.stagesHelp")}</Text>
       <Each of={props.stages.map((s, i) => ({ s, i }))} key={(e) => e.i}>
         {(e) => {
-          const label = () => `Stage ${e().i + 1}`;
+          const label = () => t("trigger.stage", { n: e().i + 1 });
           return (
             <View class="gap-2 rounded-md border border-border p-2" testID={`trigger:stage:${e().i}`} accessibilityLabel={label()}>
               <View class="h-7 flex-row items-center gap-1">
                 <Text class="flex-1 text-sm font-medium">{label()}</Text>
                 <IconButton
                   icon="trash-2"
-                  label={`Remove ${label().toLowerCase()}`}
+                  label={t("trigger.removeStage", { n: e().i + 1 })}
                   size="sm"
                   disabled={props.locked || props.stages.length <= 1}
                   onPress={() => props.onStages(props.stages.filter((_, i) => i !== e().i))}
                 />
               </View>
               <PatternField
-                label={`${label()} pattern A`}
+                label={t("trigger.patternA", { stage: label() })}
                 pattern={e().s.value0}
                 channels={props.channels}
                 disabled={props.locked}
                 onPattern={(value0) => change(e().i, { value0 })}
               />
               <CheckRow
-                label={`${label()} pattern A must not match`}
-                text="Not A"
+                label={t("trigger.notAFor", { stage: label() })}
+                text={t("trigger.notA")}
                 checked={e().s.inv0}
                 disabled={props.locked}
                 onChecked={(inv0) => change(e().i, { inv0 })}
               />
               <View class="flex-row items-center gap-2">
-                <Text class="flex-1 text-sm">Combine A and B with</Text>
+                <Text class="flex-1 text-sm">{t("trigger.combine")}</Text>
                 <Select
                   size="sm"
                   class="w-24"
-                  accessibilityLabel={`${label()} combination`}
-                  items={logicItems}
+                  accessibilityLabel={t("trigger.combination", { stage: label() })}
+                  items={logicItems()}
                   value={e().s.logic}
                   disabled={props.locked}
                   onValueChange={({ value }) => value && change(e().i, { logic: value as TriggerStage["logic"] })}
                 />
               </View>
               <PatternField
-                label={`${label()} pattern B`}
+                label={t("trigger.patternB", { stage: label() })}
                 pattern={e().s.value1}
                 channels={props.channels}
                 disabled={props.locked}
                 onPattern={(value1) => change(e().i, { value1 })}
               />
               <CheckRow
-                label={`${label()} pattern B must not match`}
-                text="Not B"
+                label={t("trigger.notBFor", { stage: label() })}
+                text={t("trigger.notB")}
                 checked={e().s.inv1}
                 disabled={props.locked}
                 onChecked={(inv1) => change(e().i, { inv1 })}
               />
               <View class="flex-row items-center gap-2">
-                <Text class="flex-1 text-sm">Matches before it passes</Text>
+                <Text class="flex-1 text-sm">{t("trigger.matches")}</Text>
                 <NumberInput
-                  accessibilityLabel={`${label()} count`}
+                  accessibilityLabel={t("trigger.count", { stage: label() })}
                   class="w-28"
                   size="sm"
                   min={1}
@@ -312,8 +311,8 @@ function StagesForm(props: {
                 />
               </View>
               <CheckRow
-                label={`${label()} contiguous`}
-                text="Matches follow each other directly"
+                label={t("trigger.contiguousFor", { stage: label() })}
+                text={t("trigger.contiguous")}
                 checked={e().s.contiguous}
                 disabled={props.locked}
                 onChecked={(contiguous) => change(e().i, { contiguous })}
@@ -368,35 +367,32 @@ function SerialForm(props: {
       .map((t) => ({ value: String(t.index), title: `${t.index} ${t.name}` }));
   return (
     <View class="gap-3">
-      <Text class="text-xs text-muted-foreground">
-        After the start flag, a data bit is read at each clock flag until the stop flag; the trigger fires when the bits
-        match the data value.
-      </Text>
+      <Text class="text-xs text-muted-foreground">{t("trigger.serialHelp")}</Text>
       <PatternField
-        label="Start flag"
+        label={t("trigger.startFlag")}
         pattern={props.serial.start}
         channels={props.channels}
         disabled={props.locked}
         onPattern={(start) => set({ start })}
       />
       <PatternField
-        label="Stop flag"
+        label={t("trigger.stopFlag")}
         pattern={props.serial.stop}
         channels={props.channels}
         disabled={props.locked}
         onPattern={(stop) => set({ stop })}
       />
       <PatternField
-        label="Clock flag"
+        label={t("trigger.clockFlag")}
         pattern={props.serial.clock}
         channels={props.channels}
         disabled={props.locked}
         onPattern={(clock) => set({ clock })}
       />
       <Field disabled={props.locked}>
-        <FieldLabel label="Data channel" />
+        <FieldLabel label={t("trigger.dataChannel")} />
         <Select
-          accessibilityLabel="Data channel"
+          accessibilityLabel={t("trigger.dataChannel")}
           class="w-full"
           items={channelItems()}
           value={String(props.serial.dataChannel)}
@@ -405,16 +401,16 @@ function SerialForm(props: {
         />
       </Field>
       <PatternField
-        label="Data value"
+        label={t("trigger.dataValue")}
         pattern={props.serial.data}
         channels={props.channels}
         disabled={props.locked}
         onPattern={(data) => set({ data })}
       />
       <View class="flex-row items-center gap-2">
-        <Text class="flex-1 text-sm">Data bits</Text>
+        <Text class="flex-1 text-sm">{t("trigger.dataBits")}</Text>
         <NumberInput
-          accessibilityLabel="Data bits"
+          accessibilityLabel={t("trigger.dataBits")}
           class="w-28"
           size="sm"
           min={1}

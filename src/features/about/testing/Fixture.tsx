@@ -12,6 +12,7 @@ import { AboutHost } from "../AboutHost";
 const shell: ShellActions = {
   panelVisible: () => true,
   togglePanel: () => {},
+  showPanel: () => {},
   listsOpen: () => false,
   toggleLists: () => {},
   sidebarPanel: () => null,
