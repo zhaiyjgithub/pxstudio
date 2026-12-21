@@ -60,6 +60,7 @@ export function buildMenu(commands: Record<string, Command>, shell: ShellActions
         item(c["view.zoomIn"]),
         item(c["view.zoomOut"]),
         item(c["view.fit"]),
+        item(c["view.zoomRegion"]),
         { type: "separator" },
         item(c["view.jumpZero"]),
         item(c["view.jumpTrigger"]),

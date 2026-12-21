@@ -40,3 +40,4 @@
 - `src/shell/Shell.tsx`: render `<QuitGuard core={core} />` next to `<FilesHost core={core} />` in `Shell`, then drop the `QuitGuard` wrapper in `panels.tsx` (waveform spec back to `<WaveformPanel core={core} />`).
 - `src/shell/TitleBar.tsx:46`: change `onSelect={() => core.openDevice(d().id)}` to `onSelect={() => guardOf(core).requestDeviceSwitch(d().id)}` (import `guardOf` from `src/features/capture/guard`). This completes row 19.
 - `nsh.json` (not editable here): add `"singleInstance": true` so a second launch on Windows and Linux hands its file to the running app (row 139). Without it a second launch starts a second app.
+- Row 47: `view.zoomRegion` ("Zoom to Selection") sits in the View menu after Zoom to Fit, with no key. Test in `Shell.test.tsx`.

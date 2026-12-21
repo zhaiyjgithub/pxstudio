@@ -13,7 +13,7 @@ import { filesOf } from "../features/files/files";
 import { labelsOf } from "../features/files/names";
 import { settingsOf } from "../features/settings/settings";
 import type { Appearance } from "../store/prefs";
-import { addAtCentre, hasActiveCursor, jumpToStart, jumpToTrigger, navCursor, page, removeActive } from "../features/measure/cursors";
+import { addAtCentre, cursorRegion, hasActiveCursor, jumpToStart, jumpToTrigger, navCursor, page, removeActive, zoomRegion } from "../features/measure/cursors";
 import { listenForLaunch } from "./launch";
 import { sidebarSpecs } from "./panels";
 /** The addresses PXTOOL's Help menu opens (logobar.cpp); the Manual and Update pages follow the language. */
@@ -323,6 +323,11 @@ export function createCommands(core: Core, shell: ShellActions): Record<string, 
       icon: "zoom-out",
       enabled: ready,
       run: () => void core.session()?.zoomAnimated(-1),
+    },
+    {
+      id: "view.zoomRegion",
+      enabled: () => cursorRegion(core) !== null,
+      run: () => zoomRegion(core),
     },
     {
       id: "view.fit",

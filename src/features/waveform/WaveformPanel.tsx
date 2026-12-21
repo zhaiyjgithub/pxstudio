@@ -5,7 +5,7 @@ import { signal, View } from "nsh";
 import { act } from "../../store/act";
 import type { Core } from "../../store/core";
 import { t } from "../../i18n";
-import { activeCursor } from "../measure/cursors";
+import { activeCursor, cursorRegion, zoomRegion } from "../measure/cursors";
 import { createSearchState } from "../search/state";
 import { defaultLaneSizes, layoutLanes } from "../../waveform/lanes";
 import { channelHeights, rowHeights } from "../../waveform/rows";
@@ -58,6 +58,7 @@ export function WaveformPanel(props: { core: Core }) {
         e.cursor !== null && { label: t("wave.removeCursor"), onSelect: () => void s.removeCursor(e.cursor!) },
         !!core.viewState()?.measurePoint && { label: t("wave.clearMeasurePoint"), onSelect: () => act(s.clearMeasurePoint()) },
         { type: "separator" },
+        { label: t("wave.zoomRegion"), disabled: cursorRegion(core) === null, onSelect: () => zoomRegion(core) },
         { label: t("wave.zoomFit"), onSelect: () => void s.zoomFit() },
       ],
       e.pagePosition,
