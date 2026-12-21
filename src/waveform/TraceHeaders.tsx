@@ -38,7 +38,15 @@ export function TraceHeaders(props: TraceHeadersProps) {
       <View class="flex-1 overflow-hidden">
         <View style={{ marginTop: -(props.scrollY ?? 0) }}>
           <Each of={props.lanes} key={(l) => laneKey(l)}>
-            {(lane) => (lane().kind === "decode" ? <DecodeHeader lane={lane()} /> : <ChannelHeader {...props} lane={lane()} />)}
+            {(lane) =>
+              lane().kind === "decode" ? (
+                <DecodeHeader lane={lane()} />
+              ) : lane().kind === "math" ? (
+                <MathHeader core={props.core} lane={lane()} />
+              ) : (
+                <ChannelHeader {...props} lane={lane()} />
+              )
+            }
           </Each>
         </View>
       </View>
@@ -46,7 +54,24 @@ export function TraceHeaders(props: TraceHeadersProps) {
   );
 }
 
-const laneKey = (l: WaveLane) => (l.kind === "decode" ? `${l.decoder}:${l.row}` : `ch${l.channel}`);
+const laneKey = (l: WaveLane) => (l.kind === "decode" ? `${l.decoder}:${l.row}` : l.kind === "math" ? "math" : `ch${l.channel}`);
+/** The math operations' symbols. */
+export const mathSymbols = { add: "+", sub: "−", mul: "×", div: "÷" } as const;
+/** The math lane's header: its name and the operation, with nothing to edit (the Function panel sets them). */
+function MathHeader(props: { core: Core; lane: WaveLane }) {
+  const op = () => props.core.functions()?.math.op;
+  return (
+    <View
+      style={{ height: props.lane.height }}
+      accessibilityLabel={`Trace header ${props.lane.label}`}
+      testID="trace-header:math"
+      class="flex-row items-center gap-2 border-b border-border px-2"
+    >
+      <Text class="truncate min-w-0 flex-1 text-xs text-foreground">{props.lane.label}</Text>
+      <If when={op()}>{(o) => <Text class="text-xs text-muted-foreground">{mathSymbols[o()]}</Text>}</If>
+    </View>
+  );
+}
 
 function DecodeHeader(props: { lane: WaveLane }) {
   return (

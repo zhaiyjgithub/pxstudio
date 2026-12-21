@@ -32,19 +32,22 @@ export function parseChoices(text: string | null): HeightChoices {
 /** The lane heights in points: a channel with a multiplier is that many times
  * its base size; the Auto channels share the viewport height left over (the
  * ruler, decode lanes and the fixed channels come off first), each clamped to
- * 1X..8X of its base. Without a known viewport height Auto is 1X. */
+ * 1X..8X of its base. A math lane (`mathLane`) is fixed at the analog size. Without a known viewport height Auto is 1X. */
 export function channelHeights(
   traces: readonly TraceInfo[],
   decoders: readonly DecoderState[],
   choices: HeightChoices,
   viewHeight: number,
   sizes: LaneSizes = defaultLaneSizes,
+  mathLane = false,
 ): ChannelHeights {
   const base = (t: TraceInfo) => (t.kind === "logic" ? sizes.logic : sizes.analog);
   const enabled = traces.filter((t) => t.enabled);
   const out: Record<number, number> = {};
   let free = viewHeight - sizes.top;
   for (const d of decoders) free -= shownRows(d).length * sizes.decode;
+  // The math lane is a fixed analog-size lane.
+  if (mathLane) free -= sizes.analog;
   const auto: TraceInfo[] = [];
   for (const t of enabled) {
     const c = choices[t.index] ?? "auto";

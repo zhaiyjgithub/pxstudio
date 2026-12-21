@@ -12,6 +12,7 @@ import {
   type CurrentDevice,
   type DecoderState,
   type DeviceInfo,
+  type FunctionState,
   type DeviceOption,
   type DsoMeasurement,
   type GlitchFilterState,
@@ -43,6 +44,8 @@ export interface Core {
   channelConfigs: Accessor<ChannelConfig[]>;
   /** The oscilloscope's automatic measurements, per channel; empty outside DSO mode. */
   dsoMeasurements: Accessor<DsoMeasurement[]>;
+  /** Math, FFT and the XY plot: whether each is available and on, and its settings. */
+  functions: Accessor<FunctionState | undefined>;
   /** A capture is starting, recording or stopping. */
   running: Accessor<boolean>;
   /** Starts a capture, or stops the running one. */
@@ -67,6 +70,7 @@ export function createCore(): Core {
   const deviceOptions = live((s) => s.deviceOptions());
   const channelConfigs = live((s) => s.channelConfigs());
   const dsoMeasurements = live((s) => s.dsoMeasurements());
+  const functions = live((s) => s.functions());
   const running = computed(() => {
     const state = capture()?.()?.state;
     return state === "starting" || state === "recording" || state === "stopping";
@@ -86,6 +90,7 @@ export function createCore(): Core {
     deviceOptions: () => deviceOptions()?.() ?? [],
     channelConfigs: () => channelConfigs()?.() ?? [],
     dsoMeasurements: () => dsoMeasurements()?.() ?? [],
+    functions: () => functions()?.(),
     running,
     toggleCapture: () => {
       const s = session();
