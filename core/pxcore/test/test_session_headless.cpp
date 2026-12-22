@@ -56,6 +56,7 @@
 #include "pv/data/decoderstack.h"
 #include "pv/data/decode/decoder.h"
 #include "pv/api/session_service.h"
+#include "pv/config/appconfig.h"
 
 static int g_failures = 0;
 static int g_checks = 0;
@@ -295,6 +296,26 @@ int main(int argc, char **argv)
     CHECK(vs->pixel2index(0) <= 1000.5);
     CHECK(vs->pixel2index(vs->width()) >= 1999.5);
 
+    // ---- display option: trigger position in the middle ----
+    {
+        AppOptions &o = AppConfig::Instance().appOptions;
+        vs->set_width(1000);
+        vs->set_scale_offset(fit_scale / 10, 0);
+        CHECK(vs->offset() == 0);
+        const uint64_t trig = session.cur_samplelimits() / 2;
+        o.trigPosDisplayInMid = false;
+        vs->set_trig_index((int64_t)trig);
+        CHECK(vs->trig_index() == (int64_t)trig);
+        CHECK(vs->offset() == 0);   // off: the view stays where it is
+        o.trigPosDisplayInMid = true;
+        vs->set_trig_index((int64_t)trig);
+        // On: the trigger is at the middle of the width.
+        const double mid = vs->index2pixel(trig);
+        CHECK(mid > 499 && mid < 501);
+        CHECK(vs->offset() > 0);
+        o.trigPosDisplayInMid = false;
+        vs->set_trig_index(-1);
+    }
     // ---- cursors through SessionService (the RPC layer) ----
     pv::api::SessionService service(&session, dev);
     CHECK(service.add_cursor(100).ok());
@@ -341,6 +362,30 @@ int main(int argc, char **argv)
     auto edges = pv::model::count_edges(logic, ch, 0, n - 1);
     CHECK(edges.valid);
     CHECK(edges.rising + edges.falling > 0);
+
+    // Edge counts against a raw scan: an edge is the sample where the level
+    // changes, after the earlier sample and up to the later one, either order.
+    auto brute_edges = [&](uint64_t a, uint64_t b, uint64_t &rising, uint64_t &falling) {
+        const uint64_t lo = std::min(a, b), hi = std::max(a, b);
+        rising = falling = 0;
+        for (uint64_t i = lo + 1; i <= hi; i++) {
+            const bool was = logic->get_sample(i - 1, ch), now = logic->get_sample(i, ch);
+            rising += !was && now;
+            falling += was && !now;
+        }
+    };
+    const uint64_t ranges[][2] = {{0, n - 1}, {0, 0}, {5, 5}, {100, 9000}, {9000, 100}, {n / 3, n / 2}, {n - 1000, n - 1}};
+    for (const auto &r : ranges) {
+        uint64_t rising = 0, falling = 0;
+        brute_edges(r[0], r[1], rising, falling);
+        auto c = pv::model::count_edges(logic, ch, r[0], r[1]);
+        CHECK(c.valid);
+        CHECK(c.rising == rising);
+        CHECK(c.falling == falling);
+    }
+    CHECK(edges.rising + edges.falling > 2);
+    CHECK(!pv::model::count_edges(logic, ch, 0, n).valid);   // past the last sample
+    CHECK(!pv::model::count_edges(nullptr, ch, 0, 10).valid);
 
     // ---- export: range, channel subset, original or compressed ----
     {

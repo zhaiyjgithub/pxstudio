@@ -1,7 +1,7 @@
 // The Log panel: lists what arrives, narrows by level and search, clears, and
 // keeps its level. The messages are the fixture's (see testing/Fixture.tsx).
 import { expect, open, test } from "nsh/test";
-import { parseLevel } from "./log";
+import { fileStorageKey, parseFileSettings, parseLevel } from "./log";
 const fixture = (storage: Record<string, string> = {}) =>
   open("./testing/Fixture.tsx", { platform: "macos", width: 900, height: 600, storage });
 type App = Awaited<ReturnType<typeof fixture>>;
@@ -126,3 +126,91 @@ test("a bad saved level falls back to all", () => {
   expect(parseLevel(JSON.stringify({ level: "verbose" }))).toBe("info");
   expect(parseLevel(JSON.stringify({ level: "warning" }))).toBe("warning");
 });
+
+// ---- the core's log file options ----
+// The core is one per test process: each test that turns the file on turns it
+// off again, and deletes the file, before it ends.
+const fileKey = fileStorageKey;
+const options = async (app: App) => {
+  await app.waitFor("label:Log options", { timeout: 150000 });
+  await app.press("label:Log options");
+  await app.waitFor("label:Save log to file");
+};
+const restoreFile = async (app: App) => {
+  await app.waitFor("label:Save log to file");
+  if (app.accessibility("label:Save log to file")?.checked === "true") await app.press("label:Save log to file");
+  await app.waitUntil(() => app.accessibility("label:Save log to file")?.checked === "false", { timeout: 10000 });
+  // Off keeps the file; clearing it then deletes it.
+  if (app.accessibility("id:log:clear-file")?.disabled === false) await app.press("id:log:clear-file");
+  await app.waitFor("No file yet");
+};
+test("the options show the core's log file settings and no file yet", async () => {
+  const app = await fixture();
+  await options(app);
+  await app.waitFor("No file yet");
+  expect(app.accessibility("label:Save log to file")?.checked).toBe("false");
+  expect(app.accessibility("label:Add to the existing file")?.checked).toBe("false");
+  expect(app.accessibility("id:log:open-file")?.disabled).toBe(true);
+  expect(app.accessibility("id:log:clear-file")?.disabled).toBe(true);
+  expect(app.texts().some((x) => x.endsWith(".log"))).toBe(true);
+}, 180000);
+test("saving writes the file at the chosen level, Clear file empties it, and the settings are saved", async () => {
+  const app = await fixture();
+  await options(app);
+  try {
+    await app.press("label:Save log to file");
+    await app.waitUntil(() => app.texts().includes("0 bytes"), { timeout: 10000 });
+    expect(app.accessibility("id:log:open-file")?.disabled).toBe(false);
+    expect(app.accessibility("id:log:clear-file")?.disabled).toBe(false);
+    // A level change is logged to the file by the core, so the file grows.
+    await app.press("label:Level written to the file");
+    await app.press("role:option[Debug]");
+    await app.waitUntil(() => app.texts().some((x) => /^[1-9]\d* bytes$/.test(x)), { timeout: 10000 });
+    await app.waitUntil(() => app.storage()[fileKey] !== undefined, { timeout: 5000 });
+    expect(JSON.parse(app.storage()[fileKey])).toEqual({ level: 4, saveToFile: true, append: false });
+    await app.press("id:log:clear-file");
+    await app.waitUntil(() => app.texts().includes("0 bytes"), { timeout: 10000 });
+    await app.press("label:Add to the existing file");
+    await app.waitUntil(() => app.accessibility("label:Add to the existing file")?.checked === "true", { timeout: 10000 });
+    await app.waitUntil(() => JSON.parse(app.storage()[fileKey]).append === true, { timeout: 5000 });
+  } finally {
+    await restoreFile(app);
+    await app.press("label:Level written to the file");
+    await app.press("role:option[Info]");
+    await app.waitUntil(() => JSON.parse(app.storage()[fileKey]).level === 3, { timeout: 5000 });
+  }
+}, 180000);
+test("saved log file settings are applied at startup", async () => {
+  const app = await fixture({ [fileKey]: JSON.stringify({ level: 5, saveToFile: true, append: true }) });
+  await options(app);
+  try {
+    await app.waitUntil(() => app.accessibility("label:Save log to file")?.checked === "true", { timeout: 20000 });
+    expect(app.accessibility("label:Add to the existing file")?.checked).toBe("true");
+    await app.waitFor("Detail");
+  } finally {
+    await restoreFile(app);
+    // Back to the core's defaults for the next test.
+    await app.press("label:Level written to the file");
+    await app.press("role:option[Info]");
+    await app.waitFor("Info");
+  }
+}, 180000);
+test("bad saved log file settings are none", () => {
+  expect(parseFileSettings(null)).toBeNull();
+  expect(parseFileSettings("not json")).toBeNull();
+  expect(parseFileSettings(JSON.stringify({ level: 9, saveToFile: true, append: false }))).toBeNull();
+  expect(parseFileSettings(JSON.stringify({ level: 2.5, saveToFile: true, append: false }))).toBeNull();
+  expect(parseFileSettings(JSON.stringify({ level: 2, saveToFile: "yes", append: false }))).toBeNull();
+  expect(parseFileSettings(JSON.stringify({ level: 2, saveToFile: false, append: true }))).toEqual({ level: 2, saveToFile: false, append: true });
+});
+test("the log options are named in Chinese", async () => {
+  const app = await fixture({ "pxstudio.language.v1": "zh-CN" });
+  await app.waitFor("label:日志选项", { timeout: 150000 });
+  await app.press("label:日志选项");
+  await app.waitFor("label:保存日志到文件");
+  await app.waitFor("label:写入文件的级别");
+  await app.waitFor("label:追加到已有文件");
+  await app.waitFor("还没有文件");
+  await app.waitFor("打开文件");
+  await app.waitFor("清空文件");
+}, 180000);

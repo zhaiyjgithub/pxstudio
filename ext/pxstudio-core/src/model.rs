@@ -976,6 +976,17 @@ pub struct Cursor {
     pub sample: f64,
 }
 
+/// A Y cursor: a voltage level on an analog or oscilloscope channel.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct YCursor {
+    /// Its key, stable while it exists (apart from the time cursors' keys).
+    pub key: f64,
+    /// The channel's index.
+    pub channel: i32,
+    /// The level in volts.
+    pub volts: f64,
+}
+
 /// Where pulse measurements are taken.
 #[derive(Debug, Clone, Default, PartialEq, JsObject)]
 pub struct MeasurePoint {
@@ -1004,6 +1015,9 @@ pub struct ViewState {
     pub trigger_sample: Option<f64>,
     /// The time cursors.
     pub cursors: Vec<Cursor>,
+    /// The Y (voltage) cursors, in the order they were added; cleared by a
+    /// device, mode or capture change.
+    pub y_cursors: Vec<YCursor>,
     /// Where pulses are measured, when set.
     pub measure_point: Option<MeasurePoint>,
 }
@@ -1022,6 +1036,10 @@ impl From<ffi::ViewRaw> for ViewState {
                 .cursors
                 .iter()
                 .map(|c| Cursor { key: c.key as f64, sample: c.sample as f64 })
+                .collect(),
+            y_cursors: crate::ycursor::list()
+                .into_iter()
+                .map(|c| YCursor { key: c.key as f64, channel: c.channel, volts: c.volts })
                 .collect(),
             measure_point: v.measure_valid.then_some(MeasurePoint {
                 channel: v.measure_channel,
@@ -1074,6 +1092,79 @@ impl From<ffi::MeasurementRaw> for Measurement {
             unit: m.unit,
             valid: m.valid,
         }
+    }
+}
+
+/// The edges of a logic channel between two samples.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct EdgeCount {
+    /// Whether the channel has data for the whole range; the counts are 0 when not.
+    pub valid: bool,
+    pub rising: f64,
+    pub falling: f64,
+    /// `rising + falling`.
+    pub total: f64,
+}
+impl From<ffi::EdgeCountRaw> for EdgeCount {
+    fn from(e: ffi::EdgeCountRaw) -> Self {
+        Self { valid: e.valid, rising: e.rising as f64, falling: e.falling as f64, total: (e.rising + e.falling) as f64 }
+    }
+}
+/// The core's log: what it records and where the file is.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct LogOptions {
+    /// What the core logs, 0 to 5: none, error, warning, info, debug, detail.
+    pub level: i32,
+    /// Whether the core writes its log to the file at `path`.
+    pub save_to_file: bool,
+    /// Whether turning the file on adds to it (else it starts empty).
+    pub append: bool,
+    /// The log file's path.
+    pub path: String,
+    /// Whether the file exists now.
+    pub file_exists: bool,
+    /// The file's size in bytes; 0 when it does not exist.
+    pub file_size: f64,
+}
+
+impl From<ffi::LogOptionsRaw> for LogOptions {
+    fn from(l: ffi::LogOptionsRaw) -> Self {
+        Self {
+            level: l.level,
+            save_to_file: l.save_to_file,
+            append: l.append,
+            path: l.path,
+            file_exists: l.file_exists,
+            file_size: l.file_size as f64,
+        }
+    }
+}
+
+/// The log settings `App.setLogOptions` takes.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct LogSettings {
+    /// What the core logs, 0 to 5: none, error, warning, info, debug, detail.
+    pub level: i32,
+    /// Write the log to the file.
+    pub save_to_file: bool,
+    /// Add to the file when it is turned on, instead of starting it empty.
+    pub append: bool,
+}
+
+/// The display options the core acts on (PXTOOL's Display options).
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct DisplayOptions {
+    /// While logic data streams in (loop and stream captures), the view follows the newest data.
+    pub auto_scroll: bool,
+    /// The view centres on the trigger position when the trigger arrives.
+    pub trig_pos_middle: bool,
+    /// An aborted repeat capture's data replaces the last complete one.
+    pub used_abort_data: bool,
+}
+
+impl From<ffi::DisplayOptionsRaw> for DisplayOptions {
+    fn from(d: ffi::DisplayOptionsRaw) -> Self {
+        Self { auto_scroll: d.auto_scroll, trig_pos_middle: d.trig_pos_middle, used_abort_data: d.used_abort_data }
     }
 }
 
@@ -1812,11 +1903,28 @@ pub struct WheelInput {
     pub pan: bool,
 }
 
+/// An analog or oscilloscope lane as the pointer sees it, in the waveform's
+/// points from its top (the lanes TSX draws, scrolled): where the lane is and
+/// what its top and bottom mean in volts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize, JsObject)]
+pub struct YLane {
+    /// The channel's index.
+    pub channel: i32,
+    /// The lane's top edge, and its height.
+    pub top: f64,
+    pub height: f64,
+    /// The volts at the lane's bottom and top (its value axis).
+    pub min: f64,
+    pub max: f64,
+}
+
 /// What a drag on the waveform moves.
 #[derive(Debug, Clone, Default, PartialEq, JsObject)]
 pub struct DragInfo {
-    /// The cursor's key, or `null` when the drag pans.
+    /// The cursor's key, or `null` when the drag pans (or moves a Y cursor).
     pub cursor: Option<f64>,
+    /// The Y cursor's key when the drag moves one, else `null`.
+    pub y_cursor: Option<f64>,
 }
 
 /// What is under a point of the waveform.
@@ -1826,6 +1934,12 @@ pub struct HitInfo {
     pub sample: f64,
     /// The cursor there (within 5 points), or `null`.
     pub cursor: Option<f64>,
+    /// The Y cursor within 5 points of the pointer's y, or `null`.
+    pub y_cursor: Option<f64>,
+    /// The analog or oscilloscope lane's channel under the pointer's y, or `null`.
+    pub channel: Option<i32>,
+    /// The volts at the pointer's y in that lane, or `null`.
+    pub volts: Option<f64>,
 }
 
 // ---- trigger ----

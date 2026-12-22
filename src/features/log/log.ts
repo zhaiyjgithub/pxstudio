@@ -5,12 +5,20 @@
 // (`logOf`), made when the shell mounts so the buffer outlives the panel
 // (the panel is mounted only while it is shown).
 import { effect, linkedSignal, signal, Storage, type Accessor } from "nsh";
-import type { Message } from "pxstudio-core";
+import { App, type LogOptions, type LogSettings, type Message } from "pxstudio-core";
+import { act, messageOf } from "../../store/act";
 import type { Core } from "../../store/core";
+import { toast } from "../../ui";
 export type LogLevel = Message["level"];
 /** From the most serious down: the level filter shows entries at or above its level. */
 export const levels: LogLevel[] = ["error", "warning", "info"];
 export const storageKey = "pxstudio.log.v1";
+/** The core's log file settings (what it records, whether it writes the file): a separate key, applied again at startup. */
+export const fileStorageKey = "pxstudio.log.file.v1";
+/** What the core logs, from none up to detail (xlog's 0 to 5). */
+export const fileLevels = [0, 1, 2, 3, 4, 5] as const;
+/** PXTOOL's defaults: info, no file, start the file empty. */
+export const defaultFileSettings: LogSettings = { level: 3, saveToFile: false, append: false };
 /** Entries kept; the oldest go first. */
 export const capacity = 1000;
 export interface LogEntry {
@@ -35,6 +43,16 @@ export interface Log {
   setExact: (exact: boolean) => void;
   /** The selected match: an index into `shown()`, -1 for none. */
   current: Accessor<number>;
+  /** The core's log: its level, file settings and the file's state; `undefined` until read. */
+  file: Accessor<LogOptions | undefined>;
+  /** Changes some of the core's log settings; saved and applied again at startup. */
+  setFile: (patch: Partial<LogSettings>) => void;
+  /** Empties the log file while it is written, else deletes it. */
+  clearFile: () => void;
+  /** Opens the log file with the system's program for it. */
+  openFile: () => void;
+  /** Reads the file's state again (its size grows as the core logs). */
+  refreshFile: () => void;
   /** Selects a row of `shown()` (a press on it). */
   select: (index: number) => void;
   /** Moves the selection to the next (previous) match, around the ends. */
@@ -64,6 +82,21 @@ export function parseLevel(text: string | null): LogLevel {
     return "info";
   }
 }
+/** The saved file settings; anything else is none (the core's own). */
+export function parseFileSettings(text: string | null): LogSettings | null {
+  if (!text) return null;
+  try {
+    const v = JSON.parse(text) as Partial<Record<keyof LogSettings, unknown>> | null;
+    if (!v || typeof v !== "object") return null;
+    const level = v.level;
+    if (typeof level !== "number" || !Number.isInteger(level) || level < 0 || level > 5) return null;
+    if (typeof v.saveToFile !== "boolean" || typeof v.append !== "boolean") return null;
+    return { level, saveToFile: v.saveToFile, append: v.append };
+  } catch {
+    return null;
+  }
+}
+
 const rank = (l: LogLevel) => levels.indexOf(l);
 export function createLog(core: Core, now: () => Date = () => new Date()): Log {
   // The buffer follows the core's messages; Clear sets it empty until the next message.
@@ -90,6 +123,34 @@ export function createLog(core: Core, now: () => Date = () => new Date()): Log {
   void Storage.getItem(storageKey).then((text) => {
     if (!touched) level.set(parseLevel(text));
   });
+  // The core's log file: read now, with the saved settings applied first.
+  const file = signal<LogOptions | undefined>(undefined);
+  const refreshFile = () => {
+    void App.logOptions().then((o) => file.set(o), () => undefined);
+  };
+  void Storage.getItem(fileStorageKey).then(async (text) => {
+    const saved = parseFileSettings(text);
+    if (saved) await App.setLogOptions(saved).catch(() => undefined);
+    refreshFile();
+  });
+  const setFile = (patch: Partial<LogSettings>) => {
+    const now = file();
+    const next: LogSettings = {
+      ...(now ? { level: now.level, saveToFile: now.saveToFile, append: now.append } : defaultFileSettings),
+      ...patch,
+    };
+    void App.setLogOptions(next).then(
+      () => {
+        void Storage.setItem(fileStorageKey, JSON.stringify(next));
+        refreshFile();
+      },
+      (e) => {
+        toast.error(messageOf(e));
+        refreshFile();
+      },
+    );
+  };
+
   const shown = () => {
     const max = rank(level());
     const raw = query().trim();
@@ -122,6 +183,13 @@ export function createLog(core: Core, now: () => Date = () => new Date()): Log {
       exact.set(e);
       current.set(-1);
     },
+    file,
+    setFile,
+    refreshFile,
+    clearFile: () => {
+      act(App.clearLogFile().then(refreshFile));
+    },
+    openFile: () => act(App.openLogFile()),
     current,
     select: (i) => current.set(i),
     next: () => step(1),

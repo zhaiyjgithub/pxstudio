@@ -8,8 +8,11 @@ import {
   choicesError,
   currentValue,
   defaultChoices,
+  choiceTitle,
   exportRequest,
   normalizeChannels,
+  optionHelp,
+  optionName,
   rangeError,
   withValue,
 } from "./exportChoices";
@@ -67,4 +70,42 @@ test("the export request carries the range, the channels, the rows and the optio
   expect(exportRequest({ ...defaultChoices(), values }, ascii, true, cursors)).toEqual({
     options: [{ id: "width", numberValue: 20 }],
   });
+});
+
+test("a bool option is kept when it differs from its default and sent as a bool", () => {
+  const flag = { id: "flag", name: "Flag", description: "", kind: "bool", boolDefault: true, choices: [] } as unknown as ExportOption;
+  const format = { ...ascii, options: [flag] } as ExportFormat;
+  expect(currentValue(flag, {}).bool).toBe(true);
+  let values = withValue({}, flag, { bool: false });
+  expect(values.flag).toEqual({ id: "flag", boolValue: false });
+  expect(currentValue(flag, values).bool).toBe(false);
+  expect(exportRequest({ ...defaultChoices(), values }, format, true, cursors).options).toEqual([{ id: "flag", boolValue: false }]);
+  values = withValue(values, flag, { bool: true });
+  expect(values.flag).toBeUndefined();
+  expect(exportRequest({ ...defaultChoices(), values }, format, true, cursors).options).toBeUndefined();
+});
+test("a choice option keeps the picked choice and its default is left out", () => {
+  const digits = { id: "digits", name: "Digits", description: "", kind: "choice", textDefault: "all", choices: ["all", "spec"] } as unknown as ExportOption;
+  const format = { ...ascii, options: [digits] } as ExportFormat;
+  expect(currentValue(digits, {}).text).toBe("all");
+  const values = withValue({}, digits, { text: "spec" });
+  expect(values.digits).toEqual({ id: "digits", textValue: "spec" });
+  expect(exportRequest({ ...defaultChoices(), values }, format, true, cursors).options).toEqual([{ id: "digits", textValue: "spec" }]);
+  expect(withValue(values, digits, { text: "all" }).digits).toBeUndefined();
+});
+test("a value for an option the format does not have is not sent", () => {
+  const values = withValue({}, width, { number: 20 });
+  expect(exportRequest({ ...defaultChoices(), values }, csv, true, cursors).options).toBeUndefined();
+});
+test("the known options are named in the app's language, the others keep the core's words", () => {
+  expect(optionName(width)).toBe("Width");
+  expect(optionHelp(width)).toBe("Number of samples per line");
+  expect(optionName(charset)).toBe("Charset");
+  const digits = { id: "digits", name: "core", description: "core help", kind: "choice", choices: ["all", "spec"] } as unknown as ExportOption;
+  expect(optionName(digits)).toBe("Digits");
+  expect(choiceTitle(digits, "spec")).toBe("As the channel's precision");
+  expect(choiceTitle(digits, "unknown")).toBe("unknown");
+  const unknown = { id: "other", name: "Other", description: "Does a thing", kind: "text", choices: [] } as unknown as ExportOption;
+  expect(optionName(unknown)).toBe("Other");
+  expect(optionHelp(unknown)).toBe("Does a thing");
 });

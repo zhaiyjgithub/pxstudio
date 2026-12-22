@@ -335,6 +335,30 @@ pub mod ffi {
     }
 
     #[derive(Debug, Clone)]
+    struct EdgeCountRaw {
+        valid: bool,
+        rising: u64,
+        falling: u64,
+    }
+    /// The display options the core acts on.
+    #[derive(Debug, Clone)]
+    struct DisplayOptionsRaw {
+        auto_scroll: bool,
+        trig_pos_middle: bool,
+        used_abort_data: bool,
+    }
+
+    /// The core's log settings and the log file.
+    #[derive(Debug, Clone)]
+    struct LogOptionsRaw {
+        level: i32,
+        save_to_file: bool,
+        append: bool,
+        path: String,
+        file_exists: bool,
+        file_size: u64,
+    }
+    #[derive(Debug, Clone)]
     struct MeasurementRaw {
         kind: i32,
         value: f64,
@@ -817,6 +841,12 @@ pub mod ffi {
         fn set_measure_point(channel: i32, sample: u64) -> Result<()>;
         fn clear_measure_point();
         fn measurements() -> Vec<MeasurementRaw>;
+        fn count_edges(channel: i32, start: u64, end: u64) -> Result<EdgeCountRaw>;
+        fn log_options() -> LogOptionsRaw;
+        fn set_log_options(level: i32, save_to_file: bool, append: bool) -> Result<()>;
+        fn clear_log_file();
+        fn display_options() -> DisplayOptionsRaw;
+        fn set_display_options(auto_scroll: bool, trig_pos_middle: bool, used_abort_data: bool);
 
         // ---- decoders ----
         fn available_decoders() -> Vec<DecoderDescRaw>;

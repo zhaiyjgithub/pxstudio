@@ -27,6 +27,7 @@ pub mod protocol_export;
 pub mod pump;
 pub mod render;
 pub mod viewport;
+pub mod ycursor;
 
 use nsh_core::prelude::*;
 

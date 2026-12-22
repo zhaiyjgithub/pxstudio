@@ -4,9 +4,13 @@
 // One controller per core (`settingsOf`), made by whichever of the commands
 // and the host asks first.
 import { keymap, platform, signal, Storage, type Accessor } from "nsh";
+import { App, type DisplayOptions } from "pxstudio-core";
 import { t } from "../../i18n";
+import { act } from "../../store/act";
 import type { Core } from "../../store/core";
 export const storageKey = "pxstudio.settings.v1";
+/** The display options the core acts on: a separate key, applied again at startup. */
+export const displayStorageKey = "pxstudio.display.v1";
 /** A command's keys the user set; `""` is "no shortcut". Absent: the default. */
 export type Overrides = Record<string, string>;
 export interface Settings {
@@ -20,6 +24,10 @@ export interface Settings {
   setShortcut: (id: string, keys: string, fallback: string | undefined) => void;
   resetShortcut: (id: string) => void;
   resetAll: () => void;
+  /** The display options the core has now; `undefined` until read. */
+  display: Accessor<DisplayOptions | undefined>;
+  /** Changes some display options; saved and applied again at startup. */
+  setDisplay: (patch: Partial<DisplayOptions>) => void;
 }
 /** The keystroke as the keymap writes it: trimmed, lowercase, no spaces around `+`. */
 export const normalizeKeystroke = (text: string) =>
@@ -66,6 +74,19 @@ export function parseOverrides(text: string | null): Overrides {
     return {};
   }
 }
+/** The saved display options; anything but all three booleans is none (the core's own). */
+export function parseDisplay(text: string | null): DisplayOptions | null {
+  if (!text) return null;
+  try {
+    const v = JSON.parse(text) as Partial<Record<keyof DisplayOptions, unknown>> | null;
+    if (!v || typeof v !== "object") return null;
+    if (typeof v.autoScroll !== "boolean" || typeof v.trigPosMiddle !== "boolean" || typeof v.usedAbortData !== "boolean") return null;
+    return { autoScroll: v.autoScroll, trigPosMiddle: v.trigPosMiddle, usedAbortData: v.usedAbortData };
+  } catch {
+    return null;
+  }
+}
+
 function createSettings(): Settings {
   const open = signal(false);
   const overrides = signal<Overrides>({});
@@ -73,6 +94,16 @@ function createSettings(): Settings {
   let touched = false;
   void Storage.getItem(storageKey).then((text) => {
     if (!touched) overrides.set(parseOverrides(text));
+  });
+  // The core's display options: the saved ones are applied first, then read back.
+  const display = signal<DisplayOptions | undefined>(undefined);
+  const readDisplay = () => {
+    void App.displayOptions().then((o) => display.set(o), () => undefined);
+  };
+  void Storage.getItem(displayStorageKey).then(async (text) => {
+    const saved = parseDisplay(text);
+    if (saved) await App.setDisplayOptions(saved).catch(() => undefined);
+    readDisplay();
   });
   const save = (next: Overrides) => {
     touched = true;
@@ -100,6 +131,18 @@ function createSettings(): Settings {
       save(next);
     },
     resetAll: () => save({}),
+    display,
+    setDisplay: (patch) => {
+      const now = display();
+      if (!now) return;
+      const next: DisplayOptions = { ...now, ...patch };
+      act(
+        App.setDisplayOptions(next).then(() => {
+          void Storage.setItem(displayStorageKey, JSON.stringify(next));
+          readDisplay();
+        }),
+      );
+    },
   };
 }
 const instances = new WeakMap<Core, Settings>();

@@ -2871,6 +2871,11 @@ namespace pv
     void SigSession::realtime_refresh_timeout()
     {
         _rt_refresh_time_id++;
+
+        // PXTOOL's "Auto scroll latest": while logic data streams in, the view follows the newest data.
+        if (_is_working && _device_agent.get_work_mode() == LOGIC
+            && AppConfig::Instance().appOptions.autoScrollLatestData)
+            _view_state.scroll_to_logic_last_data();
     }
 
     bool SigSession::have_new_realtime_refresh(bool keep)

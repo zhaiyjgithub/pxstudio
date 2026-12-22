@@ -216,6 +216,39 @@ impl App {
             Err(text) => Err(PxError::new(crate::error::PxErrorCode::InvalidState, text).into()),
         }
     }
+    /// The core's log settings and the log file's state (path, whether it
+    /// exists, its size). Read it again after `setLogOptions`,
+    /// `clearLogFile` and when the log is shown.
+    pub async fn log_options() -> Result<LogOptions, JsError> {
+        Ok(api::log_options().await?)
+    }
+    /// Sets what the core logs (`level` 0 to 5: none, error, warning, info,
+    /// debug, detail) and whether it writes the log file; `append` keeps the
+    /// file's old content when the file is turned on. Rejects with
+    /// `invalidRequest` for another level and `invalidState` when the file
+    /// cannot be opened.
+    pub async fn set_log_options(settings: LogSettings) -> Result<(), JsError> {
+        Ok(api::set_log_options(settings).await?)
+    }
+    /// Empties the log file while it is written, else deletes it.
+    pub async fn clear_log_file() -> Result<(), JsError> {
+        Ok(api::clear_log_file().await?)
+    }
+    /// Opens the log file with the system's program for it. Rejects with
+    /// `invalidState` when there is no file.
+    pub async fn open_log_file() -> Result<(), JsError> {
+        Ok(api::open_log_file().await?)
+    }
+    /// The display options the core acts on: auto scroll to the newest logic
+    /// data while it streams, centre the view on the trigger, and keep an
+    /// aborted repeat capture's data.
+    pub async fn display_options() -> Result<DisplayOptions, JsError> {
+        Ok(api::display_options().await?)
+    }
+    /// Sets the display options (all three; read them with `displayOptions`).
+    pub async fn set_display_options(options: DisplayOptions) -> Result<(), JsError> {
+        Ok(api::set_display_options(options).await?)
+    }
     /// The formats the session exports to.
     pub async fn export_formats() -> Result<Vec<ExportFormat>, JsError> {
         Ok(api::export_formats().await?)
@@ -686,18 +719,22 @@ impl Session {
         });
     }
 
-    /// A drag starts at `x` (points): it moves the cursor there, if one is
-    /// within 5 points, else pans. What it moves.
-    pub fn drag_start(&self, x: f64) -> DragInfo {
-        match viewport::drag_start(x) {
-            Some(viewport::DragTarget::Cursor { key, .. }) => DragInfo { cursor: Some(key as f64) },
-            _ => DragInfo { cursor: None },
+    /// A drag starts at `x`, `y` (points): it moves the Y cursor there if one
+    /// is within 5 points of `y` on its lane (`lanes`: the analog lanes as
+    /// drawn now), else the time cursor within 5 points of `x`, else pans.
+    /// What it moves.
+    pub fn drag_start(&self, x: f64, y: Option<f64>, lanes: Option<Vec<YLane>>) -> DragInfo {
+        match viewport::drag_start_at(x, y, &lanes.unwrap_or_default()) {
+            Some(viewport::DragTarget::Cursor { key, .. }) => DragInfo { cursor: Some(key as f64), y_cursor: None },
+            Some(viewport::DragTarget::YCursor { key, .. }) => DragInfo { cursor: None, y_cursor: Some(key as f64) },
+            _ => DragInfo { cursor: None, y_cursor: None },
         }
     }
 
-    /// The drag is `dx` points from where it started.
-    pub fn drag_move(&self, dx: f64) {
-        viewport::drag_move(dx);
+    /// The drag is `dx` points right and `dy` points down from where it
+    /// started (`dy` only moves a Y cursor).
+    pub fn drag_move(&self, dx: f64, dy: Option<f64>) {
+        viewport::drag_move_by(dx, dy.unwrap_or(0.0));
     }
 
     /// The drag ended (no inertia).
@@ -705,14 +742,22 @@ impl Session {
         viewport::drag_end();
     }
 
-    /// What is at `x` (points): the sample, and the cursor within 5 points.
-    pub fn hit_test(&self, x: f64) -> HitInfo {
+    /// What is at `x`, `y` (points): the sample, the time cursor within 5
+    /// points of `x`, the Y cursor within 5 points of `y`, and the analog lane
+    /// under `y` with the volts there (`lanes` as for `dragStart`).
+    pub fn hit_test(&self, x: f64, y: Option<f64>, lanes: Option<Vec<YLane>>) -> HitInfo {
         match render::view() {
             Some(v) => {
-                let hit = viewport::hit_test(&v, x);
-                HitInfo { sample: hit.sample.round(), cursor: hit.cursor.map(|k| k as f64) }
+                let hit = viewport::hit_test_at(&v, x, y, &lanes.unwrap_or_default());
+                HitInfo {
+                    sample: hit.sample.round(),
+                    cursor: hit.cursor.map(|k| k as f64),
+                    y_cursor: hit.y_cursor.map(|(k, _)| k as f64),
+                    channel: hit.lane.map(|(l, _)| l.channel),
+                    volts: hit.lane.map(|(_, v)| v),
+                }
             }
-            None => HitInfo { sample: 0.0, cursor: None },
+            None => HitInfo::default(),
         }
     }
 
@@ -762,6 +807,33 @@ impl Session {
         view(api::clear_cursors().await).await
     }
 
+    /// Adds a Y (voltage) cursor on analog or oscilloscope channel `channel`
+    /// at `volts`; its key. Cleared by a device, mode or capture change.
+    pub async fn add_y_cursor(this: Instance<Self>, channel: i32, volts: f64) -> Result<f64, JsError> {
+        let _ = this;
+        let key = api::add_y_cursor(channel, volts).await?;
+        settle(only(false, false, false, true, false)).await?;
+        Ok(key as f64)
+    }
+
+    /// Moves Y cursor `key` to `volts`.
+    pub async fn move_y_cursor(this: Instance<Self>, key: f64, volts: f64) -> Result<ViewState, JsError> {
+        let _ = this;
+        view(api::move_y_cursor(sample_arg(key, "key")?, volts).await).await
+    }
+
+    /// Removes Y cursor `key`.
+    pub async fn remove_y_cursor(this: Instance<Self>, key: f64) -> Result<ViewState, JsError> {
+        let _ = this;
+        view(api::remove_y_cursor(sample_arg(key, "key")?).await).await
+    }
+
+    /// Removes every Y cursor.
+    pub async fn clear_y_cursors(this: Instance<Self>) -> Result<ViewState, JsError> {
+        let _ = this;
+        view(api::clear_y_cursors().await).await
+    }
+
     /// Measures the pulse on channel `channel` around `sample`
     /// (`measurements`).
     pub async fn set_measure_point(this: Instance<Self>, channel: i32, sample: f64) -> Result<ViewState, JsError> {
@@ -782,6 +854,13 @@ impl Session {
         Ok(api::measurements().await?)
     }
 
+    /// The rising and falling edges of logic channel `channel` between two
+    /// samples, in either order (the Measure panel's Edges). `valid` is false
+    /// when the channel has no data up to the later sample.
+    pub async fn count_edges(this: Instance<Self>, channel: i32, start: f64, end: f64) -> Result<crate::model::EdgeCount, JsError> {
+        let _ = this;
+        Ok(api::count_edges(channel, sample_arg(start, "start")?, sample_arg(end, "end")?).await?)
+    }
     // ---- decoders ----
 
     /// Adds a decoder; its instance id. It decodes the current data and

@@ -10,6 +10,7 @@ use crate::{
     error::{PxError, PxErrorCode},
     ffi::ffi,
     model::*,
+    ycursor,
 };
 
 fn cxx<T>(r: Result<T, cxx::Exception>) -> Result<T, PxError> {
@@ -318,8 +319,129 @@ pub async fn add_cursor(sample: u64) -> Result<u64, PxError> {
     core::try_call(move || cxx(ffi::add_cursor(sample))).await
 }
 
+// ---- Y (voltage) cursors ----
+
+/// Adds a Y cursor on analog or oscilloscope channel `channel` at `volts`; its key.
+pub async fn add_y_cursor(channel: i32, volts: f64) -> Result<u64, PxError> {
+    if !volts.is_finite() {
+        return Err(PxError::invalid("`volts` must be a number"));
+    }
+    core::try_call(move || {
+        let kind = ffi::traces()
+            .iter()
+            .find(|t| t.index == channel && t.enabled && TraceKind::from_raw(t.kind) != TraceKind::Logic)
+            .map(|t| t.kind);
+        let Some(kind) = kind else {
+            return Err(PxError::invalid(format!("channel {channel} is not an enabled analog or oscilloscope channel")));
+        };
+        let key = ycursor::add(channel, kind, volts);
+        ycursor::notify();
+        Ok(key)
+    })
+    .await
+}
+
+/// Moves Y cursor `key` to `volts`.
+pub async fn move_y_cursor(key: u64, volts: f64) -> Result<ViewState, PxError> {
+    if !volts.is_finite() {
+        return Err(PxError::invalid("`volts` must be a number"));
+    }
+    core::try_call(move || {
+        if !ycursor::move_to(key, volts) {
+            return Err(PxError::invalid(format!("there is no Y cursor {key}")));
+        }
+        ycursor::notify();
+        Ok(ffi::view_state().into())
+    })
+    .await
+}
+
+/// Removes Y cursor `key`.
+pub async fn remove_y_cursor(key: u64) -> Result<ViewState, PxError> {
+    core::try_call(move || {
+        if !ycursor::remove(key) {
+            return Err(PxError::invalid(format!("there is no Y cursor {key}")));
+        }
+        ycursor::notify();
+        Ok(ffi::view_state().into())
+    })
+    .await
+}
+
+/// Removes every Y cursor.
+pub async fn clear_y_cursors() -> Result<ViewState, PxError> {
+    core::try_call(|| {
+        if ycursor::clear() {
+            ycursor::notify();
+        }
+        Ok(ffi::view_state().into())
+    })
+    .await
+}
+
 pub async fn measurements() -> Result<Vec<Measurement>, PxError> {
     core::call(|| ffi::measurements().into_iter().map(Into::into).collect()).await
+}
+
+/// Rising and falling edges of logic channel `channel` between two samples (either order).
+pub async fn count_edges(channel: i32, start: u64, end: u64) -> Result<EdgeCount, PxError> {
+    core::try_call(move || cxx(ffi::count_edges(channel, start, end)).map(Into::into)).await
+}
+// ---- log ----
+
+/// The core's log level and file settings, and the file's state.
+pub async fn log_options() -> Result<LogOptions, PxError> {
+    core::call(|| ffi::log_options().into()).await
+}
+
+/// Sets what the core logs and whether it writes the log file. Rejects a
+/// level outside 0 to 5 with `invalidRequest`.
+pub async fn set_log_options(settings: LogSettings) -> Result<(), PxError> {
+    core::try_call(move || cxx(ffi::set_log_options(settings.level, settings.save_to_file, settings.append))).await
+}
+
+/// Empties the log file when it is being written, else deletes it.
+pub async fn clear_log_file() -> Result<(), PxError> {
+    core::call(|| ffi::clear_log_file()).await
+}
+
+/// Opens the log file with the system's program for it. Rejects with
+/// `invalidState` when there is no file or the system has no program to run.
+pub async fn open_log_file() -> Result<(), PxError> {
+    let options = log_options().await?;
+    if !options.file_exists {
+        return Err(PxError::new(PxErrorCode::InvalidState, "there is no log file yet"));
+    }
+    open_with_system(&options.path)
+}
+
+fn open_with_system(path: &str) -> Result<(), PxError> {
+    #[cfg(target_os = "macos")]
+    let mut command = std::process::Command::new("open");
+    #[cfg(target_os = "windows")]
+    let mut command = std::process::Command::new("explorer");
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let mut command = std::process::Command::new("xdg-open");
+    command
+        .arg(path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(drop)
+        .map_err(|e| PxError::new(PxErrorCode::InvalidState, format!("the log file cannot be opened: {e}")))
+}
+
+// ---- display options ----
+
+/// The display options the core acts on.
+pub async fn display_options() -> Result<DisplayOptions, PxError> {
+    core::call(|| ffi::display_options().into()).await
+}
+
+/// Sets the display options; they apply from the next event they concern.
+pub async fn set_display_options(options: DisplayOptions) -> Result<(), PxError> {
+    core::call(move || ffi::set_display_options(options.auto_scroll, options.trig_pos_middle, options.used_abort_data)).await
 }
 
 // ---- decoders ----

@@ -53,6 +53,8 @@ pub struct RenderView {
     pub offset_samples: f64,
     /// The time cursors: `(key, sample)`.
     pub cursors: Vec<(u64, u64)>,
+    /// The Y (voltage) cursors: `(key, channel, volts)`.
+    pub y_cursors: Vec<(u64, i32, f64)>,
     /// The trigger's sample.
     pub trigger: Option<u64>,
 }
@@ -130,7 +132,10 @@ static NEXT_WAKER: AtomicU64 = AtomicU64::new(1);
 
 /// The viewport the core has now (`None` until the core has started).
 pub fn view() -> Option<RenderView> {
-    VIEW.lock().unwrap().clone()
+    let mut view = VIEW.lock().unwrap().clone()?;
+    // The Y cursors are Rust's own (`crate::ycursor`), read when asked for.
+    view.y_cursors = crate::ycursor::list().into_iter().map(|c| (c.key, c.channel, c.volts)).collect();
+    Some(view)
 }
 
 /// What to draw now: the view state, or the window a transition shows for
@@ -177,7 +182,7 @@ pub fn add_waker(wake: impl Fn() + Send + Sync + 'static) -> WakerHandle {
     WakerHandle(id)
 }
 
-fn changed() {
+pub(crate) fn changed() {
     REVISION.fetch_add(1, Ordering::AcqRel);
     let wakers: Vec<Waker> = WAKERS.lock().unwrap().iter().map(|(_, w)| w.clone()).collect();
     for wake in wakers {
@@ -192,6 +197,7 @@ pub(crate) fn core_view_published(v: ffi::ViewRaw) {
         samples_per_point: v.samples_per_pixel,
         offset_samples: v.offset_samples,
         cursors: v.cursors.iter().map(|c| (c.key, c.sample)).collect(),
+        y_cursors: Vec::new(),
         trigger: (v.trig_index > 0).then_some(v.trig_index as u64),
     };
     {
@@ -208,6 +214,16 @@ pub(crate) fn core_view_published(v: ffi::ViewRaw) {
 
 /// A core event (any thread).
 pub(crate) fn core_event(event: &CoreEvent) {
+    // A device, mode or capture change ends the Y cursors (the pump reads
+    // the view after this, so its state is already without them).
+    if event.kind == EventKind::CoreMessage && crate::ycursor::clears_on_message(event.code) {
+        crate::ycursor::clear();
+    }
+    // The signal list changed (a mode, a channel on or off): cursors on
+    // channels that are gone go too.
+    if event.kind == EventKind::SignalsChanged {
+        crate::ycursor::prune_later();
+    }
     match event.kind {
         EventKind::DataUpdated
         | EventKind::CoreMessage

@@ -74,6 +74,8 @@ public:
     double index2pixel(uint64_t index) const;
 
     void set_scale_offset(double scale, int64_t offset);
+    /** Scrolls so the newest logic data is at the right edge (DSView View::scroll_to_logic_last_data_time). */
+    void scroll_to_logic_last_data();
     /** Zooms by steps (positive = in) around the pixel `anchor` (default: centre). */
     bool zoom(double steps);
     bool zoom(double steps, int anchor);

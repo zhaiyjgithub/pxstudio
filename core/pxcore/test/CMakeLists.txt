@@ -34,6 +34,7 @@ add_executable(pxcore_unit_tests
     test_analogsnapshot.cpp
     test_analogtologic.cpp
     test_device_source.cpp
+    test_log.cpp
 )
 target_link_libraries(pxcore_unit_tests PRIVATE pxcore)
 set_target_properties(pxcore_unit_tests PROPERTIES

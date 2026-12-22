@@ -32,7 +32,7 @@ test("trace headers, the waveform menu, Scope and Function panels speak Chinese"
     await app.chooseMenuItem("重置所有高度");
     await app.rightClick("id:waveform");
     const wave = (app.menu() ?? []).map((m) => m.label);
-    expect(wave).toContain("在此添加光标");
+    expect(wave).toContain("添加 X 光标");
     expect(wave).toContain("缩放至适合窗口");
     await app.chooseMenuItem("缩放至适合窗口");
     // Oscilloscope mode: the channel cards, the measurements and the math cards.

@@ -55,6 +55,8 @@
 #include <libsigrokdecode.h>
 
 #include "pv/ZipMaker.h"
+#include "pv/log.h"
+#include "pv/config/appconfig.h"
 #include "pv/sigsession.h"
 #include "pv/storesession.h"
 #include "pv/deviceagent.h"
@@ -78,6 +80,7 @@
 #include "pv/model/spectrumtrace.h"
 #include "pv/model/signal.h"
 #include "pv/model/viewstate.h"
+#include "pv/model/measure.h"
 
 namespace pxbridge {
 
@@ -668,6 +671,33 @@ double step_timebase(int dir)
 // Lifecycle
 // ===========================================================================
 
+namespace {
+/* The core reads a few of PXTOOL's application options (AppConfig, which
+ * PXTOOL loads from its settings file; PXStudio keeps its own and does not
+ * load that file). They start at PXTOOL's defaults, and the app sets the
+ * three it keeps with set_display_options. */
+void init_app_options()
+{
+    AppOptions &o = AppConfig::Instance().appOptions;
+    o = AppOptions();
+    o.version = APP_CONFIG_VERSION;
+    o.quickScroll = true;
+    o.warnofMultiTrig = true;
+    o.originalData = false;
+    o.ableSaveLog = false;
+    o.appendLogMode = false;
+    o.logLevel = 3;
+    o.transDecoderDlg = true;
+    o.trigPosDisplayInMid = true;
+    o.displayProfileInBar = false;
+    o.swapBackBufferAlways = false;
+    o.autoScrollLatestData = true;
+    o.fontSize = 9.0f;
+    o.triggersVisible = true;
+    o.signalHeightMultiple = 0;
+}
+} // namespace
+
 void init_core(const CoreOptions &options)
 {
     if (g_core)
@@ -675,6 +705,14 @@ void init_core(const CoreOptions &options)
 
     auto *c = new Core();
     g_core_thread = std::this_thread::get_id();
+    // The core's own log: no console receiver (the app has none); a file is
+    // attached when the user turns "save to file" on (set_log_options).
+    init_app_options();
+    dsv_log_init();
+    if (xlog_context *log = dsv_log_context())
+        xlog_remove_receiver_by_index(log, 0);
+    if (const char *log_file = std::getenv("PXSTUDIO_LOG_FILE"))
+        dsv_set_log_path(QString::fromUtf8(log_file));
     c->app.reset(new CoreApp(g_argc, g_argv));
 
     const std::string resource_dir(options.resource_dir);
@@ -2151,6 +2189,106 @@ rust::Vec<MeasurementRaw> measurements()
         out.push_back(std::move(r));
     }
     return out;
+}
+
+/* The edges of logic channel `channel` between two samples, in either order
+ * (PXTOOL's LogicSignal::edges, the Measure dock's edge rows). An edge is
+ * counted at the sample where the new level starts, after the earlier
+ * sample and up to the later one. */
+EdgeCountRaw count_edges(int32_t channel, uint64_t start, uint64_t end)
+{
+    require_idle();
+    pv::model::Signal *s = find_signal(channel);
+    if (!s || s->signal_type() != SR_CHANNEL_LOGIC)
+        fail(ErrorCode::ChannelNotFound, "no enabled logic channel has the index " + std::to_string(channel));
+    pv::data::LogicSnapshot *logic = core().session->get_view_logic_snapshot();
+    const pv::model::EdgeCount c = pv::model::count_edges(logic, channel, start, end);
+    EdgeCountRaw r;
+    r.valid = c.valid;
+    r.rising = c.rising;
+    r.falling = c.falling;
+    return r;
+}
+// ===========================================================================
+// Log
+// ===========================================================================
+
+namespace {
+int g_log_level = 3; // XLOG_LEVEL_INFO, PXTOOL's default
+bool g_log_append = false;
+
+bool is_sane_level(int32_t level)
+{
+    return level >= 0 && level <= 5; // none, error, warning, info, debug, detail
+}
+} // namespace
+
+/* PXTOOL's log bar: the level the core logs at (xlog: 0 none, 1 error,
+ * 2 warning, 3 info, 4 debug, 5 detail), whether it saves to the log file,
+ * and whether it appends to the file when it opens it. The core keeps no
+ * getters, so the bridge keeps the values it set. */
+LogOptionsRaw log_options()
+{
+    LogOptionsRaw r;
+    r.level = g_log_level;
+    r.save_to_file = dsv_log_file_enabled();
+    r.append = g_log_append;
+    const QString path = get_dsv_log_path();
+    r.path = rust::String(path.toStdString());
+    const QFileInfo info(path);
+    r.file_exists = info.exists() && info.isFile();
+    r.file_size = r.file_exists ? static_cast<uint64_t>(info.size()) : 0;
+    return r;
+}
+
+/* `append` applies when the file is opened: turning the file on, or on
+ * again; changing it while the file is open takes effect the next time. */
+void set_log_options(int32_t level, bool save_to_file, bool append)
+{
+    if (!is_sane_level(level))
+        fail(ErrorCode::InvalidRequest, "the log level is 0 to 5 (none, error, warning, info, debug, detail), not " + std::to_string(level));
+    g_log_append = append;
+    g_log_level = level;
+    dsv_log_level(level);
+    if (save_to_file && !dsv_log_file_enabled()) {
+        dsv_log_enalbe_logfile(append);
+        if (!dsv_log_file_enabled())
+            fail(ErrorCode::InvalidState, "the log file cannot be opened: " + get_dsv_log_path().toStdString());
+    } else if (!save_to_file && dsv_log_file_enabled()) {
+        dsv_remove_log_file();
+    }
+}
+
+/* Empties the log file when it is open; deletes it when it is not. */
+void clear_log_file()
+{
+    dsv_clear_log_file();
+}
+
+// ===========================================================================
+// Display options
+// ===========================================================================
+
+/* The three PXTOOL display options the core acts on (the Display options
+ * dialog, applicationpardlg.cpp): follow the newest logic data while it
+ * streams, centre the view on the trigger when it arrives, and keep the
+ * data of an aborted repeat capture. */
+DisplayOptionsRaw display_options()
+{
+    const AppOptions &o = AppConfig::Instance().appOptions;
+    DisplayOptionsRaw r;
+    r.auto_scroll = o.autoScrollLatestData;
+    r.trig_pos_middle = o.trigPosDisplayInMid;
+    r.used_abort_data = o.swapBackBufferAlways;
+    return r;
+}
+
+void set_display_options(bool auto_scroll, bool trig_pos_middle, bool used_abort_data)
+{
+    AppOptions &o = AppConfig::Instance().appOptions;
+    o.autoScrollLatestData = auto_scroll;
+    o.trigPosDisplayInMid = trig_pos_middle;
+    o.swapBackBufferAlways = used_abort_data;
 }
 
 // ===========================================================================

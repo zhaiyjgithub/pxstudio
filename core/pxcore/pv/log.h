@@ -41,6 +41,10 @@ void dsv_clear_log_file();
 void dsv_set_log_file_enable(bool flag);
 
 QString get_dsv_log_path();
+// Stores the log in `path` instead of the app data folder; an empty path restores the default.
+void dsv_set_log_path(const QString &path);
+// Whether the log file receiver is attached (dsv_log_enalbe_logfile was called and not removed).
+bool dsv_log_file_enabled();
 
 // UI log buffer — thread-safe, drained by LogDock every 100 ms
 struct UiLogEntry { int level; QString text; };

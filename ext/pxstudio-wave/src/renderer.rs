@@ -43,6 +43,9 @@ pub struct FrameStats {
 /// - `outOfRange`: the text of an analog lane's out-of-range label (empty:
 ///   none), already in the user's language. A lane's `axis` (`{ min, max }`
 ///   in volts at its bottom and top) gives it a value axis.
+/// - `timeOrigin`: `"start"` (default) or `"trigger"`: the ruler counts from
+///   sample 0 or from the trigger (negative before it, a `T` flag on the
+///   trigger line). Without a trigger the ruler counts from the start.
 /// - `viewMix`: the animated value an animated zoom moves
 ///   (`Session.viewMix()`).
 /// - `stats`: emit a `frame` event with [`FrameStats`] after each frame.
@@ -61,6 +64,7 @@ pub struct Waveform {
     trace_color: Option<Color>,
     marker: Option<f64>,
     out_of_range: String,
+    from_trigger: bool,
     mix: f32,
     stats: bool,
     samplerate: f64,
@@ -90,6 +94,7 @@ impl Waveform {
             trace_color: None,
             marker: None,
             out_of_range: String::new(),
+            from_trigger: false,
             mix: 1.0,
             stats: false,
             samplerate: 0.0,
@@ -130,6 +135,7 @@ impl GpuRenderer for Waveform {
             "traceColor" => self.trace_color = value.and_then(JsonValue::as_str).and_then(Color::parse),
             "marker" => self.marker = value.and_then(JsonValue::as_f64).filter(|v| v.is_finite()),
             "outOfRange" => self.out_of_range = value.and_then(JsonValue::as_str).unwrap_or_default().to_string(),
+            "timeOrigin" => self.from_trigger = value.and_then(JsonValue::as_str) == Some("trigger"),
             "viewMix" => self.mix = value.and_then(JsonValue::as_f64).map_or(1.0, |v| v as f32),
             "stats" => self.stats = value.and_then(JsonValue::as_bool).unwrap_or(false),
             _ => {}
@@ -173,6 +179,7 @@ impl GpuRenderer for Waveform {
             trace_color: self.trace_color,
             marker: self.marker,
             out_of_range: &self.out_of_range,
+            from_trigger: self.from_trigger,
         };
         // The spectrum has its own axis: it needs no time view.
         let scene = if view.samples_per_point > 0.0 || self.view_kind != View::Time {

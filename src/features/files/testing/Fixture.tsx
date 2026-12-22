@@ -6,6 +6,7 @@
 // of the app.
 import { cleanup, effect, mount, resource, signal, Storage, Text, View } from "nsh";
 import { Menu, Window } from "nsh/desktop";
+import { loadLanguage } from "../../../i18n/language";
 import { createCore } from "../../../store/core";
 import { type Command, createCommands, type ShellActions } from "../../../shell/commands";
 import { buildMenu } from "../../../shell/menu";
@@ -31,6 +32,8 @@ const shell: ShellActions = {
 };
 
 function Body(props: { existing: string[] }) {
+  // As the shell does at launch: the saved language, else the system's.
+  void loadLanguage();
   const core = createCore();
   // The native open dialog is replaced: Storage `fake.open` is `{"path": ...}` or `{"error": ...}`.
   const askedOpen = signal("none");

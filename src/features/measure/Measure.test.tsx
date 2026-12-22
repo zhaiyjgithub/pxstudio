@@ -8,7 +8,7 @@
 // through the app's controls.
 import { expect, open, test } from "nsh/test";
 import { App } from "pxstudio-core";
-import { cursorDeltas, deltaSamplesText, formatAt, formatMeasurement, formatTime, parseTime, pulseRows } from "./format";
+import { cursorDeltas, deltaSamplesText, edgeRows, formatAt, formatMeasurement, formatTime, parseTime, pulseRows } from "./format";
 const shell = () => open("../../../App.tsx", { platform: "macos", width: 1280, height: 800 });
 type Session = Awaited<ReturnType<typeof App.session>>;
 type Harness = { waitUntil: Awaited<ReturnType<typeof shell>>["waitUntil"] };
@@ -231,4 +231,85 @@ test("a cursor added with the panel's button is the active one: F4 from it finds
   );
   await session.clearCursors();
   await session.zoomFit(false);
+}, 180000);
+test("times count from the trigger: negative before it, typed times come back with the origin", () => {
+  // A trigger at sample 1000 of a 1 MHz capture.
+  expect(formatAt(1000, 1e6, 1000)).toBe("0 s");
+  expect(formatAt(500, 1e6, 1000)).toBe("−500 µs");
+  expect(formatAt(3000, 1e6, 1000)).toBe("2 ms");
+  expect(formatAt(500, 0, 1000)).toBe("-500 samples");
+  expect(formatAt(500, 1e6)).toBe("500 µs");
+  expect(parseTime("−500 µs", 1e6, "", 1000)).toBe(500);
+  expect(parseTime("-500us", 1e6, "", 1000)).toBe(500);
+  expect(parseTime("2 ms", 1e6, "", 1000)).toBe(3000);
+  expect(parseTime("-2 ms", 1e6, "", 1000)).toBeNull();
+  expect(parseTime("-1 µs", 1e6)).toBeNull();
+  // The distance between two cursors does not depend on the origin.
+  const [d] = cursorDeltas([{ key: 1, sample: 1000 }, { key: 2, sample: 3000 }] as never, 1e6);
+  expect(Math.abs(d.seconds! - 2e-3)).toBeLessThan(1e-12);
+});
+test("the time origin control follows the trigger: disabled and reading as the start without one", async () => {
+  const app = await shell();
+  const { session, capture, viewState } = await ready(app);
+  const rate = capture().sampleRate;
+  await app.waitFor("id:measure:origin");
+  const trigger = viewState().triggerSample;
+  if (trigger == null) {
+    expect(app.accessibility("id:measure:origin")?.disabled).toBe(true);
+    await app.waitFor("This capture has no trigger: times count from the capture start.");
+    // The times stay on the capture start.
+    const a = await session.addCursor(1000);
+    await app.waitUntil(() => app.value(`id:cursor-time:${a}`) === formatAt(1000, rate), { timeout: 5000 });
+    expect(app.count("id:measure-readout:origin")).toBe(0);
+    await session.clearCursors();
+  } else {
+    expect(app.accessibility("id:measure:origin")?.disabled).toBeFalsy();
+    const a = await session.addCursor(Math.round(trigger) + 1000);
+    await app.press("id:measure:origin");
+    await app.press("Trigger");
+    await app.waitUntil(() => app.value(`id:cursor-time:${a}`) === formatAt(trigger + 1000, rate, trigger), { timeout: 5000 });
+    await app.press("id:measure:origin");
+    await app.press("Capture start");
+    await app.waitUntil(() => app.value(`id:cursor-time:${a}`) === formatAt(trigger + 1000, rate), { timeout: 5000 });
+    await session.clearCursors();
+  }
+}, 180000);
+test("edge rows read rising, falling and total, and a dash when not counted", () => {
+  expect(edgeRows({ valid: true, rising: 3, falling: 2, total: 5 }).map((r) => `${r.label} ${r.text}`)).toEqual(["Rising 3", "Falling 2", "Total 5"]);
+  expect(edgeRows({ valid: false, rising: 0, falling: 0, total: 0 }).map((r) => r.text)).toEqual(["—", "—", "—"]);
+  expect(edgeRows(null).map((r) => r.text)).toEqual(["—", "—", "—"]);
+});
+test("the Edges card counts the edges between two cursors on the chosen channel", async () => {
+  const app = await shell();
+  const { session, capture, viewState } = await ready(app);
+  const traces = await session.traces();
+  const last = capture().samples - 1;
+  await app.waitFor(`Add two cursors to count the edges between them on the channel above.`);
+  expect(app.count("id:measure:edges-card")).toBe(0);
+  // Cursors added in the reverse order count the same range.
+  const b = await session.addCursor(last - 100);
+  const a = await session.addCursor(100);
+  await app.waitUntil(() => viewState().cursors.length === 2, { timeout: 5000 });
+  await app.waitFor("id:measure:edges-card", { timeout: 5000 });
+  const check = async (channel: number) => {
+    const want = await session.countEdges(channel, 100, last - 100);
+    expect(want.valid).toBe(true);
+    expect(want.total).toBe(want.rising + want.falling);
+    for (const r of edgeRows(want)) {
+      await app.waitUntil(() => app.texts().includes(r.text) && app.count(`id:measure:edges-${r.kind}`) === 1, { timeout: 5000 });
+    }
+    return want;
+  };
+  const first = await check(traces()[0].index);
+  expect(first.total).toBeGreaterThan(0);
+  await app.press("id:measure:edges-channel");
+  await app.press(`role:option[${traces()[1].name}]`);
+  await app.waitFor(`id:measure:edges-card`);
+  await check(traces()[1].index);
+  // The same range, reversed, counts the same; a one-sample range counts at most one edge.
+  expect(await session.countEdges(traces()[0].index, last - 100, 100)).toEqual(first);
+  expect((await session.countEdges(traces()[0].index, 5, 5)).total).toBe(0);
+  await session.removeCursor(a);
+  await session.removeCursor(b);
+  await app.waitFor(`Add two cursors to count the edges between them on the channel above.`, { timeout: 5000 });
 }, 180000);

@@ -35,6 +35,7 @@ xlog_writer *dsv_log = nullptr;
 static xlog_context *log_ctx = nullptr;
 static bool b_logfile = false;
 static int log_file_index = -1;
+static QString log_path_override;
 
 // --- UI log buffer ---
 static QMutex            g_ui_log_mutex;
@@ -163,8 +164,21 @@ void dsv_remove_log_file()
     }
 }
 
+void dsv_set_log_path(const QString &path)
+{
+    log_path_override = path;
+}
+
+bool dsv_log_file_enabled()
+{
+    return b_logfile;
+}
+
 QString get_dsv_log_path()
 {
+    if (!log_path_override.isEmpty())
+        return log_path_override;
+
     QString lf;
 
     #ifdef Q_OS_LINUX

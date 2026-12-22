@@ -2,7 +2,7 @@
 // command's keys (a bad or taken keystroke is refused), resets, and reads its
 // saved state back. Escape and Done close it.
 import { expect, open, test } from "nsh/test";
-import { checkShortcut, normalizeKeystroke, parseOverrides } from "./settings";
+import { checkShortcut, displayStorageKey, normalizeKeystroke, parseDisplay, parseOverrides } from "./settings";
 const appearanceKey = "pxstudio.appearance.v1";
 const settingsKey = "pxstudio.settings.v1";
 const languageKey = "pxstudio.language.v1";
@@ -144,3 +144,77 @@ test("keystrokes are normalized, checked and parsed", () => {
   expect(parseOverrides("not json")).toEqual({});
   expect(parseOverrides(JSON.stringify({ shortcuts: { a: "f1", b: 3 } }))).toEqual({ a: "f1" });
 });
+
+// ---- display options ----
+// The core is one per test process: each test that changes an option puts it back.
+const switchOf = (app: App, id: string) => app.accessibility(`id:${id}`)?.checked;
+const restoreDisplay = async (app: App) => {
+  for (const [id, want] of [
+    ["display:auto-scroll", true],
+    ["display:trig-middle", true],
+    ["display:abort-data", false],
+  ] as const) {
+    if (switchOf(app, id) !== String(want)) await app.press(`id:${id}`);
+    await app.waitUntil(() => switchOf(app, id) === String(want), { timeout: 10000 });
+  }
+};
+test("the display options show the core's values: follow and centre on, keep aborted data off", async () => {
+  const app = await fixture();
+  await shown(app);
+  await app.waitFor("Display");
+  await app.waitUntil(() => app.accessibility("id:display:auto-scroll")?.disabled === false, { timeout: 20000 });
+  expect(switchOf(app, "display:auto-scroll")).toBe("true");
+  expect(switchOf(app, "display:trig-middle")).toBe("true");
+  expect(switchOf(app, "display:abort-data")).toBe("false");
+}, 180000);
+test("each display option is sent to the core and saved", async () => {
+  const app = await fixture();
+  await shown(app);
+  await app.waitUntil(() => app.accessibility("id:display:auto-scroll")?.disabled === false, { timeout: 20000 });
+  try {
+    await app.press("id:display:auto-scroll");
+    await app.waitUntil(() => switchOf(app, "display:auto-scroll") === "false", { timeout: 10000 });
+    await app.waitUntil(() => app.storage()[displayStorageKey] !== undefined, { timeout: 5000 });
+    expect(JSON.parse(app.storage()[displayStorageKey])).toEqual({ autoScroll: false, trigPosMiddle: true, usedAbortData: false });
+    await app.press("id:display:trig-middle");
+    await app.waitUntil(() => switchOf(app, "display:trig-middle") === "false", { timeout: 10000 });
+    await app.press("id:display:abort-data");
+    await app.waitUntil(() => switchOf(app, "display:abort-data") === "true", { timeout: 10000 });
+    await app.waitUntil(() => JSON.parse(app.storage()[displayStorageKey]).usedAbortData === true, { timeout: 5000 });
+    expect(JSON.parse(app.storage()[displayStorageKey])).toEqual({ autoScroll: false, trigPosMiddle: false, usedAbortData: true });
+  } finally {
+    await restoreDisplay(app);
+  }
+}, 180000);
+test("saved display options are applied to the core at start", async () => {
+  const app = await fixture({ [displayStorageKey]: JSON.stringify({ autoScroll: false, trigPosMiddle: false, usedAbortData: true }) });
+  await shown(app);
+  try {
+    await app.waitUntil(() => switchOf(app, "display:abort-data") === "true", { timeout: 20000 });
+    expect(switchOf(app, "display:auto-scroll")).toBe("false");
+    expect(switchOf(app, "display:trig-middle")).toBe("false");
+  } finally {
+    await restoreDisplay(app);
+  }
+}, 180000);
+test("bad saved display options are none", () => {
+  expect(parseDisplay(null)).toBeNull();
+  expect(parseDisplay("not json")).toBeNull();
+  expect(parseDisplay(JSON.stringify({ autoScroll: true }))).toBeNull();
+  expect(parseDisplay(JSON.stringify({ autoScroll: "yes", trigPosMiddle: true, usedAbortData: false }))).toBeNull();
+  expect(parseDisplay(JSON.stringify({ autoScroll: false, trigPosMiddle: true, usedAbortData: true }))).toEqual({
+    autoScroll: false,
+    trigPosMiddle: true,
+    usedAbortData: true,
+  });
+});
+test("the display options are named in Chinese", async () => {
+  const app = await fixture({ [languageKey]: "zh-CN" });
+  await app.waitFor("Appearance: system", { timeout: 150000 });
+  await new Promise((r) => setTimeout(r, 500));
+  await app.keyboard.press("mod+,");
+  await app.waitFor("label:设置分类");
+  await app.waitFor("label:跟随最新数据");
+  await app.waitFor("label:触发位置居中");
+  await app.waitFor("label:保留中止的重复采集");
+}, 180000);

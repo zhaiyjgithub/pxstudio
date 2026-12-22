@@ -84,6 +84,8 @@ pub struct Input<'a> {
     pub marker: Option<f64>,
     /// The text of an analog lane's out-of-range label (empty: none).
     pub out_of_range: &'a str,
+    /// The ruler counts from the trigger sample instead of sample 0 (needs a trigger).
+    pub from_trigger: bool,
 }
 
 /// A lane's last geometry, for frames when the core is busy.
@@ -145,7 +147,12 @@ pub fn build(input: &Input<'_>, source: &dyn Source, cache: &mut LaneCache) -> S
     if input.samplerate > 0.0 {
         let spt = spp / input.samplerate; // seconds per point
         let step = ruler::major_step(spt);
-        let offset_s = view.offset_samples / input.samplerate;
+        // The time of the ruler's origin: sample 0, or the trigger.
+        let origin_s = match (input.from_trigger, view.trigger) {
+            (true, Some(t)) => t as f64 / input.samplerate,
+            _ => 0.0,
+        };
+        let offset_s = view.offset_samples / input.samplerate - origin_s;
         let width_pt = (w / s) as f64;
         for (t, x_pt) in ruler::major_ticks(offset_s, spt, width_pt, step) {
             let x = (x_pt as f32 * s).round();
@@ -250,6 +257,15 @@ pub fn build(input: &Input<'_>, source: &dyn Source, cache: &mut LaneCache) -> S
                 labels = l.clone();
             }
         }
+        // The Y cursors on this lane: drawn after the cache, so they follow the
+        // cursors at once and never go stale with a busy frame.
+        if let (LaneKind::Analog { channel, .. }, Some(axis)) = (&lane.kind, lane.axis) {
+            for (i, &(_, ch, volts)) in view.y_cursors.iter().enumerate() {
+                if ch == *channel {
+                    y_cursor(&mut rects, &mut labels, (top, bottom), axis, volts, i + 1, (w, line, s), p);
+                }
+            }
+        }
         // Scroll, then keep only what is below the ruler and inside the view.
         let mut edge = vec![Rect { rect: [0.0, bottom - line, w, line], color: p.grid.alpha(0.5).0 }];
         for r in rects.iter_mut().chain(edge.iter_mut()) {
@@ -267,6 +283,22 @@ pub fn build(input: &Input<'_>, source: &dyn Source, cache: &mut LaneCache) -> S
     if let Some(t) = view.trigger {
         let x = x_of(t as f64);
         push(&mut scene.rects, x, ruler, line, h - ruler, p.trigger);
+        // The time origin's flag: "T" at the trigger line when the ruler counts from it.
+        if input.from_trigger && ruler > 0.0 && x >= -20.0 * s && x <= w + 20.0 * s {
+            let fw = (16.0 * s).round();
+            let fh = (14.0 * s).round();
+            push(&mut scene.rects, x - (fw / 2.0).floor(), ruler - fh, fw, fh, p.trigger);
+            scene.labels.push(Label {
+                text: "T".into(),
+                x: x + line / 2.0,
+                y: ruler - fh + (1.0 * s).round(),
+                align: Align::Center,
+                size: TEXT_POINTS * s,
+                color: p.bg,
+                clip_left: 0.0,
+                clip_right: w,
+            });
+        }
     }
     for (i, &(_, sample)) in view.cursors.iter().enumerate() {
         let x = x_of(sample as f64);
@@ -310,6 +342,55 @@ pub fn build(input: &Input<'_>, source: &dyn Source, cache: &mut LaneCache) -> S
         push(&mut scene.rects, x, ruler, line, h - ruler, p.fg.alpha(0.35));
     }
     scene
+}
+
+/// A Y (voltage) cursor on an analog lane: a dashed line at its level across
+/// the lane, in the cursor color, and a flag at the right edge with its number
+/// and value. The level maps as the trace does (the lane less a 10% pad, the
+/// `axis` from the bottom to the top); one outside the axis is not drawn.
+#[allow(clippy::too_many_arguments)]
+fn y_cursor(
+    rects: &mut Vec<Rect>,
+    labels: &mut Vec<Label>,
+    (top, bottom): (f32, f32),
+    (vmin, vmax): (f64, f64),
+    volts: f64,
+    number: usize,
+    (w, line, s): (f32, f32, f32),
+    p: &Palette,
+) {
+    let frac = ((volts - vmin) / (vmax - vmin)) as f32;
+    if !(0.0..=1.0).contains(&frac) {
+        return;
+    }
+    let pad = ((bottom - top) * 0.1).round().max(line);
+    let (hi, lo) = (top + pad, bottom - pad - line);
+    let y = (lo - frac * (lo - hi)).round();
+    // The flag: "Y1 1.25 V" on a box of the cursor color, kept inside the lane.
+    let text = format!("Y{number} {}", axis::format_level(volts));
+    let size = TEXT_POINTS * s;
+    let fw = (text.chars().count() as f32 * size * 0.6 + 8.0 * s).round();
+    let fh = (14.0 * s).round();
+    let fy = (y + (line / 2.0).floor() - (fh / 2.0).floor()).clamp(top, (bottom - fh).max(top));
+    let fx = (w - fw).max(0.0);
+    // The line, in dashes of four line widths with three between, up to the flag.
+    let (dash, gap) = (4.0 * line, 3.0 * line);
+    let mut x = 0.0;
+    while x < fx {
+        push(rects, x, y, dash.min(fx - x), line, p.cursor);
+        x += dash + gap;
+    }
+    push(rects, fx, fy, w - fx, fh, p.cursor);
+    labels.push(Label {
+        text,
+        x: fx + fw / 2.0,
+        y: fy + (1.0 * s).round(),
+        align: Align::Center,
+        size,
+        color: p.bg,
+        clip_left: fx,
+        clip_right: w,
+    });
 }
 
 /// A logic channel: a horizontal run at the high or low level between
@@ -591,7 +672,7 @@ mod tests {
     }
 
     fn rects_for(scroll_y: f32) -> Vec<Rect> {
-        let view = RenderView { width: 50.0, samples_per_point: 1.0, offset_samples: 0.0, cursors: vec![], trigger: None };
+        let view = RenderView { width: 50.0, samples_per_point: 1.0, offset_samples: 0.0, cursors: vec![], y_cursors: vec![], trigger: None };
         let lanes = [Lane { kind: LaneKind::Logic { channel: 0 }, y: 24.0, height: 40.0, color: None, axis: None }];
         let palette = Palette::default();
         let input = Input {
@@ -609,6 +690,7 @@ mod tests {
             trace_color: None,
             marker: None,
             out_of_range: "",
+            from_trigger: false,
         };
         build(&input, &High, &mut LaneCache::default()).rects
     }

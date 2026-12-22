@@ -163,6 +163,7 @@ fn fake(width: f64, spp: f64) -> Fake {
             samples_per_point: spp,
             offset_samples: 0.0,
             cursors: vec![],
+            y_cursors: vec![],
             trigger: None,
         })),
         half: vec![25, 10],
@@ -366,6 +367,42 @@ fn cursors_trigger_and_grid_lines() {
 }
 
 #[test]
+fn trigger_origin_shifts_the_ruler_and_flags_the_trigger() {
+    let g = gpu_or_skip!();
+    let src = fake(300.0, 1.0);
+    src.view.lock().unwrap().trigger = Some(250);
+    let mut r = renderer(&g, src, json!([]), 24.0);
+    // From the start: ticks at 0, 100, 200; no flag on the trigger line.
+    let img = render(&g, &mut r, 300, 120, 1.0);
+    assert_eq!(img.columns(100, GRID), vec![0, 100, 200]);
+    assert_ne!(img.at(244, 15), MAGENTA);
+    // From the trigger: the zero tick is under the trigger line, so ticks are at 50, 150 (and 250,
+    // covered by the trigger line), and the flag sits on the line in the ruler.
+    r.set_prop("timeOrigin", Some(&json!("trigger")));
+    let img = render(&g, &mut r, 300, 120, 1.0);
+    assert_eq!(img.columns(100, GRID), vec![50, 150]);
+    assert_eq!(img.columns(100, MAGENTA), vec![250]);
+    assert_eq!(img.at(244, 15), MAGENTA);
+    // Labels moved: the first tick's text (x 50..) differs from "0" at x 0; the left edge shows none.
+    let lit = |x0: u32, x1: u32| (x0..x1).filter(|&x| (2..14).any(|y| img.at(x, y) != BG && img.at(x, y) != GRID)).count();
+    assert!(lit(0, 40) == 0, "no label at the left edge from the trigger");
+    assert!(lit(52, 100) > 5, "the -200 µs label");
+    // Back to the start.
+    r.set_prop("timeOrigin", Some(&json!("start")));
+    let img = render(&g, &mut r, 300, 120, 1.0);
+    assert_eq!(img.columns(100, GRID), vec![0, 100, 200]);
+}
+
+#[test]
+fn trigger_origin_without_a_trigger_counts_from_the_start() {
+    let g = gpu_or_skip!();
+    let mut r = renderer(&g, fake(300.0, 1.0), json!([]), 24.0);
+    r.set_prop("timeOrigin", Some(&json!("trigger")));
+    let img = render(&g, &mut r, 300, 120, 1.0);
+    assert_eq!(img.columns(100, GRID), vec![0, 100, 200]);
+}
+
+#[test]
 fn scroll_y_moves_lanes_and_keeps_the_ruler_clear() {
     let g = gpu_or_skip!();
     let layout = json!([{ "kind": "logic", "y": 24, "height": 50, "channel": 0, "color": "#ff0000ff" }]);
@@ -507,6 +544,80 @@ fn analog_lane_value_axis_and_out_of_range_label() {
     }).count();
     assert!(magenta > 20, "the out-of-range label at the lane's top right");
 }
+#[test]
+fn y_cursors_draw_a_dashed_level_and_a_value_flag_in_their_lane() {
+    let g = gpu_or_skip!();
+    // A 100-point lane with an axis of -2.5..2.5 V: 1.25 V is at y 30 and -2 V at y 81
+    // (0 V at 50: 89 - fraction * 79).
+    let layout = json!([{ "kind": "analog", "y": 0, "height": 100, "channel": 9, "color": "#ff0000ff", "axis": { "min": -2.5, "max": 2.5 } }]);
+    let src = fake(200.0, 1.0);
+    // Channel 3 has no lane, 9 V is outside the axis: neither draws.
+    src.view.lock().unwrap().y_cursors = vec![(5, 9, 1.25), (6, 9, -2.0), (7, 3, 0.0), (8, 9, 9.0)];
+    let mut r = renderer(&g, src, layout, 0.0);
+    let img = render(&g, &mut r, 200, 100, 1.0);
+    // The cursor color (green), on rows 30 and 81 only: column 8 is in a dash
+    // (dashes are four pixels long with three between).
+    let green: Vec<u32> = (0..100).filter(|&y| img.at(8, y) == GREEN).collect();
+    assert_eq!(green, vec![30, 81]);
+    // Dashed: the line is there, with gaps (a column in a gap is not green).
+    let dashes = img.columns(30, GREEN).into_iter().filter(|&x| x < 100).count();
+    assert!((40..70).contains(&dashes), "{dashes} green pixels of 100");
+    assert_eq!(img.at(0, 30), GREEN);
+    assert_ne!(img.at(5, 30), GREEN);
+    // The flag at the right edge: a green box centred on the line, with the text cut out of it.
+    assert_eq!(img.at(199, 30), GREEN);
+    assert_eq!(img.at(199, 24), GREEN);
+    assert_ne!(img.at(199, 21), GREEN, "the box is 14 rows tall");
+    let text = (150..200).flat_map(|x| (24..37).map(move |y| (x, y))).filter(|&(x, y)| img.at(x, y) != GREEN).count();
+    assert!(text > 10, "the flag's text ({text} pixels)");
+    // Nothing for the other channel's 0 V (row 50 has the axis tick, not the cursor color).
+    assert_eq!(img.columns(50, GREEN), Vec::<u32>::new());
+}
+
+#[test]
+fn y_cursors_follow_the_lane_scroll_and_need_an_axis() {
+    let g = gpu_or_skip!();
+    let with_axis = json!([{ "kind": "dso", "y": 24, "height": 100, "channel": 9, "color": "#ff0000ff", "axis": { "min": -2.5, "max": 2.5 } }]);
+    let without = json!([{ "kind": "dso", "y": 24, "height": 100, "channel": 9, "color": "#ff0000ff" }]);
+    let make = || {
+        let src = fake(200.0, 1.0);
+        src.view.lock().unwrap().y_cursors = vec![(5, 9, 1.25)];
+        src
+    };
+    // Under a 24-point ruler the lane's 1.25 V is at 24 + 30.
+    let mut r = renderer(&g, make(), with_axis.clone(), 24.0);
+    let img = render(&g, &mut r, 200, 130, 1.0);
+    assert_eq!(img.at(0, 54), GREEN);
+    r.set_prop("scrollY", Some(&json!(20)));
+    let img = render(&g, &mut r, 200, 130, 1.0);
+    assert_eq!(img.at(0, 34), GREEN, "scrolled with the lane");
+    assert_ne!(img.at(0, 54), GREEN);
+    // Scrolled until the level is under the ruler: cut, not drawn over it.
+    r.set_prop("scrollY", Some(&json!(40)));
+    let img = render(&g, &mut r, 200, 130, 1.0);
+    assert!((0..24).all(|y| (0..200).all(|x| img.at(x, y) != GREEN)));
+    // No axis, no volts: nothing.
+    let mut r = renderer(&g, make(), without, 24.0);
+    let img = render(&g, &mut r, 200, 130, 1.0);
+    assert!((0..130).all(|y| (0..200).all(|x| img.at(x, y) != GREEN)));
+}
+
+#[test]
+fn y_cursors_scale_with_the_display() {
+    let g = gpu_or_skip!();
+    let layout = json!([{ "kind": "analog", "y": 0, "height": 100, "channel": 9, "color": "#ff0000ff", "axis": { "min": -2.5, "max": 2.5 } }]);
+    let src = fake(100.0, 1.0);
+    src.view.lock().unwrap().y_cursors = vec![(5, 9, 1.25)];
+    let mut r = renderer(&g, src, layout, 0.0);
+    // At 2 pixels a point: the pad is 20, the range 20..178 and 1.25 V at 0.75 of it: row 59.5 rounds to 60,
+    // two pixels thick.
+    let img = render(&g, &mut r, 200, 200, 2.0);
+    let rows: Vec<u32> = (0..200).filter(|&y| img.at(0, y) == GREEN).collect();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows[1], rows[0] + 1);
+    assert!((58..=62).contains(&rows[0]), "{rows:?}");
+}
+
 #[test]
 fn math_lane_draws_its_envelope_and_a_dotted_zero_line() {
     let g = gpu_or_skip!();

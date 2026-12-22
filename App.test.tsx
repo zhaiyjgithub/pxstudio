@@ -63,8 +63,8 @@ test("the waveform zooms, pans, moves a cursor and opens its menu", async () => 
   // The context menu adds a cursor where the pointer is.
   await app.rightClick("id:waveform");
   const menu = app.menu() ?? [];
-  expect(menu.some((m) => m.label === "Add Cursor Here")).toBe(true);
-  await app.chooseMenuItem("Add Cursor Here");
+  expect(menu.some((m) => m.label === "Add X Cursor")).toBe(true);
+  await app.chooseMenuItem("Add X Cursor");
   await app.waitUntil(() => view().cursors.length === 1, { timeout: 5000 });
   const cursor = view().cursors[0];
   const at = (cursor.sample - view().offsetSamples) / view().samplesPerPixel;
