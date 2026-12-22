@@ -202,6 +202,14 @@ test("the waveform's context menu adds X and Y cursors, and Delete removes the a
     await app.press("label:Jump to cursor 1");
     await app.keyboard.press("delete");
     await app.waitUntil(() => viewState().cursors.length === 0, { timeout: 5000 });
+    // Remove X Cursor from the menu, with the pointer on the cursor's line (same point as it was added at).
+    await app.rightClick("id:waveform");
+    await app.chooseMenuItem("Add X Cursor");
+    await app.waitUntil(() => viewState().cursors.length === 1, { timeout: 5000 });
+    await app.rightClick("id:waveform");
+    expect(labels()).toContain("Remove X Cursor");
+    await app.chooseMenuItem("Remove X Cursor");
+    await app.waitUntil(() => viewState().cursors.length === 0, { timeout: 5000 });
     // Remove Y Cursor from the menu.
     await session.addYCursor(first.index, y.volts);
     await app.waitUntil(() => viewState().yCursors.length === 1, { timeout: 5000 });

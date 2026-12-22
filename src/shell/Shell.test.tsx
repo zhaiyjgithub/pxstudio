@@ -319,6 +319,23 @@ test("View > Zoom to Selection shows the region between the active cursor and th
     await session.clearCursors();
   }
 }, 180000);
+test("View > Time from Trigger is disabled and unchecked while the capture has no trigger", async () => {
+  const app = await open("../../App.tsx", { platform: "windows", width: 1280, height: 800 });
+  await app.waitFor("id:status-bar", { timeout: 150000 });
+  const session = await App.session();
+  await app.waitUntil(() => app.texts().some((t) => /^[1-9]\d* channels$/.test(t)), { timeout: 150000 });
+  const capture = await session.capture();
+  if (capture().samples === 0 || capture().state !== "stopped") {
+    await app.press("label:Start Capture");
+    await app.waitUntil(() => capture().samples > 0 && capture().state === "stopped", { timeout: 30000 });
+  }
+  await app.press("text:View");
+  await app.waitFor("role:menuitemcheckbox[Time from Trigger]");
+  const item = app.accessibility("role:menuitemcheckbox[Time from Trigger]");
+  expect(item?.disabled).toBe(true);
+  expect(String(item?.checked ?? false)).toBe("false");
+  await app.keyboard.press("escape");
+}, 180000);
 test("F3 and F4 move the view to the previous and next cursor, and Delete removes the active one", async () => {
   const { app, session, view } = await prepared();
   const a = await session.addCursor(12000);
