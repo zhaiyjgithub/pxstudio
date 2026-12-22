@@ -137,6 +137,21 @@ when its screen is built.
 | Search cursor line and hit marker (rows 48, 84) | One marker for the search hit: a line in a tint of the cursor color and a small triangle in the ruler. It is not a numbered cursor, so it does not take a cursor slot, and its state is the Search panel's hit. | PXTOOL draws the search position as a second kind of cursor. A tinted line with a ruler triangle reads as a hit and cannot be confused with the user's cursors. |
 | Log search dialog with Find Next / Previous | The filter field of the panel gets Exact, Previous, Next and an "n of m" position | One place; the filter and the stepping share one query |
 | Hex field, read-only until its "Input hex" checkbox is ticked | An always editable "Data hex" field under Data value | The checkbox only guarded the field; the pattern field above keeps the other symbols (X, R, F, C) |
+| A tab bar under the toolbar, grouped by device, with "Session N" names | The sessions are document tabs in the title bar, named after their device or file (the file's name for a file) | The title bar already held the one device tab; a tab per session in the same place keeps one strip, and a name says what the tab holds, "Session 2" does not |
+| Device groups: one device, several sessions of it | One flat list; a device menu (the chevron) in the shown tab switches that tab's device | The group level only mattered for hardware sharing; the bridge keeps one device per tab and the demo in as many tabs as wanted |
+| "+" opens another session of the current device | "+" opens a session on the demo device | A second tab can never hold the hardware the first one has open (see Decisions); the demo is always there, the device menu switches it |
+| Open replaces the current session's device, after "Save captured data?" | Open always adds a tab; the question moves to closing a tab that holds an unsaved hardware capture | Opening no longer destroys anything, so nothing needs asking; closing does |
+| Close via the tab's x only | x on every tab when there are two or more, middle click (browser convention), Mod+W (requested) | The last tab has no close button instead of a refused click |
+| Load, Store, Default in the File button's "Session" submenu, no result shown | The same three actions as commands (requests below); a toast says what was applied and lists what was skipped, with the reason | PXTOOL shows nothing when a part of a file does not fit (a wrong device is a dialog, the rest is silent) |
+| Default loads `<driver><mode>.def.dsc` from the firmware folder and does nothing for a device without one | Same file when there is one; otherwise decoders go, channels come back on under their index, the logic trigger is the default | The demo device has no shipped profile, so Default would never do anything on it |
+| Default runs at once | Default asks "Reset to defaults?" first | It removes decoders and renames channels; PXTOOL's decoders went without a question as well, but the action is a menu entry next to Load |
+| Store suggests `<driver><mode>.ses.dsc` in the profile folder | Store suggests `<driver><mode>.dsc` in the folder the last session file used (`pxstudio.files.dirs.v1`, key `session`) | PXTOOL's `ses` names are the automatic per-device profile; user files get the plain name |
+| Stacking: the "protocol" dialog adds a decoder and a second dialog stacks sub decoders with a drop-down of "stack on" | One New decoder card; a decoder that reads another's output (`DecoderInfo.inputs` has no `logic`) shows a "Stack on" Select of the session's decoders that can feed it, in place of channels. Add stays off until one is chosen. | One flow for both kinds; the card only offers parents that pass type checks, so a mismatched stack cannot be made |
+| A stacked decoder is a row of the same list, removed with the decoder | The layers sit under the decoder they read, each with its own x. Removing a layer also removes the layers above it (they read its output). | A layer without its input would be an error row |
+| Decode range is typed into the options dialog (two sample numbers) | "Decode between cursors" on the card, enabled with two cursors, and "Whole capture" to clear; the range shows on the card in time | The range is chosen on the waveform, never typed; the button says why it is off |
+| Number format is a combo on each decoder row of the Decoders dock | A Select in the Protocol list header, shown only when the decoder has annotations the format changes | The format affects the list, so it sits there |
+| Keyword search is a combo in the dock with a count label and two arrow buttons | A search field in the Protocol list header with `n / total`, Previous and Next buttons, Enter and Shift+Enter | One line of controls over the list it searches; the keys of a find bar |
+| Protocol list lists one row, or the rows one by one | The all-rows view is merged by start sample | A decoder's rows are one conversation; a row-by-row list hides the order |
 
 ## Design system (P3)
 
@@ -1695,7 +1710,7 @@ open, which is the shell's.
 
 All texts of the waveform, Scope and Function panels now come from `t()`. `nsh.json` has `"singleInstance": true`, so a second launch on Windows and Linux hands its file to the running app (row 139).
 
-Pending at merge of the sessions step (files it changes): mount `<QuitGuard core={core} />` in `Shell.tsx` next to `FilesHost` (and drop the wrapper in `panels.tsx`); the title bar's device switch goes through `guardOf(core).requestDeviceSwitch(id)` (row 19); the DSO measurement picker goes in the status bar (row 114); the search hit becomes a module-level `searchHit()` signal so the waveform's marker clears at once.
+Done at the sessions merge: mount `<QuitGuard core={core} />` in `Shell.tsx` next to `FilesHost` (and drop the wrapper in `panels.tsx`); the title bar's device switch goes through `guardOf(core).requestDeviceSwitch(id)` (row 19); the DSO measurement picker goes in the status bar (row 114); the search hit becomes a module-level `searchHit()` signal so the waveform's marker clears at once.
 
 Stopped: row 58 (floating measurement tooltip) needs `Session.hitTest` to return the lane's value; row 46 (Y cursors) needs core.
 
@@ -1871,6 +1886,194 @@ Every user-visible text here goes through `t()` with `en.ts` and `zh-CN.ts` keys
 
 - Units stay as written (V, mV, µs, Hz, dB, %); only the `/div` suffix is routed (`wave.perDiv`).
 - Math operation symbols (+ − × ÷) are language independent.
+
+## Sessions, session configuration and decoder enhancements (P5, step 16)
+
+Wired at merge: File > New Session (`mod+t`), Close Session (`mod+w`), Session Configuration > Load / Save / Restore Default; View > Previous / Next Session (F5 / F6). The UI-polish items pending this merge are in place: `QuitGuard` in the shell root, the title bar's device switch asks to save first, the DSO measurement picker in the status bar (oscilloscope mode), and the waveform's search marker follows a module-level `searchHit()` (it clears at once on Clear or a new pattern). libsigrok's `session_driver.c` `dev_destroy` now returns `SR_OK`.
+
+### Several sessions
+
+Several sessions, one per tab, as PXTOOL's session tab bar (parity rows 140, 141,
+142, 103). The C++ bridge owns the sessions; Rust's `Session` is the facade of
+the active one, so every `core.session()` user and every `Session` accessor
+follows the shown tab without changes.
+
+### Motion inventory
+
+| Element | Trigger | Motion | Token | Reduced motion |
+| --- | --- | --- | --- | --- |
+| A new tab | '+', a file opened, `App.createSession` | fades in (`createMotion({ enter: "fadeIn" })`) | `fast` (180 ms) | appears at once (NSH lands motions at their end) |
+| The selected tab's fill | a press, F5/F6, a close that hands over | slides to the newly selected tab (the `Tabs` indicator, moved natively) | NSH's indicator spring | moves at once |
+| A closed tab | close button, middle click, Mod+W | leaves at once; the indicator slides to the neighbour | none | same |
+| Hover on a tab | pointer | text color wash | `instant` (`motionClass.wash`) | none |
+| Close and '+' buttons | press | the icon button's press scale | `fast`, settle (`pressClass.icon`) | no scale |
+| The running dot | a capture runs in the tab | breathes (`animate-pulse`) | Tailwind pulse | still (`motion-reduce:animate-none`) |
+| Switching session | any of the above | no transition of the panels: the accessors refresh in one batch and the waveform repaints | none | same |
+
+### Redesign
+
+| PXTOOL UI | Redesign | Reason |
+| --- | --- | --- |
+| A tab bar under the toolbar, grouped by device, with "Session N" names | The sessions are document tabs in the title bar, named after their device or file (the file's name for a file) | The title bar already held the one device tab; a tab per session in the same place keeps one strip, and a name says what the tab holds, "Session 2" does not |
+| Device groups: one device, several sessions of it | One flat list; a device menu (the chevron) in the shown tab switches that tab's device | The group level only mattered for hardware sharing; the bridge keeps one device per tab and the demo in as many tabs as wanted |
+| "+" opens another session of the current device | "+" opens a session on the demo device | A second tab can never hold the hardware the first one has open (see Decisions); the demo is always there, the device menu switches it |
+| Open replaces the current session's device, after "Save captured data?" | Open always adds a tab; the question moves to closing a tab that holds an unsaved hardware capture | Opening no longer destroys anything, so nothing needs asking; closing does |
+| Close via the tab's x only | x on every tab when there are two or more, middle click (browser convention), Mod+W (requested) | The last tab has no close button instead of a refused click |
+
+### Parity
+
+| Row | What | State here |
+| --- | --- | --- |
+| 140 | Session tab bar with "+" and per-tab close | done (title-bar document tabs) |
+| 141 | Previous / next tab (F5 / F6), close session (Ctrl+W) | functions done (`core.prevSession`, `core.nextSession`, `files.requestCloseSession(core.activeSessionId())`); the commands are requests below |
+| 142, 103 | Open file in its own tab | done (`App.openFileInNewTab`, used by Open, recent files and the system's open event) |
+
+### Decisions
+
+- **One live device at a time.** libsigrok has one active device. The bridge keeps
+  every session's `pv::SigSession` (data, decoders, view, channel names, trigger copy);
+  activating one stops the outgoing capture (as PXTOOL's `switch_to_device`), saves its
+  channel/option state (`save_channel_enabled_states`), makes the target current
+  (`set_as_current`), reopens its device with `ds_active_device` when another tab held
+  libsigrok's device, restores its channel/option state and re-points the signals'
+  probes (`refresh_signal_probes`, as PXTOOL's `rebind_device`), then swaps the bridge's
+  trigger copy (`g_logic`, `g_dso`, `g_trigger_from_file`) and re-applies the logic
+  trigger to libsigrok's global for a live logic device.
+- **Background sessions stream nothing.** A callback of a session that is not the
+  active one pushes no event (and no view work runs against the active session); a core
+  message of a background session pushes `SessionsChanged`, so the tabs' `running` and
+  `haveData` refresh. In practice a background session never captures: its capture is
+  stopped when it leaves.
+- **Hardware is held by one tab.** `open_device` refuses a non-demo device that another
+  tab has open (`DeviceError`, "the device is open in another tab"). '+' always starts on
+  the demo device. Not testable without hardware; recorded here.
+- **Two live demo sessions and file sessions coexist** (cargo test `tests/sessions.rs`:
+  demo + file + demo, capture in one, switch, close). The narrow fallback (file sessions
+  only) was not needed.
+- **A closed file tab leaves its file device in libsigrok's device list**, as `open_file`
+  always did. `ds_remove_device` is not called: libsigrok's session driver `dev_destroy`
+  (`core/libsigrok/session_driver.c:1032`) has no `return`, so the removal can fail after
+  freeing the device and leave a freed entry in the list (a headless test crashed in
+  `ds_get_device_list`). Fixing it is a one-line core change, left as an open point.
+- **Unsaved data per tab.** `files.unsaved` follows the shown tab (the controller keeps
+  each tab's flag). Closing a tab with an unsaved hardware capture asks "Save captured
+  data?" (shown first, as PXTOOL switches to the tab before saving); Save… writes the
+  file and then closes the tab, Cancel or a cancelled Save keeps it.
+
+### `core.session()` users
+
+No user needed a change: they read through the accessors, which `SessionsChanged`
+refreshes (`Dirty::all()`), or call the facade, which reaches the active session.
+`src/features/files/files.ts` changed beyond the facade only for the per-tab unsaved
+flag and for opening in a new tab.
+
+### Open points
+
+- `core/libsigrok/session_driver.c` `dev_destroy` should `return SR_OK;` (then file
+  devices can leave the list with their tab).
+- `files.unsavedDescription` now speaks of closing a session; the Open path no longer
+  asks.
+- The arrow keys inside the tab list are NSH's `Tabs` behaviour; the headless test could
+  not give the tab list the keyboard focus (`Tab` reached no tab in the title bar), so
+  keyboard movement is not covered by a test.
+- Per-session `received_bytes` is not kept: it restarts from the active session's next
+  capture.
+
+### Session configuration (.dsc)
+
+Load, Store and Default for the active session (parity row 99, PXTOOL
+`gen_config_json`, `load_config_from_json`, `FileBar` Load / Store / Default).
+The core does the work (`Session.storeConfig`, `loadConfig`, `defaultConfig`);
+`files.ts` owns the dialogs and the toasts.
+
+### Motion inventory
+| Element | Trigger | Motion | Token | Reduced motion |
+| --- | --- | --- | --- | --- |
+| "Reset to defaults?" alert | `files.defaultConfig()` | the AlertDialog's own enter and exit (fade and scale of the overlay and content) | the library's dialog motion | appears at once |
+| Result toast (stored, loaded, defaults, errors) | the action ends | the Toaster's slide-in and fade | the library's toast motion | appears at once |
+Load and Store use the system dialogs, so they add no panel of their own.
+
+### Redesign
+| PXTOOL UI | Redesign | Reason |
+| --- | --- | --- |
+| Load, Store, Default in the File button's "Session" submenu, no result shown | The same three actions as commands (requests below); a toast says what was applied and lists what was skipped, with the reason | PXTOOL shows nothing when a part of a file does not fit (a wrong device is a dialog, the rest is silent) |
+| Default loads `<driver><mode>.def.dsc` from the firmware folder and does nothing for a device without one | Same file when there is one; otherwise decoders go, channels come back on under their index, the logic trigger is the default | The demo device has no shipped profile, so Default would never do anything on it |
+| Default runs at once | Default asks "Reset to defaults?" first | It removes decoders and renames channels; PXTOOL's decoders went without a question as well, but the action is a menu entry next to Load |
+| Store suggests `<driver><mode>.ses.dsc` in the profile folder | Store suggests `<driver><mode>.dsc` in the folder the last session file used (`pxstudio.files.dirs.v1`, key `session`) | PXTOOL's `ses` names are the automatic per-device profile; user files get the plain name |
+
+### Parity
+| Row | What | State here |
+| --- | --- | --- |
+| 99 | Session config `.dsc` Load / Store / Default | done in the core and in `files.ts`; commands and menu entries are requests below |
+
+### Decisions
+- **Format.** The keys are PXTOOL's `gen_config_json`: `Version` 3, `Device` (the driver name), `DeviceMode`, `Title`, `CollectMode` (hardware logic), the `SR_CONF_DEVICE_SESSIONS` values by their `info->name`, `channel` (index, type, enabled, name, colour, view_index, and vdiv, vfactor, coupling, zeroPos for oscilloscope and analog channels), `decoder`. The trigger is our own `pxstudioTrigger` object (DESIGN.md "Trigger in session files"); PXTOOL's `trigger` object is not read, and a file that has only that reports the trigger as skipped. The same function writes the `session` entry of a `.dsl` file (it carries `decoder` and `channel` now; the old `Channels` key had no reader).
+- **Channels come from the device, not the signal list.** A disabled channel has no signal, so PXTOOL wrote only enabled channels and switched off every channel a file did not list. A file written here lists every channel; a PXTOOL file's missing channels still go off.
+- **Not read from PXTOOL files:** measure, `strigger`, analog mapping and analog-to-logic keys, `row_height`, `Language`. Not written: the same.
+- **Checks.** `Version` below 2 or missing and a file that is not JSON or not an object: `invalidRequest`. A file that does not exist or cannot be opened: `loadFailed`. Another driver or another mode: `invalidState` (PXTOOL checked this for hardware only; here for every device, because a mode mismatch would otherwise switch every channel off). A capture or a save running: `captureInProgress` / `sessionBusy`. Nothing changes before these pass. After them, a part that does not fit is skipped and reported: a channel the device does not have, an option the driver refuses, a trigger the device cannot run, decoders in a non-logic mode.
+- **Order.** Decoders already on the session go first (PXTOOL's `del_all_protocol`), then collect mode (hardware logic), device options (the demo's pattern first, because it rebuilds the channels), channels (on/off first: switching a channel rebuilds the traces and drops their colours), trigger, decoders. A decoder needs data; switching channels drops the captured data, so the restored decoders decode the next capture.
+- **Default without a shipped profile** does not reset device options (nothing says what their defaults are). The confirmation text promises decoders, channels and trigger only.
+- **Files as devices.** A file's options and trigger cannot change; those parts are skipped with the reason.
+
+### Open points
+- Device options for devices without a default profile (the demo): a reset would need the driver's defaults, which libsigrok does not list.
+- Hardware (`DSLogic`, `DSCope`) was not available: the collect mode, a shipped `.def.dsc` and an oscilloscope round trip are written after PXTOOL's code but not run on a device.
+- The automatic per-device profile PXTOOL saves on exit and loads on open (`gen_config_file_path`, `load_device_config`) is not part of this step.
+
+### Decoder enhancements
+
+Parity rows 68, 69, 71, 74, 75 are done; row 70 is recorded as not done (below). The core
+side is in `ext/pxstudio-core` (`cpp/bridge.cpp` decoder section, `src/model.rs`,
+`tests/decoder_stack.rs`); the UI is `DecodersPanel.tsx`, `DecoderEditor.tsx`,
+`ProtocolPanel.tsx`.
+### Motion inventory
+| Element | Trigger | Motion | Token | Reduced motion |
+| --- | --- | --- | --- | --- |
+| Inline "Stack on" Select in the New decoder card | choosing a decoder that does not read the channels | the card is the one that already opens inline (no extra transition); the Select's popup uses the library's Select motion (`PRESENCE`, 150 ms) | `fast` | appears at once |
+| A stacked layer row on a card | a decoder is stacked on it | the card grows by one 28 pt row (no animation) | none | same |
+| Removing a layer | the layer's x button | the row leaves at once; the annotations reload | none | same |
+| Decode between cursors / Whole capture buttons | press | the button's press scale (`pressClass.button`) | `fast`, settle | no scale |
+| Range text on the card | the decoder decodes a range | text appears with the card's state update, no animation | none | same |
+| Search field | focus (pointer or Tab) | the field's focus ring (`focus-visible:ring-[3px]`), the Enter and Shift+Enter keys bind while it has the focus | `instant` ring | ring appears at once |
+| Match counter `n / total` | typing, Next, Previous | text change, no animation | none | same |
+| Selected row of the match | Next, Previous, Enter, Shift+Enter | the table's own row selection fill (`bg-muted`, 120 ms colour transition) and a scroll to the row | the table's `duration-120` | no transition (`motion-reduce`) |
+| Waveform at the match | Next, Previous, Enter, Shift+Enter | `Session.showRegion` (the viewport's own scroll and zoom, `src/waveform`) | none added | same |
+### Redesign
+| PXTOOL UI | Redesign | Reason |
+| --- | --- | --- |
+| Stacking: the "protocol" dialog adds a decoder and a second dialog stacks sub decoders with a drop-down of "stack on" | One New decoder card; a decoder that reads another's output (`DecoderInfo.inputs` has no `logic`) shows a "Stack on" Select of the session's decoders that can feed it, in place of channels. Add stays off until one is chosen. | One flow for both kinds; the card only offers parents that pass type checks, so a mismatched stack cannot be made |
+| A stacked decoder is a row of the same list, removed with the decoder | The layers sit under the decoder they read, each with its own x. Removing a layer also removes the layers above it (they read its output). | A layer without its input would be an error row |
+| Decode range is typed into the options dialog (two sample numbers) | "Decode between cursors" on the card, enabled with two cursors, and "Whole capture" to clear; the range shows on the card in time | The range is chosen on the waveform, never typed; the button says why it is off |
+| Number format is a combo on each decoder row of the Decoders dock | A Select in the Protocol list header, shown only when the decoder has annotations the format changes | The format affects the list, so it sits there |
+| Keyword search is a combo in the dock with a count label and two arrow buttons | A search field in the Protocol list header with `n / total`, Previous and Next buttons, Enter and Shift+Enter | One line of controls over the list it searches; the keys of a find bar |
+| Protocol list lists one row, or the rows one by one | The all-rows view is merged by start sample | A decoder's rows are one conversation; a row-by-row list hides the order |
+### Parity (docs/parity-matrix.md)
+| Row | What | State here |
+| --- | --- | --- |
+| 68 | Stacked decoders | done: `DecoderSpec.stackOn`, `DecoderState.stack`, `Session.removeStackedDecoder`; survives `.dsl` save and open (cargo test `decoder_stack`) |
+| 69 | Decode range from two cursors | done: `Session.setDecodeRange`, `DecoderState.range`, the card's buttons |
+| 70 | Translate parameter names | not done, see open points |
+| 71 | Annotation data format | done in the core (`Session.setAnnotationFormat`, `DecoderState.format`, `numeric`) and the list header; see decisions about `numeric` |
+| 74 | Time-ordered list across rows | done: `AnnotationQuery.order: "time"`, used by the all-rows view |
+| 75 | Annotation keyword search with count and prev/next | done: `Session.searchAnnotations`, the header's field and buttons |
+### Decisions
+- **Stacking is in the bridge, not in `SessionService`.** The `#if 0` body of `SessionService::add_decoder` stays as it was (CRLF/mixed file; the MCP service still answers `ConfigNotSupported`). `add_decoder(stack_on)` builds the layer's options with the types its option definitions declare (`option_variant`), checks that its `inputs` meet the top layer's `outputs`, appends it with `DecoderStack::add_sub_decoder`, copies the decoder's range onto it and decodes again. A layer reads the output of the top of its parent's stack, so stacking on a stacked decoder extends the chain. It returns the parent's instance id: a stacked decoder is not a decoder of the session.
+- **Removing a layer removes the layers above it**, then decodes again. `Session.removeStackedDecoder(instanceId, index)`; 0 is the first layer above the decoder.
+- **The range is held by `DecodeTrace` (cursors 1 and 2) and each `Decoder`'s region.** `frame_ended` keeps `_decode_end` only while cursor 2 is not 0, so `setDecodeRange` sets both; the whole capture is cursor 2 = 0. An explicit range may not end at sample 0. Refused while capturing (`captureInProgress`), without data (`invalidState`), for start after end or end past the data (`invalidRequest`). `DecoderState.range` is `null` when the region starts at 0 and reaches the end of the data.
+- **`DecoderState.numeric` is stricter than `DecoderStatus::m_bNumeric`.** The C decoders attach a hex value to many annotations (`C_ANN_PUT_VAL`) but print the number into the text, so the format cannot change it. `Annotation::annotations()` reformats only text with a `{$}` slot (or a value with no text). `numeric` is true when such an item exists (read once the decoder is done), so the control is shown for decoders where it does something (ade77xx, nrf24l01, nrf905, rfm12 among the shipped C decoders) and not for I²C, UART and the like. The demo data has no such decoder, so the effect on text is tested in ctest (`test_annotation_format.cpp`) and the control with a stand-in core (`ProtocolPanel.test.tsx`).
+- **The format is not saved.** `StoreSession::gen_decoders_json` writes no format, and PXTOOL keeps it in the app config per protocol. It starts as hex.
+- **Time order is made once per decoder state.** A decoder's rows are in the order the decoder emitted annotations, which is not the order of their starts (an address annotation is emitted after the first bytes inside it), and a row cannot be searched by binary search. The bridge sorts every annotation's (start, row, index) into one index, kept while the per-row counts and first and last annotations are the same and the decoder is not running. `annotations(order: "time")` and `searchAnnotations` read it; the page is made with `list_annotation`.
+- **Search results carry `positions`**: where each match is in the list of the same scope (the rank in time order for all rows, the place in the row for one row), so the list can select and scroll to the match row without asking for it.
+- **Search limit.** At most `limit` matches (10000 by default, 100000 at most); `truncated` says there were more, and the counter then reads `n / 10000+`.
+- **The search keyword is feature state** (`annotationKeyword` in `selection.ts`), not saved, cleared when the list shows another decoder. Searching waits while the decoder runs and runs again as the annotation count changes.
+- **Keys.** While the field has the focus, `keymap.bind({ enter, "shift+enter" }, { when: "always", overFocused: true })` steps through the matches; the binding is released when the focus leaves and when the panel goes.
+- **Stack on lists a decoder when the top of its stack feeds the new one.** `stackParents` in `spec.ts` compares `DecoderInfo.inputs` of the new decoder with the `outputs` of the parent's top layer.
+### Open points
+- **Row 70, translate parameter names, is not done.** Option names and descriptions come from the C decoder definitions (`srd_decoder_option.desc`, with the Chinese gloss that `plainDesc` strips). Translating them needs a per-decoder, per-option table, and the i18n design has static `t()` keys only. A table could live next to the decoders (a generated JSON per decoder id); not started.
+- `numeric` reports false while a decoder runs (the annotation table is not read during a decode), so the control appears when the decode ends.
+- The number format and the search keyword are not part of a saved session.
+- Editing a stacked layer's options is not in the card: remove the layer and add it again with the options. The core reads the options (`DecoderState.stack[].options`).
+- Sorting the time index is O(n log n) after every change of a decoder; a decoder with millions of annotations would pause the list for a moment while it is rebuilt.
 
 ## Parity decisions (P5)
 

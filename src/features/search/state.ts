@@ -39,6 +39,17 @@ export interface SearchState {
 
 const working = signal(false);
 
+// The match the view shows, for every state at once (the waveform's hit marker),
+// with the scope it belongs to: another device or a new capture ends it.
+const hit = signal<{ scope: string; sample: number | null }>({ scope: "", sample: null });
+const scopeOf = (core: Core) => `${core.device()?.id ?? ""}|${core.running()}`;
+
+/** The search hit the waveform marks; `null` for none. Reactive. */
+export function searchHit(core: Core): number | null {
+  const h = hit();
+  return h.scope === scopeOf(core) ? h.sample : null;
+}
+
 export function createSearchState(core: Core): SearchState {
   const device = () => core.device()?.id ?? "";
   // A running capture ends the answers' scope; so does a change of device.
@@ -50,6 +61,7 @@ export function createSearchState(core: Core): SearchState {
     kept.scope = scope();
     kept.answers = next;
     answers.set(next);
+    if ("current" in patch) hit.set({ scope: scope(), sample: next.current });
   };
   return {
     pattern,
@@ -60,6 +72,7 @@ export function createSearchState(core: Core): SearchState {
       kept.scope = scope();
       kept.answers = none;
       answers.set(none);
+      hit.set({ scope: scope(), sample: null });
     },
     answers,
     answer,

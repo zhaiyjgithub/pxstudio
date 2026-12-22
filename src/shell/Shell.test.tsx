@@ -493,3 +493,35 @@ test("the shell shows the language saved in the settings, in the window and in t
   await app.keyboard.press("escape");
   expect(app.count("role:menuitem[Zoom In F8]")).toBe(0);
 }, 180000);
+test("Mod+T, F5, F6 and Mod+W drive the session tabs from the menu's commands", async () => {
+  const app = await shell();
+  await app.waitFor("id:session-tabs", { timeout: 150000 });
+  const live = await App.sessions();
+  await app.waitUntil(() => live().length >= 1, { timeout: 10000 });
+  const start = live().length;
+  try {
+    await app.keyboard.press("mod+t");
+    await app.waitUntil(() => live().length === start + 1, { timeout: 10000 });
+    const added = live().find((s) => s.active)!.id;
+    await app.keyboard.press("f5");
+    await app.waitUntil(() => live().find((s) => s.active)?.id !== added, { timeout: 10000 });
+    await app.keyboard.press("f6");
+    await app.waitUntil(() => live().find((s) => s.active)?.id === added, { timeout: 10000 });
+    await app.keyboard.press("mod+w");
+    await app.waitUntil(() => live().length === start, { timeout: 10000 });
+  } finally {
+    const [first, ...rest] = live().map((s) => s.id);
+    for (const id of rest.slice(start - 1)) await App.closeSession(id).catch(() => undefined);
+    if (first !== undefined && !live()[0]?.active) await App.activateSession(first).catch(() => undefined);
+  }
+}, 180000);
+test("the File menu lists the session configuration items and the sessions", async () => {
+  // Windows draws the application menu in the title bar, so the test can open it.
+  const app = await open("../../App.tsx", { platform: "windows", width: 1280, height: 800 });
+  await app.waitFor("id:status-bar", { timeout: 150000 });
+  await app.press("text:File");
+  await app.waitFor("text:New Session");
+  expect(app.texts()).toContain("Close Session");
+  expect(app.texts()).toContain("Session Configuration");
+  await app.keyboard.press("escape");
+}, 180000);

@@ -21,6 +21,7 @@ export function buildMenu(commands: Record<string, Command>, shell: ShellActions
     {
       label: t("menu.file"),
       submenu: [
+        item(c["session.new"]),
         item(c["file.open"]),
         {
           label: t("menu.openRecent"),
@@ -37,6 +38,13 @@ export function buildMenu(commands: Record<string, Command>, shell: ShellActions
         item(c["file.save"]),
         item(c["file.export"]),
         item(c["file.exportProtocol"]),
+        { type: "separator" },
+        {
+          label: t("menu.sessionConfig"),
+          submenu: [item(c["config.load"]), item(c["config.store"]), { type: "separator" }, item(c["config.default"])],
+        },
+        { type: "separator" },
+        item(c["session.close"]),
         { type: "separator" },
         item(c["app.settings"]),
         ...(platform.os === "macos" ? [] : [{ type: "separator" } as MenuItem, { role: "quit" } as MenuItem]),
@@ -61,6 +69,9 @@ export function buildMenu(commands: Record<string, Command>, shell: ShellActions
         item(c["view.zoomOut"]),
         item(c["view.fit"]),
         item(c["view.zoomRegion"]),
+        { type: "separator" },
+        item(c["session.prev"]),
+        item(c["session.next"]),
         { type: "separator" },
         item(c["view.jumpZero"]),
         item(c["view.jumpTrigger"]),

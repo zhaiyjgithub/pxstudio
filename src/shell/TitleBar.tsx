@@ -14,6 +14,7 @@ import {
   Toolbar,
 } from "../ui";
 import { t } from "../i18n";
+import { guardOf } from "../features/capture/guard";
 import { filesOf } from "../features/files/files";
 import type { Core } from "../store/core";
 import { type Command, shortcutLabel } from "./commands";
@@ -44,7 +45,8 @@ function DeviceMenu(props: { core: Core }) {
           <DropdownMenuRadioItem
             label={d().name}
             checked={d().active}
-            onSelect={() => core.openDevice(d().id)}
+            // Asks to save captured data first, as PXTOOL does on a device switch.
+            onSelect={() => guardOf(core).requestDeviceSwitch(d().id)}
           />
         )}
       </Each>

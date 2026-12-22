@@ -20,6 +20,7 @@ import {
 import { t } from "../i18n";
 import { loadLanguage } from "../i18n/language";
 import { CaptureControls } from "../features/capture/CaptureControls";
+import { QuitGuard } from "../features/capture/QuitGuard";
 import { FilesHost } from "../features/files/FilesHost";
 import { AboutHost } from "../features/about/AboutHost";
 import { logOf } from "../features/log/log";
@@ -246,6 +247,8 @@ export function Shell() {
       <Toaster />
       {/* The Open, Save and Export dialogs and the progress card the File commands show. */}
       <FilesHost core={core} />
+      {/* "Save captured data?" before quitting and before switching device (PXTOOL asks at both). */}
+      <QuitGuard core={core} />
     </View>
   );
 }

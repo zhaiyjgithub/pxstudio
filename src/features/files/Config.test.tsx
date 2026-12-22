@@ -1,6 +1,6 @@
 // Session configuration (.dsc) on the demo device, with the real core: Store,
 // Load and Default through the files controller's functions (the fixture's
-// buttons stand in for the commands, which are requests in NOTES.md). The native
+// buttons stand in for the commands, which the app wires as config.load, config.store, config.default). The native
 // dialogs are replaced by the test: the save dialog answers `answer` and records
 // what it was asked, the open dialog answers from Storage `fake.open`. The core
 // writes and reads the files (headless tests have no `fs` grant), under /tmp.

@@ -148,6 +148,10 @@ export function createCommands(core: Core, shell: ShellActions): Record<string, 
     { id: "file.open", shortcut: "mod+o", icon: "folder-open", enabled: files.canOpen, run: files.showOpen },
     { id: "file.save", shortcut: "mod+s", icon: "save", enabled: files.canWrite, run: files.showSave },
     { id: "file.export", shortcut: "mod+e", icon: "download", enabled: files.canWrite, run: files.showExport },
+    // PXTOOL's session configuration (.dsc): device, channels, sampling, trigger, decoders.
+    { id: "config.load", enabled: files.canConfig, run: () => void files.loadConfig() },
+    { id: "config.store", enabled: files.canConfig, run: () => void files.storeConfig() },
+    { id: "config.default", enabled: files.canConfig, run: () => files.defaultConfig() },
     {
       id: "file.exportProtocol",
       icon: "download",
@@ -291,9 +295,19 @@ export function createCommands(core: Core, shell: ShellActions): Record<string, 
       enabled: () => (core.viewState()?.cursors.length ?? 0) > 0,
       run: () => navCursor(core, 1),
     },
-    // Several sessions (tabs) are not in the bridge yet: the keys are kept and do nothing.
-    { id: "session.prev", shortcut: "f5", keymapOnly: true, enabled: () => false, run: () => {} },
-    { id: "session.next", shortcut: "f6", keymapOnly: true, enabled: () => false, run: () => {} },
+    // Sessions are the title bar's document tabs (PXTOOL's F5 / F6, Ctrl+W).
+    { id: "session.new", shortcut: "mod+t", enabled: ready, run: () => core.newSession() },
+    {
+      id: "session.close",
+      shortcut: "mod+w",
+      enabled: () => core.sessions().length > 1,
+      run: () => {
+        const id = core.activeSessionId();
+        if (id !== undefined) files.requestCloseSession(id);
+      },
+    },
+    { id: "session.prev", shortcut: "f5", enabled: () => core.sessions().length > 1, run: () => core.prevSession() },
+    { id: "session.next", shortcut: "f6", enabled: () => core.sessions().length > 1, run: () => core.nextSession() },
     { id: "view.jumpZero", shortcut: "f7", enabled: ready, run: () => jumpToStart(core) },
     {
       id: "view.jumpTrigger",

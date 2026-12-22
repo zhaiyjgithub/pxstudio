@@ -66,7 +66,7 @@ Total 147 rows. Many "done" rows in the logic workflow are listed once here and 
 | 16 | Demo pattern | done | `DevicePanel.tsx` | – | |
 | 17 | Auto zero / zero calibration prompt on mode or device change (`samplingbar.cpp:614-622, 1309-1320`) | needs core | none | bridge | With calibration (§3.7). |
 | 18 | Disk cache settings (enable, RAM window, depth, directory) (`diskcachedialog.cpp`, File menu) | needs core | none | bridge | `SigSession::set/disk_cache_settings` exist. Footer status (`mainwindow.cpp:520-563`) also missing. |
-| 19 | Save captured data before switching device or closing | partial | only on file open (`files.ts:247,257`) | UI | `Application.on("quitRequest")` is unused. |
+| 19 | Save captured data before switching device or closing | partial | only on file open (`files.ts:247,257`) | UI | `Application.on("quitRequest")` is unused. | **Update:** done (P5): asks before a device switch.
 
 ### 3.2 Channels and probes
 
@@ -142,14 +142,14 @@ All rows confirmed against `src/features/trigger/*`, `bridge.cpp` and PXTOOL `tr
 | 65 | Edit settings, re-decode in place | redesigned | `updateDecoder` | – | |
 | 66 | Remove one decoder | redesigned | card button, no confirm | – | |
 | 67 | Remove all decoders (confirm) | not done | none | UI | `ISessionService::clear_all_decoders` exists; looping `removeDecoder` is enough. | **Update:** done (P5 polish): with a confirmation.
-| 68 | Stacked decoders | needs core | none | core | `SessionService::add_decoder` returns `ConfigNotSupported` for stacking (`session_service.cpp:2113`, body under `#if 0`). |
-| 69 | Decode range from two cursors (`decoderoptionsdlg.cpp`) | needs core | none | bridge | |
-| 70 | Translate parameter names checkbox | needs core | none | bridge | Display option; low value. |
-| 71 | Annotation data format hex/dec/bin/ascii (`decoderstatus`) | needs core | none | bridge | `m_format` set to hex at `session_service.cpp:2405`. |
+| 68 | Stacked decoders | needs core | none | core | `SessionService::add_decoder` returns `ConfigNotSupported` for stacking (`session_service.cpp:2113`, body under `#if 0`). | **Update:** done (P5 decoders): stacked decoders.
+| 69 | Decode range from two cursors (`decoderoptionsdlg.cpp`) | needs core | none | bridge | | **Update:** done (P5 decoders): decode range from two cursors.
+| 70 | Translate parameter names checkbox | needs core | none | bridge | Display option; low value. | **Update:** still not done: decoder option names come from the C decoders.
+| 71 | Annotation data format hex/dec/bin/ascii (`decoderstatus`) | needs core | none | bridge | `m_format` set to hex at `session_service.cpp:2405`. | **Update:** done (P5 decoders): hex/dec/bin/ascii where the decoder gives a value slot.
 | 72 | Protocol list: table of annotations, jump on select | redesigned | `ProtocolPanel.tsx` | – | |
 | 73 | Show / hide rows | redesigned | row filter | – | One row or all rows. |
-| 74 | Time-ordered list across rows | partial | rows one by one | needs core | DESIGN open point. |
-| 75 | Annotation keyword search with count and prev/next (`searchcombobox.cpp`, `keywordlineedit.cpp`) | not done | none | needs core | Needs a core query over annotation text. |
+| 74 | Time-ordered list across rows | partial | rows one by one | needs core | DESIGN open point. | **Update:** done (P5 decoders): time order across rows.
+| 75 | Annotation keyword search with count and prev/next (`searchcombobox.cpp`, `keywordlineedit.cpp`) | not done | none | needs core | Needs a core query over annotation text. | **Update:** done (P5 decoders): keyword search with count and previous/next.
 | 76 | Protocol list viewer dialog (map zoom: fixed, fit) (`protocollist.cpp`) | not done | none | UI | The dock panel covers the common use. |
 | 77 | Export protocol list as CSV/TXT (`protocolexp.cpp`) | needs core | none | bridge | `export_decoder_table`, `export_data_table_csv` exist. | **Update:** done (P5 post-processing): Protocol panel export.
 | 78 | Decoder trace states: error, "Zoom in for details", "Unshown" | partial | lanes show rows; card shows state | UI+renderer | |
@@ -190,11 +190,11 @@ DESIGN.md has the full table (24 rows). I confirmed the status of each against `
 | 96 | Per-format options (`inputoutputoptionsdlg`, `sr_output_options_get`) | needs core | none | bridge | |
 | 97 | Cancel a running save/export | needs core | none | bridge | | **Update:** done (P5 post-processing): Cancel on the progress card.
 | 98 | Import other formats (CSV and other `sr_input` modules) | needs core | none | bridge | |
-| 99 | Session config `.dsc` Load / Store / Default (`mainwindow.cpp:2078-2707`, `gen_config_json`) | needs core | none | core | `AppConfig` and `SigSession` hold the settings; PXTOOL writes device, trigger, channel order and decoders into one JSON. |
+| 99 | Session config `.dsc` Load / Store / Default (`mainwindow.cpp:2078-2707`, `gen_config_json`) | needs core | none | core | `AppConfig` and `SigSession` hold the settings; PXTOOL writes device, trigger, channel order and decoders into one JSON. | **Update:** done (P5 sessions): File > Session Configuration.
 | 100 | Screenshot to PNG/JPEG (`on_screenShot`) | not done | none | UI | No window capture in NSH 0.10 per DESIGN. |
-| 101 | Save captured data? on open / quit / device switch | partial | open only | UI | |
+| 101 | Save captured data? on open / quit / device switch | partial | open only | UI | | **Update:** done (P5): asks on open, quit and device switch.
 | 102 | Mixed-signal (MSO) save | needs core | none | core | |
-| 103 | Open a file in a new tab | not done | single session | bridge | See §3.14. |
+| 103 | Open a file in a new tab | not done | single session | bridge | See §3.14. | **Update:** done (P5 sessions): a file opens in its own tab.
 
 ### 3.10 Oscilloscope (DSO)
 
@@ -210,7 +210,7 @@ DESIGN.md has the full table (24 rows). I confirmed the status of each against `
 | 111 | Horizontal timebase and zoom as timebase knob | needs core | none | bridge | B1. | **Update:** done (P5 DSO): B1 fixed.
 | 112 | Run / Stop, Single | partial | Start / Stop; no DSO Single button | UI | |
 | 113 | Auto measurements: Freq, Period, ±Duty, +Count, Rise/Fall, ±Width, BrstW, Ampl, High/Low, RMS, Mean, PK-PK, Max/Min, ±Over (`dsomeasure.cpp`, `dsosignal.cpp:get_measure`, `DSO_MEASURE_TYPE`) | needs core | none | bridge | `get_measurements()` is logic-pulse only (`session_service.cpp:2807`). | **Update:** done (P5 DSO): `Session.dsoMeasurements`, 20 kinds in the Scope panel table.
-| 114 | Measure item picker per channel, shown in the status area (`viewstatus.cpp`) | needs core | none | UI after 113 | | **Update:** partial (P5 DSO): all kinds shown per channel in the Scope panel; no per-channel picker in the status area yet. **Update:** partial (P5 polish): picker component; placement pending the sessions merge.
+| 114 | Measure item picker per channel, shown in the status area (`viewstatus.cpp`) | needs core | none | UI after 113 | | **Update:** partial (P5 DSO): all kinds shown per channel in the Scope panel; no per-channel picker in the status area yet. **Update:** partial (P5 polish): picker component; placement pending the sessions merge. **Update:** done (P5): picker in the status bar in DSO mode.
 | 115 | Calibration: auto, manual (gain, offset, compensation), save (`calibration.cpp`, `SR_CONF_CALI`, `ZERO_*`, `PROBE_VGAIN`, `PROBE_PREOFF`, `PROBE_COMB_COMP`) | needs core | none | bridge | No calibration calls in `ISessionService`; they are `SR_CONF_*` through the device agent. |
 | 116 | Trigger | see §3.3 | | | |
 | 117 | X/Y cursors with voltage and frequency | needs core | none | core | §3.5. |
@@ -256,9 +256,9 @@ DESIGN.md has the full table (24 rows). I confirmed the status of each against `
 
 | # | Function | Status | PXStudio | Gap | Note |
 | --- | --- | --- | --- | --- | --- |
-| 140 | Session tab bar with "+" and per-tab close, one session per device or file (`mainwindow.cpp:940-1070, 1338-1420`) | redesigned | one device tab menu | bridge | `IAppService::create_session/set_active_session` exist (`iapp_service.h:23-30`); the bridge exposes one session (`App.session()`). |
-| 141 | Previous / next tab (`F5` / `F6`), close session (`Ctrl+W`) | not done | none | bridge | | **Update:** still needs core (one session; F5/F6 reserved, disabled).
-| 142 | Open file in its own tab | not done | replaces the device | bridge | |
+| 140 | Session tab bar with "+" and per-tab close, one session per device or file (`mainwindow.cpp:940-1070, 1338-1420`) | redesigned | one device tab menu | bridge | `IAppService::create_session/set_active_session` exist (`iapp_service.h:23-30`); the bridge exposes one session (`App.session()`). | **Update:** done (P5 sessions): document tabs in the title bar.
+| 141 | Previous / next tab (`F5` / `F6`), close session (`Ctrl+W`) | not done | none | bridge | | **Update:** still needs core (one session; F5/F6 reserved, disabled). **Update:** done (P5 sessions): F5/F6, Mod+W.
+| 142 | Open file in its own tab | not done | replaces the device | bridge | | **Update:** done (P5 sessions): Open always adds a tab.
 
 ### 3.15 Menus and toolbar groups
 

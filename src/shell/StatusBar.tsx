@@ -3,6 +3,7 @@
 import { Text, View } from "nsh";
 import { t } from "../i18n";
 import type { Core } from "../store/core";
+import { MeasurePicker } from "../features/dso/MeasurePicker";
 import { MeasureReadout } from "../features/measure/MeasureReadout";
 import { phaseLabel } from "../features/trigger/TriggerPanel";
 import { captureLabel, formatCount, formatRate } from "./format";
@@ -49,6 +50,10 @@ export function StatusBar(props: { core: Core }) {
       </If>
       {/* Cursor delta and pulse measurements, readable with the Measure panel closed. */}
       <MeasureReadout core={core} />
+      {/* The oscilloscope's chosen measurements per channel (PXTOOL's status area). */}
+      <If when={core.sampleConfig()?.workMode === "dso"}>
+        <MeasurePicker core={core} />
+      </If>
       <View class="flex-1" />
       <Text class="text-xs text-muted-foreground">{t("status.channels", { count: enabled() })}</Text>
       <Text class="text-xs text-muted-foreground">{core.device()?.name ?? t("status.noDevice")}</Text>

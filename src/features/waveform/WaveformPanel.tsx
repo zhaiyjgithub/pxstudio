@@ -6,7 +6,7 @@ import { act } from "../../store/act";
 import type { Core } from "../../store/core";
 import { t } from "../../i18n";
 import { activeCursor, cursorRegion, zoomRegion } from "../measure/cursors";
-import { createSearchState } from "../search/state";
+import { searchHit } from "../search/state";
 import { defaultLaneSizes, layoutLanes } from "../../waveform/lanes";
 import { channelHeights, rowHeights } from "../../waveform/rows";
 import { TraceHeaders } from "../../waveform/TraceHeaders";
@@ -28,14 +28,8 @@ export function WaveformPanel(props: { core: Core }) {
     const heights = channelHeights(traces, decoders, rowHeights.choices(), viewHeight(), defaultLaneSizes, mathLane);
     return layoutLanes(traces, decoders, defaultLaneSizes, heights, fn, core.channelConfigs());
   };
-  const search = createSearchState(core);
-  // The search hit to mark. The Search panel's own state is not reactive to
-  // others (DESIGN.md, UI polish), so this reads `kept` anew when a search ends or the
-  // device and capture change.
-  const marker = () => {
-    search.busy();
-    return createSearchState(core).answers().current;
-  };
+  // The search hit to mark: it follows the Search panel at once (Clear, a new pattern).
+  const marker = () => searchHit(core);
   const ruler = defaultLaneSizes.top;
   // The lanes' end, and how far they scroll: nothing while they fit.
   const laneEnd = () => lanes().reduce((end, l) => Math.max(end, l.y + l.height), ruler);

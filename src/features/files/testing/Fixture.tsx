@@ -67,7 +67,7 @@ function Body(props: { existing: string[] }) {
         {button(commands["file.export"])}
         {button(commands["capture.instant"])}
       </View>
-      {/* The session configuration actions have no command yet (NOTES.md requests). */}
+      {/* The session configuration actions, as the File menu commands call them. */}
       <View class="flex-row gap-2 px-4">
         <Button label="Load Session…" variant="outline" disabled={!files.canConfig()} onPress={() => void files.loadConfig()} />
         <Button label="Store Session…" variant="outline" disabled={!files.canConfig()} onPress={() => void files.storeConfig()} />
