@@ -8,7 +8,8 @@ type Fixture = Awaited<ReturnType<typeof fixture>>;
 
 const ready = async (app: Fixture) => {
   await app.waitFor("Unsaved: no", { timeout: 150000 });
-  await app.waitUntil(() => app.accessibility("label:Instant Capture")?.disabled === false, { timeout: 20000 });
+  // The device comes with the core's first start: up to a minute for a freshly built runner.
+  await app.waitUntil(() => app.accessibility("label:Instant Capture")?.disabled === false, { timeout: 150000 });
 };
 /** An instant capture, so there is data nothing has saved. */
 const capture = async (app: Fixture) => {

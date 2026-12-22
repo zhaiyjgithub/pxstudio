@@ -94,7 +94,7 @@ All rows confirmed against `src/features/trigger/*`, `bridge.cpp` and PXTOOL `tr
 | 32 | DSO trigger **level** (voltage; `SR_CONF_TRIGGER_VALUE`, dragged on the waveform) (`dsosignal.cpp`) | needs core | none | bridge | `DsoTrigger` has no level field. | **Update:** done (P5 DSO): `DsoTrigger` level, a NumberInput in mV in the Trigger panel (dragging on the waveform not done).
 | 33 | Trigger in session files | needs core | none | bridge (in progress: `p5-core-gaps`) | | **Update:** done (P5 core gaps): trigger saved in the .dsl session entry and restored.
 | 34 | Auto-trigger on DSO channel (`auto_trig`, `auto_start`) | needs core | none | bridge | `DsoSignal::auto_start` exists in core. | **Update:** done (P5 DSO): `Session.dsoAutoSet`, "Auto set" in the Trigger panel.
-| 35 | Trigger time / trigger-relative time in ruler and cursors | not done | times are `sample/rate` from sample 0 (`measure/format.ts:25`) | bridge | PXTOOL labels a `T` marker (`ruler.cpp:558`) and shifts DSO cursor times by the trigger (`cursor.cpp has_hoff`). |
+| 35 | Trigger time / trigger-relative time in ruler and cursors | not done | times are `sample/rate` from sample 0 (`measure/format.ts:25`) | bridge | PXTOOL labels a `T` marker (`ruler.cpp:558`) and shifts DSO cursor times by the trigger (`cursor.cpp has_hoff`). | **Update:** done (P5 final): View > Time from Trigger; ruler, cursor times, readout.
 | 36 | Trigger mark on waveform | done | renderer, `ViewState.triggerSample` | – | |
 
 ### 3.4 Waveform view and navigation
@@ -109,8 +109,8 @@ All rows confirmed against `src/features/trigger/*`, `bridge.cpp` and PXTOOL `tr
 | 42 | Jump to zero (`F7`, `sc_jump_zero`) | not done | none | UI | | **Update:** done (P5 waveform): F7.
 | 43 | Horizontal and vertical scroll bars (`waveformscrollbar`, `verticalscrollbar`) | not done | none | UI | The dock has no scroll bar; long captures rely on drag and zoom. | **Update:** done (P5 waveform): WaveScrollBar horizontal and vertical.
 | 44 | Ruler with time ticks | done | renderer `ruler.rs` | – | Format differs from PXTOOL's `+1.250us` (B7). |
-| 45 | Quick scroll, auto scroll latest data, "Used abort data" options (`applicationpardlg.cpp`) | needs core | none | bridge | Settings workflow (p5-app) only covers UI prefs unless the core gets the flags. |
-| 46 | Context menu: Add X-cursor, Add Y-cursor (`viewport.cpp`) | partial | `WaveformPanel.tsx` has Add Cursor Here, Remove, Clear Measure Point, Zoom to Fit | UI | X cursors only (§3.5). |
+| 45 | Quick scroll, auto scroll latest data, "Used abort data" options (`applicationpardlg.cpp`) | needs core | none | bridge | Settings workflow (p5-app) only covers UI prefs unless the core gets the flags. | **Update:** done (P5 final): follow newest data, keep aborted data; quick scroll dropped (no inertia by design).
+| 46 | Context menu: Add X-cursor, Add Y-cursor (`viewport.cpp`) | partial | `WaveformPanel.tsx` has Add Cursor Here, Remove, Clear Measure Point, Zoom to Fit | UI | X cursors only (§3.5). | **Update:** done (P5 final): Add X Cursor / Add Y Cursor.
 | 47 | Zoom to selected region (region options) (`regionoptions.cpp`) | partial | `Session.showRegion` | UI | The cursor-pair region dialog is not built; `showRegion` is used by search and protocol rows. | **Update:** done (P5 polish): View > Zoom to Selection between cursors.
 | 48 | Search cursor line and hit marker (`view.cpp:580-610`) | not done | none | UI+renderer | DESIGN open point. | **Update:** done (P5 polish): hit marker in the waveform.
 | 49 | Bare-key shortcuts S, I, T, D, M, R, O, Left/Right zoom, 0/1 + Up/Down V/div (`mainwindow.cpp:2993-3100`) | not done | none | UI | One command list already drives menu and toolbar. | **Update:** done (P5 waveform): bare keys via keymap, not while editing.
@@ -128,8 +128,8 @@ All rows confirmed against `src/features/trigger/*`, `bridge.cpp` and PXTOOL `tr
 | 56 | Cursor distance: time and samples | partial | Δ and 1/Δ in `CursorDelta` (`format.ts:66`), samples exist in the data but are not shown | UI | | **Update:** done (P5 polish): samples beside the time.
 | 57 | Mouse (hover) pulse measurement: width, period, frequency, duty | redesigned | measure point from a cursor + channel `Select` | UI | A "Measure Pulse Here" context item is open (needs `y` in `WaveContextMenu`). |
 | 58 | Floating measurement tooltip toggle | not done | none | UI+renderer | | **Update:** still needs core: hitTest has no lane value.
-| 59 | Edges: rising, falling, total between cursors on a channel (`measuredock.cpp:118-163, 401-560`) | needs core | none | bridge | Counting needs a core query; `LogicSnapshot` has the data. |
-| 60 | Y cursors (voltage), X/Y pairs (`xcursor.cpp`) | needs core | none | core | DSO/analog only; model has `XCursor`, not on the bridge. |
+| 59 | Edges: rising, falling, total between cursors on a channel (`measuredock.cpp:118-163, 401-560`) | needs core | none | bridge | Counting needs a core query; `LogicSnapshot` has the data. | **Update:** done (P5 final): edge counts between cursors.
+| 60 | Y cursors (voltage), X/Y pairs (`xcursor.cpp`) | needs core | none | core | DSO/analog only; model has `XCursor`, not on the bridge. | **Update:** done (P5 final): Y cursors and X/Y pairs.
 | 61 | Measurements in the status bar | redesigned | `MeasureReadout.tsx` | – | |
 | 62 | Cursor times typed in | not done | read-only list | UI | `Session.moveCursor` ready. | **Update:** done (P5 UI gaps): typed in the Measure panel.
 
@@ -187,7 +187,7 @@ DESIGN.md has the full table (24 rows). I confirmed the status of each against `
 | 93 | Save As | redesigned | same command as Save | – | |
 | 94 | Export other formats, format select, last format and folder | redesigned | `TransferDialog`, `Session.export` | – | Default name differs (B4). |
 | 95 | Export range (cursor A to B), channel subset, original/compressed, analog down-sample, ISO-8601 timestamps | needs core | `ExportOptions` = path and format | bridge | `api::ExportConfig` has `channels`, `start_sample`, `end_sample`, `analog_downsample_ratio`, `iso8601_timestamp`, `include_headers` (`types.h:370`). | **Update:** done (P5 post-processing): range, channels, original/compressed, format options in the Export dialog.
-| 96 | Per-format options (`inputoutputoptionsdlg`, `sr_output_options_get`) | needs core | none | bridge | |
+| 96 | Per-format options (`inputoutputoptionsdlg`, `sr_output_options_get`) | needs core | none | bridge | | **Update:** done (P5 final): format options in the Export dialog.
 | 97 | Cancel a running save/export | needs core | none | bridge | | **Update:** done (P5 post-processing): Cancel on the progress card.
 | 98 | Import other formats (CSV and other `sr_input` modules) | needs core | none | bridge | |
 | 99 | Session config `.dsc` Load / Store / Default (`mainwindow.cpp:2078-2707`, `gen_config_json`) | needs core | none | core | `AppConfig` and `SigSession` hold the settings; PXTOOL writes device, trigger, channel order and decoders into one JSON. | **Update:** done (P5 sessions): File > Session Configuration.
@@ -213,8 +213,8 @@ DESIGN.md has the full table (24 rows). I confirmed the status of each against `
 | 114 | Measure item picker per channel, shown in the status area (`viewstatus.cpp`) | needs core | none | UI after 113 | | **Update:** partial (P5 DSO): all kinds shown per channel in the Scope panel; no per-channel picker in the status area yet. **Update:** partial (P5 polish): picker component; placement pending the sessions merge. **Update:** done (P5): picker in the status bar in DSO mode.
 | 115 | Calibration: auto, manual (gain, offset, compensation), save (`calibration.cpp`, `SR_CONF_CALI`, `ZERO_*`, `PROBE_VGAIN`, `PROBE_PREOFF`, `PROBE_COMB_COMP`) | needs core | none | bridge | No calibration calls in `ISessionService`; they are `SR_CONF_*` through the device agent. |
 | 116 | Trigger | see §3.3 | | | |
-| 117 | X/Y cursors with voltage and frequency | needs core | none | core | §3.5. |
-| 118 | "Trig pos in middle" display option | needs core | none | bridge | |
+| 117 | X/Y cursors with voltage and frequency | needs core | none | core | §3.5. | **Update:** done (P5 final): X/Y pair read-out with voltage and frequency.
+| 118 | "Trig pos in middle" display option | needs core | none | bridge | | **Update:** done (P5 final): Trigger in the middle.
 
 ### 3.11 FFT, math, Lissajous
 
@@ -231,7 +231,7 @@ DESIGN.md has the full table (24 rows). I confirmed the status of each against `
 | 122 | Capture and render analog channels | partial | `TraceKind` `analog`, `analog_lane` in `scene.rs` | – | Not exercised beyond the demo. |
 | 123 | Channel coupling, offset, range, bandwidth limit | needs core | none | bridge | |
 | 124 | Value axis, "Out of range" label | not done | none | UI+renderer | | **Update:** done (P5 polish): value axis and Out of range.
-| 125 | Cursor measurement X and Y | partial | X only | core | |
+| 125 | Cursor measurement X and Y | partial | X only | core | | **Update:** done (P5 final): X and Y read-outs in analog mode.
 | 126 | Hide trigger, decode, search in this mode | partial | Trigger panel explains analog has none; Decoders and Search panels stay in the activity bar | UI | PXTOOL hides the buttons (`trigbar.cpp reload`). |
 
 ### 3.13 Settings, shortcuts, log, MCP, about, i18n, updates
@@ -240,11 +240,11 @@ DESIGN.md has the full table (24 rows). I confirmed the status of each against `
 | --- | --- | --- | --- | --- | --- |
 | 127 | Themes (6) | redesigned | System, Light, Dark in View menu | – | DESIGN. |
 | 128 | Font size | redesigned | NSH type scale | – | |
-| 129 | Display options dialog (quick scroll, auto scroll, used abort data, trig pos in middle, profile in bar) | needs core | none (in progress: `p5-app`) | bridge for the first four | |
+| 129 | Display options dialog (quick scroll, auto scroll, used abort data, trig pos in middle, profile in bar) | needs core | none (in progress: `p5-app`) | bridge for the first four | | **Update:** done (P5 final): Settings > General > Display.
 | 130 | Window layout and sidebar persisted | done | `src/store/prefs.ts` | – | |
 | 131 | Keyboard shortcut editor, conflict warning (`shortcutdlg.cpp`) | not done | fixed `commands.ts` shortcuts | UI | | **Update:** done (P5 settings): Settings > Keyboard, per-command rebinding with the refusal shown inline.
 | 132 | Log panel: level, search, exact, prev/next, clear | not done | placeholder (`panels.tsx`: `log`) (in progress: `p5-app`) | bridge | Core log in `pv/log.cpp` is not on the bridge. | **Update:** done (P5 log): Log panel with level filter, search and clear (prev/next not done).
-| 133 | Log options: level 0–5, save to file, append, open, clear (`logobar.cpp`) | not done | none (in progress: `p5-app`) | bridge | |
+| 133 | Log options: level 0–5, save to file, append, open, clear (`logobar.cpp`) | not done | none (in progress: `p5-app`) | bridge | | **Update:** done (P5 final): Log options popover in the Log panel.
 | 134 | MCP service panel: status, restart, copy commands, open web console (`mcpcontroldock.cpp`) | not done | none (in progress: `p5-app`) | core | `core/pxcore/pv/api/` has no `mcp_transport` (PXTOOL has it). | **Update:** partial (P5 MCP): MCP panel UI; the server needs core.
 | 135 | About dialog with version and changelog | not done | none (in progress: `p5-app`) | UI | | **Update:** partial (P5 about): About with version and the GPL text; no changelog (needs a NEWS file).
 | 136 | Manual, bug report, update (open URLs) | not done | none | UI | PXTOOL opens `ug.pdf`, the GitHub issues page and the vendor download page (`logobar.cpp:211-228`); no auto-update. | **Update:** done (P5 polish): Help menu links.

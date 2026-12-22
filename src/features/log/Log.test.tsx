@@ -152,7 +152,8 @@ test("the options show the core's log file settings and no file yet", async () =
   expect(app.accessibility("label:Add to the existing file")?.checked).toBe("false");
   expect(app.accessibility("id:log:open-file")?.disabled).toBe(true);
   expect(app.accessibility("id:log:clear-file")?.disabled).toBe(true);
-  expect(app.texts().some((x) => x.endsWith(".log"))).toBe(true);
+  // The file's path comes from the core once it has started.
+  await app.waitUntil(() => app.texts().some((x) => x.endsWith(".log")), { timeout: 150000 });
 }, 180000);
 test("saving writes the file at the chosen level, Clear file empties it, and the settings are saved", async () => {
   const app = await fixture();

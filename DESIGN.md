@@ -2075,6 +2075,323 @@ side is in `ext/pxstudio-core` (`cpp/bridge.cpp` decoder section, `src/model.rs`
 - Editing a stacked layer's options is not in the card: remove the layer and add it again with the options. The core reads the options (`DecoderState.stack[].options`).
 - Sorting the time index is O(n log n) after every change of a decoder; a decoder with millions of annotations would pause the list for a moment while it is rebuilt.
 
+## Last core gaps (P5, step 17)
+
+Trigger-relative time (View > Time from Trigger), edge counts between cursors, Y cursors and X/Y pairs on analog and DSO lanes, log file options in the Log panel, the display options the core acts on (Settings > General > Display), and per-format export options.
+
+Behaviour change: the core had never loaded PXTOOL's app settings, so `AppConfig::appOptions` was uninitialised. The bridge now sets PXTOOL's defaults at startup (follow newest data on, trigger in the middle on, keep aborted data off). Quick scroll is dropped: the waveform has no inertia by design.
+
+### Trigger time, edges, Y cursors
+
+### Time origin (item 1, parity row 35)
+
+#### Motion inventory
+
+None. The origin control is a Select that changes text; times and the ruler labels are numbers and
+are not animated (tabular numerals). The ruler's `T` flag appears and disappears with the choice,
+without a transition.
+
+#### Behaviour
+
+- The user chooses **Capture start** or **Trigger** in the Measure panel (Select `measure:origin`)
+  or with View > Time from Trigger. The choice is a UI preference kept in Storage
+  (`pxstudio.measure.v1`).
+- The origin in use is the trigger only when the capture has one (`viewState().triggerSample`);
+  without a trigger the Select is disabled, reads "Capture start", and a note says why.
+- From the trigger, times are `(sample - trigger) / rate`, negative before it with a real minus sign.
+  Applies to cursor times, the pulse card's "At" time, the status readout (it shows
+  "Times count from the trigger" next to the numbers) and the ruler labels.
+- Distances between cursors do not depend on the origin and are unchanged.
+- Typed cursor times are read with the origin (negative values allowed from the trigger).
+- Renderer prop `timeOrigin` (`"start"` | `"trigger"`) shifts the ruler and draws a `T` flag on the
+  trigger line, using the trigger palette token.
+
+#### PXTOOL UI | Redesign | Reason
+
+| PXTOOL UI | Redesign | Reason |
+| --- | --- | --- |
+| Times shift by the trigger implicitly in DSO mode (`cursor.cpp has_hoff`) and `T` marks the ruler (`ruler.cpp:558`) | An explicit origin choice in the Measure panel and the View menu, with a note | The user sees and picks what zero means |
+
+#### Parity
+
+| Row | State |
+| --- | --- |
+| 35 Trigger-relative time in ruler and cursors | Done for logic captures: ruler, cursor times, pulse time, status readout |
+
+#### Open points
+
+- DSO `trig_hoff` (the horizontal trigger offset) is not part of the origin; the origin is the
+  trigger sample (`trig_index`). Needs a DSO device to check against PXTOOL.
+- The headless tests run on the demo device, which gives no trigger sample. The enabled path
+  (switching to Trigger) is covered by the pure formatting tests and the renderer pixel test; the
+  Measure test exercises the switch when the capture has a trigger. A hardware capture with a
+  trigger is needed to see it end to end.
+
+### Edges card (item 2, parity row 59)
+
+#### Motion inventory
+
+None. The card's numbers change with the cursors and are not animated (tabular numerals).
+
+#### Behaviour
+
+- The Measure panel has an Edges section: a logic-channel Select (its own, apart from the pulse
+  channel) and a card with rising, falling and total edge counts between the cursor pair
+  `cursorRegion` picks (the active cursor and the next one; the previous one for the last).
+- Counted by `Session.countEdges(channel, start, end)`, which calls `pv::model::count_edges`
+  (PXTOOL `LogicSignal::edges`, `get_nxt_edge` loop). Either order of the two samples gives the same
+  result. An edge is counted at the sample where the new level starts, after the earlier sample and up
+  to the later one. `valid` is false when the range goes past the last sample or the channel has no
+  data; the card shows "—".
+- Counted again when the channel, either cursor or the capture changes. Not counted while a capture
+  runs (the core refuses; the card shows "—").
+- The card's description gives the two times with the chosen time origin.
+
+#### PXTOOL UI | Redesign | Reason
+
+| PXTOOL UI | Redesign | Reason |
+| --- | --- | --- |
+| Edge rows with two cursor buttons each, a channel combo and a `r/f/total` text (`measuredock.cpp`) | One Edges card on the active cursor pair with labelled Rising, Falling and Total rows | No cursor-picking popups: the pair is the one the waveform already highlights; labels replace the slash-separated text |
+
+#### Parity
+
+| Row | State |
+| --- | --- |
+| 59 Edges between cursors on a channel | Done on logic captures. One card for the active pair; PXTOOL's several rows (up to its limit) are not kept |
+
+#### Open points
+
+- Several edge rows at once (PXTOOL allows a list) is not built; the card follows the active pair.
+- Tests: `ext/pxstudio-core/tests/edges.rs` checks counts against the pattern search's rising and
+  falling hits; the ctest `pxcore_session` compares `count_edges` with a raw sample scan. No
+  hardware needed.
+### Y cursors and X/Y pairs (item 3, parity rows 46, 60, 117, 125)
+#### Motion inventory
+None. Y cursor lines appear, move and go with the data they mark, without a transition. A drag on
+a level line moves it 1:1 with the pointer, with no inertia and no easing; the Measure panel's
+levels, ΔV, Δt and 1/Δt are numbers that change in place (tabular numerals, not animated).
+#### Behaviour
+- Naming: X cursor = time (vertical line, the existing cursors), Y cursor = voltage (horizontal
+  line on an analog or oscilloscope lane). PXTOOL uses the opposite words (its "Add Y-cursor" is the
+  time cursor, "Add X-cursor" the voltage pair, `xcursor.cpp`).
+- State is Rust's (`ext/pxstudio-core/src/ycursor.rs`): `(key, channel, volts)` in
+  `ViewState.yCursors` and the renderer's `RenderView.y_cursors`. Session methods `addYCursor`,
+  `moveYCursor`, `removeYCursor`, `clearYCursors`. `addYCursor` refuses a channel that is not an
+  enabled analog or oscilloscope channel. Every change wakes the renderer and the view state.
+- Cleared at the start of a capture, on a device change or detach, and on a mode change; a change
+  of the signal list drops the cursors whose channel is gone or changed kind (oscilloscope ↔ analog).
+- The pointer: `hitTest(x, y, lanes)` and `dragStart(x, y, lanes)` take the analog lanes with a value
+  axis as TSX lays them out (`yLanes` in `src/waveform/lanes.ts`, scrolled). The volts at a row follow
+  the renderer's mapping (the lane less a 10% pad at both ends). A Y cursor within 5 points of the
+  pointer's row on its own lane is picked up; when a time cursor is in reach too, the nearer wins (a
+  tie goes to the time cursor). `dragMove(dx, dy)`: the level moves `dy` points 1:1 and stops at the
+  axis' ends. Over a pad, the pointer's volts stop at the axis' end.
+- The renderer draws each Y cursor on its channel's lane (only lanes with an axis): a dashed line in
+  the `cursor` token and a flag at the right edge (`Y1 1.25 V`, background-token text), clipped and
+  scrolled with the lane. A level outside the axis is not drawn.
+- Waveform context menu: "Add X Cursor" (was "Add Cursor Here"), "Add Y Cursor" only over an analog or
+  oscilloscope lane with an axis (at the pointer's volts), "Remove X Cursor" / "Remove Y Cursor" when one
+  is under the pointer. A Y cursor added or picked up becomes the active cursor; Delete (and Backspace)
+  removes the active cursor, time or voltage (`activeCursor` / `activeYCursor` in `cursors.ts`, at most
+  one set).
+- Measure panel, shown while an analog or oscilloscope channel is on: a "Y cursors" section (add at
+  0 V, or the middle of the range when 0 V is outside it; clear), one row per cursor (`Y1`, channel
+  name, a typed level field that takes `1.25`, `250 mV`, `-0.5 V`, a bare number in the unit shown,
+  kept inside the channel's range; remove), "Voltage distance" rows (ΔV of each cursor and the next
+  higher one on the same channel), and a "Cursor pair" card: ΔV of the pair `yPair` picks (the active
+  Y cursor and the next one up, else the first channel with two) with Δt and 1/Δt of the time cursor
+  pair `cursorRegion` picks, "—" for a missing half. Same in oscilloscope and analog (DAQ) mode.
+- The status readout adds `ΔV 1.25 V` while a Y pair exists.
+#### PXTOOL UI | Redesign | Reason
+| PXTOOL UI | Redesign | Reason |
+| --- | --- | --- |
+| "Add Y-cursor" adds a time cursor, "Add X-cursor" a voltage pair (`viewport.cpp`, `xcursor.cpp`) | X = time, Y = voltage, in the menu and the panel | The axis a line measures names it; PXTOOL's names are swapped against that |
+| An X-cursor is a pair of levels with a per-channel ladder of labels beside the trace, dragged by its handles | Single Y cursors per channel with a flag at the lane's right edge; ΔV between neighbours in the Measure panel | One line is one value, like the time cursors; the numbers sit in one place instead of over the trace |
+| Voltage read-outs only in DSO mode | The same rows and pair card in oscilloscope and analog (DAQ) mode | Both modes have volts per division |
+| Δt and frequency of a cursor pair and ΔV live in separate places | One "Cursor pair" card with ΔV, Δt and 1/Δt | The X/Y pair is read together |
+#### Parity
+| Row | State |
+| --- | --- |
+| 46 Context menu Add X / Add Y cursor | Done: Add X Cursor, Add Y Cursor over analog/DSO lanes, Remove X / Y Cursor |
+| 60 Y cursors (voltage), X/Y pairs | Done in Rust (not pxcore's `XCursor`); single cursors, pair read-out in the panel |
+| 117 X/Y cursors with voltage and frequency | Done: ΔV, Δt, 1/Δt card |
+| 125 Cursor measurement X and Y | Done for DSO and analog (DAQ) mode |
+#### Open points
+- Y cursors are not saved with a session file (PXTOOL does not save its X-cursors either).
+- A Y cursor keeps its volts when the channel's volts per division or offset change; it may then
+  leave the axis and is not drawn until it is back in range (the panel still lists it).
+- The math lane has no value axis, so it takes no Y cursors.
+- Hardware: true oscilloscope vertical values need a scope; the demo DSO and the demo data logger
+  are the headless stand-ins (`YCursors.test.tsx`, `ext/pxstudio-core/tests/ycursor.rs`).
+
+### Waveform
+
+### Y cursors in the context menu (FEAT-002 item 3, parity row 46)
+#### Motion inventory
+None. The context menu is the platform's; the cursors it adds appear without a transition.
+#### Behaviour
+- The menu reads the hit test at the pointer (`Waveform.tsx` passes `x`, `y` and the analog lanes
+  with a value axis, scrolled): "Add X Cursor" always; "Add Y Cursor" only over an analog or
+  oscilloscope lane with an axis, at the pointer's volts; "Remove X Cursor" / "Remove Y Cursor" when
+  one is within 5 points; then Clear Measure Point, Zoom to Selection, Zoom to Fit as before.
+- A drag picks up a Y cursor near the pointer's row (`onYCursorPick`, the active cursor for
+  Delete) or else the time cursor near its column; see `src/features/measure/NOTES.md`.
+#### PXTOOL UI | Redesign | Reason
+| PXTOOL UI | Redesign | Reason |
+| --- | --- | --- |
+| "Add Y-cursor" (time) and "Add X-cursor" (voltage) everywhere on the view | "Add X Cursor" (time) everywhere, "Add Y Cursor" (voltage) only over a lane with volts | Names follow the axis; a voltage cursor is offered only where a voltage exists |
+#### Parity
+| Row | State |
+| --- | --- |
+| 46 Context menu Add X / Add Y cursor | Done |
+#### Tests
+`src/features/measure/YCursors.test.tsx` (menu items over DSO, analog and logic lanes, Delete,
+drag), `src/i18n/Panels.test.tsx` (Chinese labels).
+
+### Log options
+
+### Log options (FEAT-003 item 4, parity row 133)
+#### Decision: Log panel, not Settings
+The options sit in a popover on the Log panel's toolbar ("Log options"). They act on the log the
+panel shows (what is written, where the file is, clearing and opening it), and PXTOOL keeps them
+in its log bar (`logobar.cpp`). Settings keeps no copy: one place, and the user finds them where
+the log is. The Help-menu command `app.logOptions` ("Log") shows the panel.
+#### Motion inventory
+Only the popover's open and close (the nsh-shadcn Popover default). The file size is a number and
+is not animated (tabular numerals). The Select and the checkboxes change at once.
+#### Behaviour
+- Level 0 to 5 (none, error, warning, info, debug, detail) is the core's xlog level: what the core
+  records. It applies to the log file; the panel's own filter (error, warning, info) keeps filtering
+  the messages the core sends the app.
+- "Save log to file" attaches the file receiver (`dsv_log_enalbe_logfile`); off detaches it and keeps
+  the file. "Add to the existing file" is PXTOOL's append mode and applies when saving starts (off
+  starts the file empty). Changing it while saving takes effect the next time saving starts.
+- "Clear file" empties the file while it is written (`dsv_clear_log_file` resets it) and deletes it
+  otherwise. "Open file" opens it with the system's program (`open`, `explorer`, `xdg-open`), from
+  Rust: nsh's `openUrl` refuses `file:` URLs. Both are disabled until the file exists.
+- The panel's own Clear still empties the panel's list only.
+- The settings are kept in Storage (`pxstudio.log.file.v1`) and applied again when the log starts;
+  the core keeps no state across runs. Bad saved data is ignored.
+- The core had no log context in PXStudio (`dsv_log` was never made, so nothing was logged). The
+  bridge now makes it at startup without the console receiver (the app has no console), so the file
+  is the only place it writes.
+- File path: PXTOOL's (`<app data>/PXTOOL.log`). `PXSTUDIO_LOG_FILE` overrides it (the tests use it).
+#### PXTOOL UI | Redesign | Reason
+| PXTOOL UI | Redesign | Reason |
+| --- | --- | --- |
+| A log bar with a level combo, save and append check boxes and Open and Clear buttons | One "Log options" popover on the panel's toolbar, the controls named, the file's path and size shown | The bar is a second strip; the options belong with the panel and the file's state is useful beside them |
+| Level combo: 0 to 5 as numbers | Named levels (None, Error, Warning, Info, Debug, Detail) | Numbers say nothing |
+#### Parity
+| Row | State |
+| --- | --- |
+| 133 Log options: level 0-5, save to file, append, open, clear | Done: popover on the Log panel; level, save, append, open, clear. Open launches a program, so it is covered by the disabled and enabled state only |
+#### Open points
+- The panel lists the messages the core sends the app (error, warning, info). Debug and detail lines
+  go to the file only; showing them in the panel needs the core to deliver them (`dsv_take_ui_logs`
+  is not drained by the bridge). Not done.
+- `xlog_remove_receiver_by_index` does not close the file it detaches; the handle stays open until
+  exit. Harmless; it is in `core/common/log/xlog.c`.
+#### Tests
+- `ext/pxstudio-core/tests/log.rs`: real file in a temp folder (defaults, bad levels, write, level,
+  append against empty, clear while written and not).
+- `core/pxcore/test/test_log.cpp`: the same on pv/log.cpp (ctest `pxcore_unit`).
+- `Log.test.tsx`: the popover shows the core's state, saving creates the file and a level change
+  grows it, Clear file empties it, settings are saved and applied at startup, bad saved data, Chinese.
+#### Needs hardware
+None. Pressing Open file launches the system's program; not pressed in tests.
+
+### Display options
+
+### Display options (FEAT-003 item 5, parity rows 45, 118, 129)
+PXTOOL's Display options dialog (`applicationpardlg.cpp`) has these options for the logic view. Each
+was read against its use in PXTOOL and against PXStudio's design.
+| PXTOOL option | State | Why |
+| --- | --- | --- |
+| Quick scroll (`quickScroll`, a fast drag released keeps the view moving) | Dropped | DESIGN.md (waveform motion inventory): "Drag pan, cursor drag: none: follows the pointer, no inertia on release". The option names that inertia, so there is nothing for it to switch |
+| Auto scroll latest (`autoScrollLatestData`) | Kept: Settings > General > Display "Follow the newest data" | While a loop or stream capture runs in logic mode, the core scrolls the view so the newest data is at the right edge (`ViewState::scroll_to_logic_last_data`, on the 30 Hz real-time refresh). Off leaves the view where it is |
+| Used abort data (`swapBackBufferAlways`) | Kept: "Keep an aborted repeat capture" | In Repeat mode, stopping while a later capture runs normally drops that capture and keeps the last complete one; on, the running capture's data is shown. This is the core's own code path (`sigsession.cpp`), which now reads a defined value |
+| Trig pos in middle (`trigPosDisplayInMid`) | Kept: "Trigger in the middle" | When the trigger arrives (`ViewState::set_trig_index`), the view centres on it |
+| Profile in bar (`displayProfileInBar`) | Dropped | PXStudio has no such bar; the device and configuration live in the title bar and the Session menu. Row 129's fifth option, which the row's own note leaves out ("bridge for the first four") |
+| Font size, warn on multiple triggers, translate decoder dialog | Not display options of the core; font size is the shell's density, the others are other rows | Out of this item |
+#### Motion inventory
+None. Three switches that change at once; the dialog's own open and close are nsh-shadcn's.
+#### Behaviour
+- Defaults are PXTOOL's: follow on, trigger in the middle on, aborted data off. The core had never
+  loaded PXTOOL's settings, so `AppConfig::Instance().appOptions` was uninitialised memory; the
+  bridge now sets all of it at startup (`init_app_options`).
+- The values live in the core (`App.displayOptions()`, `App.setDisplayOptions()`); the dialog reads
+  them back after a change. The three are kept in Storage (`pxstudio.display.v1`) and applied again
+  when the settings controller starts (at launch, with the commands).
+#### PXTOOL UI | Redesign | Reason
+| PXTOOL UI | Redesign | Reason |
+| --- | --- | --- |
+| A "Display options" dialog of its own, grouped Logic and Scope, with a restart note | A "Display" group on Settings > General, a switch and a line of help per option; a change applies and is saved at once | One Settings dialog; no OK/Cancel; each option says what it does |
+| Terse labels ("Used abort data", "Auto scoll latest") | Labels that say the effect | The names meant nothing without the manual |
+#### Parity
+| Row | State |
+| --- | --- |
+| 45 Quick scroll, auto scroll latest data, used abort data | Auto scroll and used abort data done; quick scroll dropped (no inertia by design) |
+| 118 Trig pos in middle | Done |
+| 129 Display options dialog | Done for the first four as the row says: three kept, quick scroll dropped; profile in bar dropped |
+#### Open points
+- The trigger centring and the aborted-data option cannot be seen on the demo device in a Rust test:
+  the demo gives no trigger sample and its repeat captures finish in milliseconds, so a stop never
+  lands inside one. Centring is covered by `pxcore_session` (ctest) on `ViewState::set_trig_index`;
+  the flag's round trip by `tests/display.rs`.
+#### Tests
+- `tests/display.rs`: defaults, round trip, auto scroll on and off against a loop capture on the demo.
+- `core/pxcore/test/test_session_headless.cpp`: trigger centring on and off.
+- `Settings.test.tsx`: the switches show the core's values, send each change and save it, saved
+  values apply at start, bad saved data, Chinese names.
+#### Needs hardware
+- Aborted repeat capture with real data (a slow device so a stop lands inside a capture).
+- Auto scroll on a stream-mode device (the demo's loop mode stands in for it).
+- Trigger centring from a real trigger event.
+
+### Per-format export options
+
+### Per-format export options (FEAT-003 item 6, parity row 96)
+#### Verified: already done
+Row 96 ("needs core, none") is stale. The path was in the code before this item:
+`bridge.cpp format_options` reads `sr_output_options_get` for each output module, `ExportFormat.options`
+lists them (id, name, description, kind bool/number/choice/text, defaults, choices), `ExportOptions.options`
+carries the user's values back and the bridge applies them (`sr_output_new` options), refusing an
+unknown id, a value of the wrong kind, a fraction for a number that takes whole numbers, no value and
+two values (`ext/pxstudio-core/tests/export.rs`). The dialog shows them in `ExportOptionsFields.tsx`
+(`files:format-options`, one control per option, `files:option:<id>`); values equal to the default are
+not sent.
+Formats with options on the demo build: ascii (width, charset), bits and hex (width), wav (scale),
+analog (digits, a choice). No libsigrok format has a bool option today; the control exists and is
+covered by the pure tests.
+#### What this item added
+- The option names and sentences come from libsigrok in English only. The options the formats have
+  today (width, charset, scale, digits and the two digits choices) are translated
+  (`optionName`, `optionHelp`, `choiceTitle` in `exportChoices.ts`; keys `files.opt*`); another option
+  keeps the core's words.
+- Tests: `exportChoices.test.tsx` (bool, choice, option of another format, translated names with the
+  fallback); `Files.test.tsx` (each format with options shows its own and the others none; a text
+  option is typed, kept, put back to default and sent; a number the core refuses fails the export
+  with "Could not export" and writes nothing; a choice option in analog mode lists the core's
+  choices and sends the pick; Chinese labels and help).
+- The files test fixture now loads the saved language, as the shell does at launch.
+#### Motion inventory
+None added. The option controls change at once.
+#### PXTOOL UI | Redesign | Reason
+| PXTOOL UI | Redesign | Reason |
+| --- | --- | --- |
+| A separate input/output options dialog (`inputoutputoptionsdlg`) opened from the export dialog | The options are fields in the Export dialog itself, under the format, shown only for a format that has them | One dialog, no second step; the format's choice and its options sit together |
+#### Parity
+| Row | State |
+| --- | --- |
+| 96 Per-format options (`sr_output_options_get`) | Done (stale in the matrix): list, edit and send per format; labels translated |
+#### Open points
+- The dialog refuses nothing itself: a fraction in a whole-number option is sent and the core's
+  error shows on the task card. A min/step per option would need the core to say so; libsigrok
+  gives none.
+- A bool option has no dialog-level test: no format in libsigrok has one.
+#### Needs hardware
+None.
+
 ## Parity decisions (P5)
 
 The full PXTOOL → PXStudio parity matrix (147 rows, behaviour differences B1–B11, gap classes and a suggested order) is `docs/parity-matrix.md`, rebuilt from both code bases at 5a9aa64. Decisions taken with the user on its behaviour differences:
