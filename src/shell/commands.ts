@@ -16,6 +16,7 @@ import type { Appearance } from "../store/prefs";
 import { addAtCentre, cursorRegion, hasActiveCursor, jumpToStart, jumpToTrigger, navCursor, page, removeActive, zoomRegion } from "../features/measure/cursors";
 import { hasTrigger, setTimeOrigin, timeOriginOf } from "../features/measure/state";
 import { listenForLaunch } from "./launch";
+import { startSelfTest } from "./selftest";
 import { sidebarSpecs } from "./panels";
 /** The addresses PXTOOL's Help menu opens (logobar.cpp); the Manual and Update pages follow the language. */
 export const helpLinks = {
@@ -126,6 +127,7 @@ export function createCommands(core: Core, shell: ShellActions): Record<string, 
   const about = aboutOf(core);
   // The file named on the command line of this launch, and of later ones.
   listenForLaunch(files);
+  startSelfTest();
   // The oscilloscope channel whose V/div dial the keys drive (PXTOOL's active dial).
   const dial = signal<number | null>(null);
   const dialConfig = () => {

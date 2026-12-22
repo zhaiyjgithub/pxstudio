@@ -4,6 +4,10 @@
   "version": "1.0.0",
   "build": 1,
   "singleInstance": true,
+  "icon": "assets/icon.png",
+  "fileTypes": [
+    { "name": "PXStudio capture", "extensions": ["dsl"] }
+  ],
   "dependencies": {
     "pxstudio-core": {
       "path": "ext/pxstudio-core"
