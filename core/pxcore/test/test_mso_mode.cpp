@@ -17,6 +17,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <string>
 #include <boost/test/unit_test.hpp>
 
 #include "../pv/sigsession.h"
@@ -41,13 +42,13 @@ BOOST_AUTO_TEST_CASE(mso_accepts_logic_and_analog_only)
 
 BOOST_AUTO_TEST_CASE(mso_selector_name_is_available)
 {
-    BOOST_CHECK_EQUAL(pv::view::DevMode::display_name_for_mode(MSO).toStdString(),
+    BOOST_CHECK_EQUAL(pv::view::DevMode::display_name_for_mode(MSO),
                       std::string("Mixed Signal Oscilloscope"));
 }
 
 BOOST_AUTO_TEST_CASE(mso_button_label_is_compact)
 {
-    BOOST_CHECK_EQUAL(pv::view::DevMode::button_label_for_mode(MSO).toStdString(),
+    BOOST_CHECK_EQUAL(pv::view::DevMode::button_label_for_mode(MSO),
                       std::string("Mixed Signal"));
 }
 

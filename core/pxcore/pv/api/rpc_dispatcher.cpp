@@ -1,20 +1,26 @@
+#include <string>
+#include <vector>
+#include <map>
+#include <cstdint>
 #include "rpc_dispatcher.h"
-#include <QFile>
-#include <QDir>
-#include <QCoreApplication>
+#include "../util/eventloop.h"
+#include <cstring>
+#include <fstream>
+#include "../util/paths.h"
+#include "../util/strutil.h"
 
 namespace pv::api {
 
 // Debug log helper - writes to temp file since GUI app stderr is unreliable
 static void mcp_dbg_log(const char* msg) {
-    static QFile dbg_file;
-    if (!dbg_file.isOpen()) {
-        dbg_file.setFileName(QDir::tempPath() + "/pxtool_mcp_debug.log");
-        (void)dbg_file.open(QIODevice::WriteOnly | QIODevice::Append);
+        static std::ofstream dbg_file;
+    if (!dbg_file.is_open()) {
+        dbg_file.open(util::path_from_utf8(util::temp_dir() + "/pxtool_mcp_debug.log"),
+                      std::ios::binary | std::ios::app);
     }
-    if (dbg_file.isOpen()) {
-        dbg_file.write(msg);
-        dbg_file.write("\n");
+    if (dbg_file.is_open()) {
+        dbg_file.write(msg, static_cast<std::streamsize>(std::strlen(msg)));
+        dbg_file.write("\n", 1);
         dbg_file.flush();
     }
 }
@@ -818,7 +824,7 @@ JsonRpcResponse RpcDispatcher::on_start_capture(int id, const json& params) {
     if (!session && params.contains("deviceId")) {
         std::string device_id = params.value("deviceId", "");
         if (!device_id.empty()) {
-            mcp_dbg_log(QString("on_start_capture: creating session for device %1").arg(QString::fromStdString(device_id)).toUtf8().constData());
+            mcp_dbg_log(pv::util::arg("on_start_capture: creating session for device %1", std::string(device_id)).c_str());
             auto r = app_svc_->create_session(device_id, "");
             if (!r.ok())
                 return error_resp(id, static_cast<int>(r.error().code),
@@ -830,8 +836,8 @@ JsonRpcResponse RpcDispatcher::on_start_capture(int id, const json& params) {
             // it triggered DSV_MSG_CURRENT_DEVICE_CHANGED which causes massive UI rebuilds.
             // We must let the UI process all pending events before continuing, otherwise
             // configure_and_start() will conflict with the ongoing UI rebuild.
-            QCoreApplication::processEvents();
-            QCoreApplication::processEvents(); // Second pass for cascading events
+            pv::util::process_events();
+            pv::util::process_events(); // Second pass for cascading events
         }
     }
 
@@ -1041,8 +1047,8 @@ JsonRpcResponse RpcDispatcher::on_add_analyzer(int id, const json& params) {
             }
             session = app_svc_->get_active_session();
             mcp_dbg_log("on_add_analyzer: session created, processing events");
-            QCoreApplication::processEvents();
-            QCoreApplication::processEvents();
+            pv::util::process_events();
+            pv::util::process_events();
         }
     }
 
@@ -1111,7 +1117,7 @@ JsonRpcResponse RpcDispatcher::on_add_analyzer(int id, const json& params) {
     if (params.contains("stackOnAnalyzerId"))
         stack_on_id = params["stackOnAnalyzerId"].get<std::string>();
 
-    mcp_dbg_log(QString("on_add_analyzer: calling add_decoder(%1)").arg(QString::fromStdString(decoder_id)).toUtf8().constData());
+    mcp_dbg_log(pv::util::arg("on_add_analyzer: calling add_decoder(%1)", std::string(decoder_id)).c_str());
     auto r = session->add_decoder(decoder_id, options, channel_map, label, false, stack_on_id);
     mcp_dbg_log("on_add_analyzer: add_decoder returned");
     return wrap_result(id, r);

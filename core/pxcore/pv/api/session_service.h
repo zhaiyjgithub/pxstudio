@@ -20,9 +20,11 @@
 
 #pragma once
 
+#include <string>
+#include <map>
+#include <cstdint>
 #include "isession_service.h"
-#include <QtGlobal>
-#include <QString>
+#include <cstdint>
 #include "../interface/icallbacks.h"
 
 #include <mutex>

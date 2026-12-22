@@ -20,13 +20,18 @@
  */
 
 #include "appconfig.h"
-#include <QCoreApplication>
-#include <QSettings>
-#include <QLocale>
-#include <QDir> 
+#include "../util/value.h"
 #include <assert.h>
-#include <QStandardPaths>
+#include <cstdlib>
+#include <filesystem>
 #include "../log.h"
+#include "../util/paths.h"
+#include "../util/settings.h"
+#include "../util/strutil.h"
+
+using pv::util::Settings;
+using pv::util::Value;
+
   
 #define MAX_PROTOCOL_FORMAT_LIST 15
 
@@ -37,80 +42,107 @@ StringPair::StringPair(const std::string &key, const std::string &value)
 }
 
 //------------function
-static QString FormatArrayToString(std::vector<StringPair> &protocolFormats)
+static std::string FormatArrayToString(std::vector<StringPair> &protocolFormats)
 {
-    QString str;
-
+    std::string str;
     for (StringPair &o : protocolFormats){
-         if (!str.isEmpty()){
+         if (!str.empty()){
              str += ";";
-         } 
-         str += o.m_key.c_str();
+         }
+         str += o.m_key;
          str += "=";
-         str += o.m_value.c_str(); 
+         str += o.m_value;
     }
-
     return str;
 }
 
-static void StringToFormatArray(const QString &str, std::vector<StringPair> &protocolFormats)
+static void StringToFormatArray(const std::string &str, std::vector<StringPair> &protocolFormats)
 {
-    QStringList arr = str.split(";");
-    for (int i=0; i<arr.size(); i++){
-        QString line = arr[i];
-        if (!line.isEmpty()){
-            QStringList vs = line.split("=");
+    std::vector<std::string> arr = pv::util::split(str, ";");
+    for (size_t i=0; i<arr.size(); i++){
+        const std::string &line = arr[i];
+        if (!line.empty()){
+            std::vector<std::string> vs = pv::util::split(line, "=");
             if (vs.size() == 2){
-                protocolFormats.push_back(StringPair(vs[0].toStdString(), vs[1].toStdString()));
+                protocolFormats.push_back(StringPair(vs[0], vs[1]));
             }
         }
     }
 }
 
+// A QByteArray setting is kept as lower case hex text in the settings file.
+static std::string BytesToHex(const std::string &bytes)
+{
+    std::string out;
+    for (unsigned char b : bytes){
+        out += pv::util::uint_to_string(b, 16, 2, '0');
+    }
+    return out;
+}
+
+static std::string HexToBytes(const std::string &hex)
+{
+    std::string out;
+    for (size_t i = 0; i + 1 < hex.size(); i += 2){
+        uint64_t v = 0;
+        if (!pv::util::to_uint64(hex.substr(i, 2), v, 16)){
+            return std::string();
+        }
+        out += (char)v;
+    }
+    return out;
+}
+
+// The locale name of the environment ("zh_TW.UTF-8", "en_US"), what QLocale() read.
+static std::string SystemLocaleName()
+{
+    const char *names[] = {"LC_ALL", "LC_MESSAGES", "LANG"};
+    for (const char *n : names){
+        const char *v = std::getenv(n);
+        if (v && *v){
+            return v;
+        }
+    }
+    return "";
+}
+
 //----------------read write field
-static void getFiled(const char *key, QSettings &st, QString &f, const char *dv)
+static void getFiled(const char *key, Settings &st, std::string &f, const char *dv)
 {
-    f = st.value(key, dv).toString();
+    f = st.value(key, Value(dv)).to_string();
 }
-
-static void setFiled(const char *key, QSettings &st, QString f)
+static void setFiled(const char *key, Settings &st, const std::string &f)
 {
-    st.setValue(key, f);
+    st.set_value(key, Value(f));
 }
-
-static void getFiled(const char *key, QSettings &st, int &f, int dv)
+static void getFiled(const char *key, Settings &st, int &f, int dv)
 {
-    f = st.value(key, dv).toInt();
+    f = (int)st.value(key, Value((int32_t)dv)).to_int64();
 }
-
-static void setFiled(const char *key, QSettings &st, int f)
+static void setFiled(const char *key, Settings &st, int f)
 {
-    st.setValue(key, f);
+    st.set_value(key, Value((int32_t)f));
 }
-
-static void getFiled(const char *key, QSettings &st, bool &f, bool dv)
+static void getFiled(const char *key, Settings &st, bool &f, bool dv)
 {
-    f = st.value(key, dv).toBool();
+    f = st.value(key, Value(dv)).to_bool();
 }
-
-static void setFiled(const char *key, QSettings &st, bool f){
-    st.setValue(key, f);
+static void setFiled(const char *key, Settings &st, bool f){
+    st.set_value(key, Value(f));
 }
-
-static void getFiled(const char *key, QSettings &st, float &f, float dv)
+static void getFiled(const char *key, Settings &st, float &f, float dv)
 {
-    f = st.value(key, dv).toInt();
+    f = (float)st.value(key, Value((double)dv)).to_int64();
 }
-
-static void setFiled(const char *key, QSettings &st, float f)
+static void setFiled(const char *key, Settings &st, float f)
 {
-    st.setValue(key, f);
+    st.set_value(key, Value((double)f));
 }
 
 ///------ app
-static void _loadApp(AppOptions &o, QSettings &st)
+static void _loadApp(AppOptions &o, Settings &st)
 {
-    st.beginGroup("Application"); 
+    st.begin_group("Application"); 
     getFiled("quickScroll", st, o.quickScroll, true);
     getFiled("warnofMultiTrig", st, o.warnofMultiTrig, true);
     getFiled("originalData", st, o.originalData, false);
@@ -129,7 +161,7 @@ static void _loadApp(AppOptions &o, QSettings &st)
 
     o.warnofMultiTrig = true;
 
-    QString fmt;
+    std::string fmt;
     getFiled("protocalFormats", st, fmt, "");
     if (fmt != ""){
         StringToFormatArray(fmt, o.m_protocolFormats);
@@ -151,17 +183,17 @@ static void _loadApp(AppOptions &o, QSettings &st)
         o.fontSize = AppConfig::GetDefaultFontSize();
     }
 
-#ifdef Q_OS_MACOS
+#ifdef __APPLE__
     if (o.fontSize == 9.0f)
         o.fontSize = AppConfig::GetDefaultFontSize();
 #endif
    
-    st.endGroup();
+    st.end_group();
 }
 
-static void _saveApp(AppOptions &o, QSettings &st)
+static void _saveApp(AppOptions &o, Settings &st)
 {
-    st.beginGroup("Application");
+    st.begin_group("Application");
     setFiled("quickScroll", st, o.quickScroll);
     setFiled("warnofMultiTrig", st, o.warnofMultiTrig);
     setFiled("originalData", st, o.originalData);
@@ -178,36 +210,36 @@ static void _saveApp(AppOptions &o, QSettings &st)
     setFiled("signalHeightMultiple", st, o.signalHeightMultiple);
     setFiled("version", st, APP_CONFIG_VERSION);
 
-    QString fmt =  FormatArrayToString(o.m_protocolFormats);
+    std::string fmt =  FormatArrayToString(o.m_protocolFormats);
     setFiled("protocalFormats", st, fmt);
-    st.endGroup();  
+    st.end_group();  
 }
 
 //-----frame
 
-static void _loadDockOptions(DockOptions &o, QSettings &st, const char *group)
+static void _loadDockOptions(DockOptions &o, Settings &st, const char *group)
 {
-    st.beginGroup(group);
+    st.begin_group(group);
     getFiled("decodeDoc", st, o.decodeDock, false);
     getFiled("triggerDoc", st, o.triggerDock, false);
     getFiled("measureDoc", st, o.measureDock, false);
     getFiled("searchDoc", st, o.searchDock, false);
-    st.endGroup();
+    st.end_group();
 }
 
-static void _saveDockOptions(DockOptions &o, QSettings &st, const char *group)
+static void _saveDockOptions(DockOptions &o, Settings &st, const char *group)
 {
-    st.beginGroup(group);
+    st.begin_group(group);
     setFiled("decodeDoc", st, o.decodeDock);
     setFiled("triggerDoc", st, o.triggerDock);
     setFiled("measureDoc", st, o.measureDock);
     setFiled("searchDoc", st, o.searchDock);
-    st.endGroup();
+    st.end_group();
 }
 
-static void _loadFrame(FrameOptions &o, QSettings &st)
+static void _loadFrame(FrameOptions &o, Settings &st)
 {
-    st.beginGroup("MainFrame"); 
+    st.begin_group("MainFrame"); 
     getFiled("style", st, o.style, THEME_STYLE_DARK);
     getFiled("language", st, o.language, -1);
     getFiled("isMax", st, o.isMax, false);  
@@ -225,19 +257,18 @@ static void _loadFrame(FrameOptions &o, QSettings &st)
     _loadDockOptions(o._analogDock, st, "ANALOG_DOCK");
     _loadDockOptions(o._dsoDock, st, "DSO_DOCK");
 
-    o.windowState = st.value("windowState", QByteArray()).toByteArray();
-    st.endGroup();
+    o.windowState = HexToBytes(st.value("windowState", Value("")).to_string());
+    st.end_group();
 
     if (o.language == -1 || (o.language != LAN_CN && o.language != LAN_TW && o.language != LAN_EN)){
         //get local language
-        QLocale locale;
-
-        if (locale.language() == QLocale::Chinese){
+                std::string locale = SystemLocaleName();
+        if (locale.compare(0, 2, "zh") == 0){
             // Use script/country to distinguish Simplified and Traditional Chinese.
-            if (locale.script() == QLocale::TraditionalChineseScript ||
-                locale.country() == QLocale::Taiwan ||
-                locale.country() == QLocale::HongKong ||
-                locale.country() == QLocale::Macau){
+            if (locale.find("Hant") != std::string::npos ||
+                locale.find("_TW") != std::string::npos ||
+                locale.find("_HK") != std::string::npos ||
+                locale.find("_MO") != std::string::npos){
                 o.language = LAN_TW;
             }
             else{
@@ -250,9 +281,9 @@ static void _loadFrame(FrameOptions &o, QSettings &st)
     }
 }
 
-static void _saveFrame(FrameOptions &o, QSettings &st)
+static void _saveFrame(FrameOptions &o, Settings &st)
 {
-    st.beginGroup("MainFrame");
+    st.begin_group("MainFrame");
     setFiled("style", st, o.style);
     setFiled("language", st, o.language);
     setFiled("isMax", st, o.isMax);  
@@ -266,19 +297,19 @@ static void _saveFrame(FrameOptions &o, QSettings &st)
     setFiled("oy", st, o.oy);
     setFiled("displayName", st, o.displayName);
 
-    st.setValue("windowState", o.windowState); 
+    st.set_value("windowState", Value(BytesToHex(o.windowState))); 
 
     _saveDockOptions(o._logicDock, st, "LOGIC_DOCK");
     _saveDockOptions(o._analogDock, st, "ANALOG_DOCK");
     _saveDockOptions(o._dsoDock, st, "DSO_DOCK");
     
-    st.endGroup();
+    st.end_group();
 }
 
 //------history
-static void _loadHistory(UserHistory &o, QSettings &st)
+static void _loadHistory(UserHistory &o, Settings &st)
 {
-    st.beginGroup("UserHistory");
+    st.begin_group("UserHistory");
     getFiled("exportDir", st, o.exportDir, ""); 
     getFiled("saveDir", st, o.saveDir, ""); 
     getFiled("showDocuments", st, o.showDocuments, true);
@@ -287,12 +318,12 @@ static void _loadHistory(UserHistory &o, QSettings &st)
     getFiled("openDir", st, o.openDir, ""); 
     getFiled("protocolExportPath", st, o.protocolExportPath, ""); 
     getFiled("exportFormat", st, o.exportFormat, ""); 
-    st.endGroup();
+    st.end_group();
 }
  
-static void _saveHistory(UserHistory &o, QSettings &st)
+static void _saveHistory(UserHistory &o, Settings &st)
 {
-    st.beginGroup("UserHistory");
+    st.begin_group("UserHistory");
     setFiled("exportDir", st, o.exportDir); 
     setFiled("saveDir", st, o.saveDir); 
     setFiled("showDocuments", st, o.showDocuments); 
@@ -301,14 +332,14 @@ static void _saveHistory(UserHistory &o, QSettings &st)
     setFiled("openDir", st, o.openDir); 
     setFiled("protocolExportPath", st, o.protocolExportPath);
     setFiled("exportFormat", st, o.exportFormat); 
-    st.endGroup();
+    st.end_group();
 }
 
 /*
 //------font
-static void _loadFont(FontOptions &o, QSettings &st)
+static void _loadFont(FontOptions &o, Settings &st)
 {
-    st.beginGroup("FontSetting");
+    st.begin_group("FontSetting");
     getFiled("toolbarName", st, o.toolbar.name, "");
     getFiled("toolbarSize", st, o.toolbar.size, 9);
     getFiled("channelLabelName", st, o.channelLabel.name, "");
@@ -322,12 +353,12 @@ static void _loadFont(FontOptions &o, QSettings &st)
     getFiled("otherName", st, o.other.name, "");
     getFiled("otherSize", st, o.other.size, 9);
 
-    st.endGroup();
+    st.end_group();
 }
 
-static void _saveFont(FontOptions &o, QSettings &st)
+static void _saveFont(FontOptions &o, Settings &st)
 {
-    st.beginGroup("FontSetting");
+    st.begin_group("FontSetting");
     setFiled("toolbarName", st, o.toolbar.name);
     setFiled("toolbarSize", st, o.toolbar.size);
     setFiled("channelLabelName", st, o.channelLabel.name);
@@ -341,14 +372,14 @@ static void _saveFont(FontOptions &o, QSettings &st)
     setFiled("otherName", st, o.other.name);
     setFiled("otherSize", st, o.other.size);
 
-    st.endGroup();
+    st.end_group();
 }
 */
 
 //------shortcuts
-static void _loadShortcuts(ShortcutOptions &o, QSettings &st)
+static void _loadShortcuts(ShortcutOptions &o, Settings &st)
 {
-    st.beginGroup("Shortcuts");
+    st.begin_group("Shortcuts");
     getFiled("startCollecting",   st, o.startCollecting,   "F1");
     getFiled("stopCollecting",    st, o.stopCollecting,    "F2");
     getFiled("switchVernierUp",   st, o.switchVernierUp,   "F3");
@@ -369,12 +400,12 @@ static void _loadShortcuts(ShortcutOptions &o, QSettings &st)
     getFiled("labelMeasurement",  st, o.labelMeasurement,  "Ctrl+3");
     getFiled("dataSearch",        st, o.dataSearch,        "Ctrl+F");
     getFiled("closeSession",      st, o.closeSession,      "Ctrl+W");
-    st.endGroup();
+    st.end_group();
 }
 
-static void _saveShortcuts(ShortcutOptions &o, QSettings &st)
+static void _saveShortcuts(ShortcutOptions &o, Settings &st)
 {
-    st.beginGroup("Shortcuts");
+    st.begin_group("Shortcuts");
     setFiled("startCollecting",   st, o.startCollecting);
     setFiled("stopCollecting",    st, o.stopCollecting);
     setFiled("switchVernierUp",   st, o.switchVernierUp);
@@ -395,7 +426,7 @@ static void _saveShortcuts(ShortcutOptions &o, QSettings &st)
     setFiled("labelMeasurement",  st, o.labelMeasurement);
     setFiled("dataSearch",        st, o.dataSearch);
     setFiled("closeSession",      st, o.closeSession);
-    st.endGroup();
+    st.end_group();
 }
 
 //------------AppConfig
@@ -424,31 +455,31 @@ AppConfig::~AppConfig()
 
 void AppConfig::LoadAll()
 {
-    QSettings st(QCoreApplication::organizationName(), QCoreApplication::applicationName());
+    Settings st(Settings::default_path());
     _loadApp(appOptions, st);
     _loadHistory(userHistory, st);
     _loadFrame(frameOptions, st);
     _loadShortcuts(shortcutOptions, st);
 
-    //dsv_dbg("Config file path:\"%s\"", st.fileName().toUtf8().data());
+    //dsv_dbg("Config file path:\"%s\"", st.file_name().c_str());
 }
 
 void AppConfig::SaveApp()
 {
-    QSettings st(QCoreApplication::organizationName(), QCoreApplication::applicationName());
+    Settings st(Settings::default_path());
     _saveApp(appOptions, st);
     _saveShortcuts(shortcutOptions, st);
 }
 
 void AppConfig::SaveHistory()
 {
-    QSettings st(QCoreApplication::organizationName(), QCoreApplication::applicationName());
+    Settings st(Settings::default_path());
     _saveHistory(userHistory, st);
 }
 
 void AppConfig::SaveFrame()
 {
-    QSettings st(QCoreApplication::organizationName(), QCoreApplication::applicationName());
+    Settings st(Settings::default_path());
     _saveFrame(frameOptions, st);
 }
 
@@ -509,11 +540,11 @@ float AppConfig::GetDefaultFontSize()
     return 12.0f;
 }
 
-bool AppConfig::IsDarkTheme(const QString &style)
+bool AppConfig::IsDarkTheme(const std::string &style)
 {
     // Same classification as the PXTOOL ThemeManager: unknown ids fall
     // back to the dark theme.
-    const QString id = style.trimmed();
+    const std::string id = pv::util::trim(style);
     if (id == THEME_STYLE_LIGHT || id == THEME_STYLE_AYU || id == THEME_STYLE_LIGHT_CARDS)
         return false;
     return true;
@@ -526,120 +557,108 @@ bool AppConfig::IsDarkStyle()
 
 
 //-------------api
-QString GetAppDataDir()
+// QDir::cd: enters `name` below `dir` (".." goes up) when the result is a directory.
+static bool DirCd(std::string &dir, const char *name)
 {
-//applicationDirPath not end with '/'
-#ifdef Q_OS_LINUX
-    QDir dir(QCoreApplication::applicationDirPath());
-    if (dir.cd("..") && dir.cd("share") && dir.cd("PXTOOL"))
-    {
-         return dir.absolutePath();        
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::path p = (pv::util::path_from_utf8(dir) / name).lexically_normal();
+    if (!fs::is_directory(p, ec)){
+        return false;
     }
-    QDir dir1("/usr/local/share/PXTOOL");
-    if (dir1.exists()){
-        return dir1.absolutePath();
+    dir = pv::util::path_to_utf8(p);
+    while (dir.size() > 1 && (dir.back() == '/' || dir.back() == '\\')){
+        dir.pop_back();
     }
+    return true;
+}
 
+std::string GetAppDataDir()
+{
+//executable_dir not end with '/'
+#ifdef __linux__
+    std::string dir = pv::util::executable_dir();
+    if (DirCd(dir, "..") && DirCd(dir, "share") && DirCd(dir, "PXTOOL"))
+    {
+         return dir;
+    }
+    std::string dir1 = "/usr/local/share/PXTOOL";
+    if (pv::util::is_directory(dir1)){
+        return dir1;
+    }
     dsv_err("Data directory is not exists: ../share/PXTOOL");
-    assert(false);   
+    assert(false);
+    return "";
 #else
-
-#ifdef Q_OS_DARWIN
-    // QDir dir1(QCoreApplication::applicationDirPath());
-    // //"./res" is not exists
-    // if (dir1.cd("res") == false){
-    //     QDir dir(QCoreApplication::applicationDirPath());
-    //     // ../share/PXTOOL
-    //     if (dir.cd("..") && dir.cd("share") && dir.cd("PXTOOL"))
-    //     {
-    //         return dir.absolutePath();
-    //     }
-    // }
-
-    QDir dir1(QCoreApplication::applicationDirPath());
+#ifdef __APPLE__
+    std::string dir1 = pv::util::executable_dir();
     // "../Resources/share/PXTOOL"
-    if (dir1.cd("..") && dir1.cd("Resources") && dir1.cd("share") && dir1.cd("PXTOOL")){
-        return dir1.absolutePath();
+    if (DirCd(dir1, "..") && DirCd(dir1, "Resources") && DirCd(dir1, "share") && DirCd(dir1, "PXTOOL")){
+        return dir1;
     }
-
 #endif
-
     // The bin location
-    return QCoreApplication::applicationDirPath();
+    return pv::util::executable_dir();
 #endif
 }
 
-QString GetFirmwareDir()
+std::string GetFirmwareDir()
 {
-    QDir dir1 =  GetAppDataDir() + "/res";
+    std::string dir1 = GetAppDataDir() + "/res";
     // ./res
-    if (dir1.exists()){
-        return dir1.absolutePath();
+    if (pv::util::is_directory(dir1)){
+        return dir1;
     }
 
-    QDir dir(QCoreApplication::applicationDirPath());
+    std::string dir = pv::util::executable_dir();
     // ../share/PXTOOL/res
-    if (dir.cd("..") && dir.cd("share") && dir.cd("PXTOOL") && dir.cd("res"))
+    if (DirCd(dir, "..") && DirCd(dir, "share") && DirCd(dir, "PXTOOL") && DirCd(dir, "res"))
     {
-         return dir.absolutePath();
+         return dir;
     }
- 
-#ifdef Q_OS_DARWIN
+#ifdef __APPLE__
     // macOS bundle (../Resources/share/PXView/res)
-    if (dir.cd("..") && dir.cd("Resources") && dir.cd("share") && dir.cd("PXTOOL") && dir.cd("res"))
+    if (DirCd(dir, "..") && DirCd(dir, "Resources") && DirCd(dir, "share") && DirCd(dir, "PXTOOL") && DirCd(dir, "res"))
     {
-         return dir.absolutePath();
+         return dir;
     }
 #endif
-
-    dsv_err("%s%s", "Resource directory is not exists:", dir1.absolutePath().toUtf8().data());
-    return dir1.absolutePath();
+    dsv_err("%s%s", "Resource directory is not exists:", dir1.c_str());
+    return dir1;
 }
 
-QString GetUserDataDir()
+std::string GetUserDataDir()
 {
-    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    return pv::util::app_data_dir(pv::util::application_name());
 }
 
-QString GetDecodeScriptDir()
+std::string GetDecodeScriptDir()
 {
-    QString path = GetAppDataDir() + "/decoders";
-
-    QDir dir1;
+    std::string path = GetAppDataDir() + "/decoders";
     // ./decoders
-    if (dir1.exists(path))
+    if (pv::util::is_directory(path))
     {
          return path;
     }
-
-    // QDir dir(QCoreApplication::applicationDirPath());
-    // if (dir.cd("..") && dir.cd("share") && dir.cd("libsigrokdecode") && dir.cd("decoders"))
-    // {
-    //      return dir.absolutePath();        
-    // }
-
-#ifdef Q_OS_DARWIN
-    dir1.cd(QCoreApplication::applicationDirPath());
-    //if (dir1.cd("..") && dir1.cd("Resources") && dir1.cd("share") && dir1.cd("PXTOOL") &&
-    if (dir1.cd("..") && dir1.cd("Resources") && dir1.cd("share") &&
-        dir1.cd("libsigrokdecode") && dir1.cd("decoders"))
+#ifdef __APPLE__
+    std::string dir1 = pv::util::executable_dir();
+    if (DirCd(dir1, "..") && DirCd(dir1, "Resources") && DirCd(dir1, "share") &&
+        DirCd(dir1, "libsigrokdecode") && DirCd(dir1, "decoders"))
     {
-         return dir1.absolutePath();
+         return dir1;
     }
-
-#elif defined(Q_OS_UNIX)
-    QDir dir(QCoreApplication::applicationDirPath());
+#elif defined(__unix__)
+    std::string dir = pv::util::executable_dir();
     // ../share/PXView/libsigrokdecode/decoders
-    //if (dir.cd("..") && dir.cd("share")&& dir.cd("PXView")  && dir.cd("libsigrokdecode") && dir.cd("decoders"))
-    if (dir.cd("..") && dir.cd("share") && dir.cd("libsigrokdecode") && dir.cd("decoders"))
+    if (DirCd(dir, "..") && DirCd(dir, "share") && DirCd(dir, "libsigrokdecode") && DirCd(dir, "decoders"))
     {
-        return dir.absolutePath();        
+        return dir;
     }
 #endif
     return "";
 }
 
-QString GetProfileDir()
+std::string GetProfileDir()
 {
-    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    return pv::util::app_data_dir(pv::util::application_name());
 }

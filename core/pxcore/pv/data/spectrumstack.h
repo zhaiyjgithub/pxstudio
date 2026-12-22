@@ -22,6 +22,7 @@
 #ifndef DSVIEW_PV_DATA_SPECTRUMSTACK_H
 #define DSVIEW_PV_DATA_SPECTRUMSTACK_H
 
+#include <cstdint>
 #include "signaldata.h"
 
 #include <atomic>
@@ -33,8 +34,6 @@
   
 #include <fftw3.h>
 
-#include <QObject>
-#include <QString>
 
 namespace pv {
 
@@ -76,9 +75,8 @@ std::vector<SpectrumColumn> reduce_columns(const std::vector<double> &bins, doub
 
 class DsoSnapshot;
 
-class SpectrumStack : public QObject, public SignalData
+class SpectrumStack : public SignalData
 {
-    Q_OBJECT
 
 public:
     enum spectrum_state {

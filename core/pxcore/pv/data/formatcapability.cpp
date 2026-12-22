@@ -19,12 +19,13 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301 USA
  */
 
+#include <string>
+#include <vector>
 #include "formatcapability.h"
 
 #include <algorithm>
 
-#include <QObject>
-#include <QStringList>
+#include "../util/strutil.h"
 
 #include "libsigrok.h"
 
@@ -33,36 +34,36 @@ namespace data {
 
 namespace {
 
-QString inputDescription(const sr_input_module *module)
+std::string inputDescription(const sr_input_module *module)
 {
-    return QString::fromUtf8(module->desc ? module->desc : module->id);
+    return std::string(module->desc ? module->desc : module->id);
 }
 
-QString outputDescription(const sr_output_module *module)
+std::string outputDescription(const sr_output_module *module)
 {
-    return QString::fromUtf8(module->desc ? module->desc : module->id);
+    return std::string(module->desc ? module->desc : module->id);
 }
 
-QStringList extensionsFrom(const char *const *extensions)
+std::vector<std::string> extensionsFrom(const char *const *extensions)
 {
-    QStringList result;
+    std::vector<std::string> result;
     for (int i = 0; extensions && extensions[i]; ++i) {
         if (*extensions[i])
-            result.append(QString::fromUtf8(extensions[i]));
+            result.push_back(std::string(extensions[i]));
     }
     return result;
 }
 
-QString dialogFilter(const QString &description, const QStringList &extensions)
+std::string dialogFilter(const std::string &description, const std::vector<std::string> &extensions)
 {
-    QStringList patterns;
-    for (const QString &extension : extensions)
-        patterns.append(QString("*.%1").arg(extension));
+    std::vector<std::string> patterns;
+    for (const std::string &extension : extensions)
+        patterns.push_back("*." + extension);
 
-    if (patterns.isEmpty())
-        patterns.append("*");
+    if (patterns.empty())
+        patterns.push_back("*");
 
-    return QString("%1 (%2)").arg(description, patterns.join(' '));
+    return description + " (" + pv::util::join(patterns, " ") + ")";
 }
 
 bool hasOutputOptions(const sr_output_module *module)
@@ -97,8 +98,8 @@ void setOutputCompatibility(FormatCapability &capability)
 
 FormatCapability makeImportCapability(const sr_input_module *module)
 {
-    const QString id = QString::fromUtf8(module->id);
-    const QString description = inputDescription(module);
+    const std::string id = std::string(module->id);
+    const std::string description = inputDescription(module);
 
     FormatCapability capability;
     capability.kind = FormatKind::Import;
@@ -107,14 +108,14 @@ FormatCapability makeImportCapability(const sr_input_module *module)
     capability.extensions = extensionsFrom(module->exts);
     capability.hasOptions = hasInputOptions(module);
     capability.dialogFilter = dialogFilter(description, capability.extensions);
-    capability.menuText = QString("Import %1...").arg(description);
+    capability.menuText = "Import " + description + "...";
     return capability;
 }
 
 FormatCapability makeExportCapability(const sr_output_module *module)
 {
-    const QString id = QString::fromUtf8(module->id);
-    const QString description = outputDescription(module);
+    const std::string id = std::string(module->id);
+    const std::string description = outputDescription(module);
 
     FormatCapability capability;
     capability.kind = FormatKind::Export;
@@ -124,26 +125,37 @@ FormatCapability makeExportCapability(const sr_output_module *module)
     capability.hasOptions = hasOutputOptions(module);
     setOutputCompatibility(capability);
     capability.dialogFilter = dialogFilter(description, capability.extensions);
-    capability.menuText = QString("Export %1...").arg(description);
+    capability.menuText = "Export " + description + "...";
     return capability;
+}
+
+// A case-insensitive search in an extension list.
+bool hasExtension(const std::vector<std::string> &extensions, const std::string &suffix)
+{
+    const std::string wanted = pv::util::to_lower(suffix);
+    for (const std::string &extension : extensions) {
+        if (pv::util::to_lower(extension) == wanted)
+            return true;
+    }
+    return false;
 }
 
 int exportRank(const FormatCapability &capability)
 {
-    static const QStringList kExportOrder = {
+    static const std::vector<std::string> kExportOrder = {
         "csv", "vcd", "gnuplot", "srzip", "analog", "ascii", "binary",
         "bits", "chronovu-la8", "hex", "null", "ols", "wav", "wavedrom"
     };
 
-    const int rank = kExportOrder.indexOf(capability.id);
-    return rank < 0 ? kExportOrder.size() : rank;
+    const auto found = std::find(kExportOrder.begin(), kExportOrder.end(), capability.id);
+    return static_cast<int>(found - kExportOrder.begin());
 }
 
 } // namespace
 
-QVector<FormatCapability> importFormats()
+std::vector<FormatCapability> importFormats()
 {
-    QVector<FormatCapability> formats;
+    std::vector<FormatCapability> formats;
     const sr_input_module **modules = sr_input_list();
     for (int i = 0; modules && modules[i]; i++) {
         if (!modules[i]->id)
@@ -153,9 +165,9 @@ QVector<FormatCapability> importFormats()
     return formats;
 }
 
-QVector<FormatCapability> exportFormats()
+std::vector<FormatCapability> exportFormats()
 {
-    QVector<FormatCapability> formats;
+    std::vector<FormatCapability> formats;
     const sr_output_module **modules = sr_output_list();
     for (int i = 0; modules && modules[i]; i++) {
         if (!modules[i]->id)
@@ -169,30 +181,30 @@ QVector<FormatCapability> exportFormats()
     return formats;
 }
 
-QStringList exportMenuIds()
+std::vector<std::string> exportMenuIds()
 {
-    QStringList ids;
-    const QVector<FormatCapability> formats = exportFormats();
+    std::vector<std::string> ids;
+    const std::vector<FormatCapability> formats = exportFormats();
     for (const FormatCapability &format : formats)
-        ids.append(format.id);
+        ids.push_back(format.id);
     return ids;
 }
 
-bool formatRequiresOptions(const QString &id)
+bool formatRequiresOptions(const std::string &id)
 {
-    static const QStringList kUserOptionFormats = {
+    static const std::vector<std::string> kUserOptionFormats = {
         "analog", "ascii", "bits", "hex", "wav"
     };
 
-    if (!kUserOptionFormats.contains(id))
+    if (std::find(kUserOptionFormats.begin(), kUserOptionFormats.end(), id) == kUserOptionFormats.end())
         return false;
 
-    const QVector<FormatCapability> formats = exportFormats();
+    const std::vector<FormatCapability> formats = exportFormats();
     const FormatCapability *format = findFormatById(formats, id);
     return format && format->hasOptions;
 }
 
-QString exportCompatibilityError(const FormatCapability &format,
+std::string exportCompatibilityError(const FormatCapability &format,
                                  ExportDataType dataType)
 {
     if (format.acceptsAnyData)
@@ -202,47 +214,41 @@ QString exportCompatibilityError(const FormatCapability &format,
     case ExportDataType::Logic:
         if (format.supportsLogic)
             return {};
-        return QObject::tr("%1 does not support logic data.")
-            .arg(format.description);
+        return pv::util::arg("%1 does not support logic data.", format.description);
     case ExportDataType::Analog:
         if (format.supportsAnalog)
             return {};
-        return QObject::tr("%1 does not support analog data.")
-            .arg(format.description);
+        return pv::util::arg("%1 does not support analog data.", format.description);
     case ExportDataType::Dso:
-        return QObject::tr(
-            "%1 cannot export DSO data because DSO-to-analog conversion is not available.")
-            .arg(format.description);
+        return pv::util::arg("%1 cannot export DSO data because DSO-to-analog conversion is not available.", format.description);
     }
 
-    return QObject::tr("%1 does not support the active data type.")
-        .arg(format.description);
+    return pv::util::arg("%1 does not support the active data type.", format.description);
 }
 
 const FormatCapability *resolveExportFormatSelection(
-    const QVector<FormatCapability> &formats, const QString &formatId,
-    const QString &dialogFilter, const QString &suffix)
+    const std::vector<FormatCapability> &formats, const std::string &formatId,
+    const std::string &dialogFilter, const std::string &suffix)
 {
-    if (!formatId.isEmpty()) {
+    if (!formatId.empty()) {
         const FormatCapability *format = findFormatById(formats, formatId);
         if (format)
             return format;
     }
 
-    if (!dialogFilter.isEmpty()) {
+    if (!dialogFilter.empty()) {
         for (const FormatCapability &format : formats) {
             if (format.dialogFilter == dialogFilter)
                 return &format;
         }
     }
 
-    QString normalized_suffix = suffix;
-    if (normalized_suffix.startsWith('.'))
-        normalized_suffix.remove(0, 1);
-    if (!normalized_suffix.isEmpty()) {
+    std::string normalized_suffix = suffix;
+    if (!normalized_suffix.empty() && normalized_suffix[0] == '.')
+        normalized_suffix.erase(0, 1);
+    if (!normalized_suffix.empty()) {
         for (const FormatCapability &format : formats) {
-            if (format.extensions.contains(normalized_suffix,
-                                           Qt::CaseInsensitive))
+            if (hasExtension(format.extensions, normalized_suffix))
                 return &format;
         }
     }
@@ -251,27 +257,26 @@ const FormatCapability *resolveExportFormatSelection(
 }
 
 const FormatCapability *resolveImportFormatSelection(
-    const QVector<FormatCapability> &formats, const QString &formatId,
-    const QString &dialogFilter, const QString &suffix)
+    const std::vector<FormatCapability> &formats, const std::string &formatId,
+    const std::string &dialogFilter, const std::string &suffix)
 {
-    if (!formatId.isEmpty()) {
+    if (!formatId.empty()) {
         const FormatCapability *format = findFormatById(formats, formatId);
         if (format)
             return format;
     }
 
-    QString normalized_suffix = suffix;
-    if (normalized_suffix.startsWith('.'))
-        normalized_suffix.remove(0, 1);
-    if (!normalized_suffix.isEmpty()) {
+    std::string normalized_suffix = suffix;
+    if (!normalized_suffix.empty() && normalized_suffix[0] == '.')
+        normalized_suffix.erase(0, 1);
+    if (!normalized_suffix.empty()) {
         for (const FormatCapability &format : formats) {
-            if (format.extensions.contains(normalized_suffix,
-                                           Qt::CaseInsensitive))
+            if (hasExtension(format.extensions, normalized_suffix))
                 return &format;
         }
     }
 
-    if (!dialogFilter.isEmpty()) {
+    if (!dialogFilter.empty()) {
         for (const FormatCapability &format : formats) {
             if (format.dialogFilter == dialogFilter)
                 return &format;
@@ -281,26 +286,26 @@ const FormatCapability *resolveImportFormatSelection(
     return nullptr;
 }
 
-QString openDialogFilter()
+std::string openDialogFilter()
 {
-    QStringList filters;
-    filters << "DSView Data (*.dsl)";
-    const QVector<FormatCapability> imports = importFormats();
+    std::vector<std::string> filters;
+    filters.push_back("DSView Data (*.dsl)");
+    const std::vector<FormatCapability> imports = importFormats();
     for (const FormatCapability &format : imports)
-        filters << format.dialogFilter;
-    return filters.join(";;");
+        filters.push_back(format.dialogFilter);
+    return pv::util::join(filters, ";;");
 }
 
-QString saveDialogFilter(const QVector<FormatCapability> &formats)
+std::string saveDialogFilter(const std::vector<FormatCapability> &formats)
 {
-    QStringList filters;
+    std::vector<std::string> filters;
     for (const FormatCapability &format : formats)
-        filters << format.dialogFilter;
-    return filters.join(";;");
+        filters.push_back(format.dialogFilter);
+    return pv::util::join(filters, ";;");
 }
 
-const FormatCapability *findFormatById(const QVector<FormatCapability> &formats,
-                                       const QString &id)
+const FormatCapability *findFormatById(const std::vector<FormatCapability> &formats,
+                                       const std::string &id)
 {
     for (const FormatCapability &format : formats) {
         if (format.id == id)

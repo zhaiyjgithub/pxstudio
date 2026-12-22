@@ -10,15 +10,19 @@
  * (at your option) any later version.
  */
 
+#include <string>
+#include "../pv/util/strutil.h"
+#include "../pv/util/paths.h"
+#include "../pv/util/tempdir.h"
 #include <boost/test/unit_test.hpp>
 
 #include <cstdint>
 #include <cstring>
 #include <vector>
 
-#include <QByteArray>
-#include <QFile>
-#include <QTemporaryFile>
+
+
+
 #include <glib.h>
 #include <zlib.h>
 #include "test_datafeed_stub.h"
@@ -77,16 +81,16 @@ public:
         sr_input_free(input_);
     }
 
-    void send(const QByteArray &data)
+    void send(const std::string &data)
     {
-        GString *buffer = g_string_new_len(data.constData(), data.size());
+        GString *buffer = g_string_new_len(data.data(), data.size());
         BOOST_REQUIRE_EQUAL(sr_input_send(input_, buffer), SR_OK);
         g_string_free(buffer, TRUE);
     }
 
     void send(const char *data)
     {
-        send(QByteArray(data));
+        send(std::string(data));
     }
 
     void end()
@@ -133,7 +137,7 @@ private:
     sr_input *input_ = nullptr;
 };
 
-QByteArray makeWavFixture()
+std::string makeWavFixture()
 {
     const char wav[] = {
         'R', 'I', 'F', 'F',
@@ -152,30 +156,30 @@ QByteArray makeWavFixture()
         0, 64, static_cast<char>(128), static_cast<char>(255),
     };
 
-    return QByteArray(wav, sizeof(wav));
+    return std::string(wav, sizeof(wav));
 }
 
-void appendU16(QByteArray &data, uint16_t value)
+void appendU16(std::string &data, uint16_t value)
 {
-    data.append(static_cast<char>(value & 0xff));
-    data.append(static_cast<char>((value >> 8) & 0xff));
+    data.push_back(static_cast<char>(value & 0xff));
+    data.push_back(static_cast<char>((value >> 8) & 0xff));
 }
 
-void appendU32(QByteArray &data, uint32_t value)
+void appendU32(std::string &data, uint32_t value)
 {
-    data.append(static_cast<char>(value & 0xff));
-    data.append(static_cast<char>((value >> 8) & 0xff));
-    data.append(static_cast<char>((value >> 16) & 0xff));
-    data.append(static_cast<char>((value >> 24) & 0xff));
+    data.push_back(static_cast<char>(value & 0xff));
+    data.push_back(static_cast<char>((value >> 8) & 0xff));
+    data.push_back(static_cast<char>((value >> 16) & 0xff));
+    data.push_back(static_cast<char>((value >> 24) & 0xff));
 }
 
-void appendU64(QByteArray &data, uint64_t value)
+void appendU64(std::string &data, uint64_t value)
 {
     for (int shift = 0; shift < 64; shift += 8)
-        data.append(static_cast<char>((value >> shift) & 0xff));
+        data.push_back(static_cast<char>((value >> shift) & 0xff));
 }
 
-void appendDouble(QByteArray &data, double value)
+void appendDouble(std::string &data, double value)
 {
     static_assert(sizeof(double) == sizeof(uint64_t), "double must be 64-bit");
     uint64_t bits = 0;
@@ -183,10 +187,10 @@ void appendDouble(QByteArray &data, double value)
     appendU64(data, bits);
 }
 
-QByteArray makeTrace32HeaderFixture()
+std::string makeTrace32HeaderFixture()
 {
-    QByteArray data(0x50, '\0');
-    const QByteArray name("trace32 power integrator data");
+    std::string data(0x50, '\0');
+    const std::string name("trace32 power integrator data");
 
     std::copy(name.begin(), name.end(), data.begin());
     data[0x36] = 0x08;
@@ -195,11 +199,11 @@ QByteArray makeTrace32HeaderFixture()
     return data;
 }
 
-QByteArray makeTrace32ImportFixture()
+std::string makeTrace32ImportFixture()
 {
-    QByteArray data = makeTrace32HeaderFixture();
-    QByteArray firstRecord(28, '\0');
-    QByteArray secondRecord(28, '\0');
+    std::string data = makeTrace32HeaderFixture();
+    std::string firstRecord(28, '\0');
+    std::string secondRecord(28, '\0');
 
     firstRecord[0x08] = 0x01;
     secondRecord[0x00] = 0x01;
@@ -213,9 +217,9 @@ QByteArray makeTrace32ImportFixture()
     return data;
 }
 
-QByteArray makeSaleaeLogicFixture()
+std::string makeSaleaeLogicFixture()
 {
-    QByteArray data;
+    std::string data;
 
     data.append("<SALEAE>");
     appendU32(data, 0);
@@ -231,22 +235,22 @@ QByteArray makeSaleaeLogicFixture()
     return data;
 }
 
-QByteArray makeStfScanFixture()
+std::string makeStfScanFixture()
 {
-    QByteArray data("Sigma Test File", 16);
+    std::string data("Sigma Test File", 16);
     data.append("TestFirstTS=0\r\n");
     data.append("TestLengthTS=0\r\n");
     data.append("Sigma.ClockSource=Internal:Period=50ns\r\n");
     data.append("Sigma.SigmaInputs=A0\r\n");
     data.append("Traces.Traces=Input0:Signal=A0\r\n");
-    data.append('\0');
+    data.push_back('\0');
 
     return data;
 }
 
-QByteArray makeIsfImportFixture()
+std::string makeIsfImportFixture()
 {
-    QByteArray data;
+    std::string data;
 
     data.append("NR_PT 3;");
     data.append("YOFF 0;");
@@ -259,28 +263,28 @@ QByteArray makeIsfImportFixture()
     data.append("ENCDG BIN;");
     data.append("WFID \"CH1,DC\";");
     data.append("CURVE #13");
-    data.append(QByteArray::fromHex("000102"));
+    data.append(pv::util::from_hex("000102"));
 
     return data;
 }
 
-QByteArray makeLogicportScanFixture()
+std::string makeLogicportScanFixture()
 {
-    QByteArray data("Version", 7);
-    data.append('\x11');
+    std::string data("Version", 7);
+    data.push_back('\x11');
     data.append("1.2");
-    data.append('\x11');
+    data.push_back('\x11');
     data.append("123");
-    data.append('\x11');
+    data.push_back('\x11');
     data.append(" CAUTION: Do not change the contents of this file.\r\n");
     return data;
 }
 
-QByteArray makeStfImportFixture()
+std::string makeStfImportFixture()
 {
-    QByteArray rawRecord;
-    QByteArray compressed(1600, '\0');
-    QByteArray data("Sigma Test File", 16);
+    std::string rawRecord;
+    std::string compressed(1600, '\0');
+    std::string data("Sigma Test File", 16);
     lzo_uint compressedLen = compressed.size();
     std::vector<unsigned char> workmem(LZO1X_1_MEM_COMPRESS);
 
@@ -302,7 +306,7 @@ QByteArray makeStfImportFixture()
     BOOST_REQUIRE_EQUAL(rawRecord.size(), 1440);
 
     BOOST_REQUIRE_EQUAL(lzo1x_1_compress(
-        reinterpret_cast<const unsigned char *>(rawRecord.constData()),
+        reinterpret_cast<const unsigned char *>(rawRecord.data()),
         rawRecord.size(),
         reinterpret_cast<unsigned char *>(compressed.data()),
         &compressedLen,
@@ -314,10 +318,10 @@ QByteArray makeStfImportFixture()
     data.append("Sigma.ClockSource=ClockScheme=0;Period=1\r\n");
     data.append("Sigma.SigmaInputs=A0\r\n");
     data.append("Traces.Traces=Type=Input:Caption=D0:Input0=0\r\n");
-    data.append('\0');
+    data.push_back('\0');
     appendU32(data, static_cast<uint32_t>(compressed.size()));
     appendU32(data, crc32(0,
-        reinterpret_cast<const unsigned char *>(compressed.constData()),
+        reinterpret_cast<const unsigned char *>(compressed.data()),
         compressed.size()));
     data.append(compressed);
     appendU32(data, 0xffffffffu);
@@ -326,36 +330,42 @@ QByteArray makeStfImportFixture()
     return data;
 }
 
-QString writeFixtureFile(const QByteArray &data, const QString &suffix)
+// Fixture files live in one temporary folder that goes away with the process.
+std::string nextFixturePath(const std::string &suffix)
 {
-    QTemporaryFile file(QString("XXXXXX%1").arg(suffix));
-    BOOST_REQUIRE(file.open());
-    BOOST_REQUIRE_EQUAL(file.write(data), data.size());
-    file.flush();
-    file.setAutoRemove(false);
-    return file.fileName();
+    static pv::util::TempDir directory("pxcore-input-fixtures");
+    static int counter = 0;
+    BOOST_REQUIRE(directory.is_valid());
+    return directory.file_path("fixture-" + std::to_string(++counter) + suffix);
+}
+std::string writeFixtureFile(const std::string &data, const std::string &suffix)
+{
+    const std::string path = nextFixturePath(suffix);
+    BOOST_REQUIRE(pv::util::write_file(path, data));
+    return path;
 }
 
-QString createSparseFile(qint64 size, const QString &suffix)
+std::string createSparseFile(int64_t size, const std::string &suffix)
 {
-    QTemporaryFile file(QString("XXXXXX%1").arg(suffix));
-    BOOST_REQUIRE(file.open());
-    BOOST_REQUIRE(file.resize(size));
-    file.setAutoRemove(false);
-    return file.fileName();
+        const std::string path = nextFixturePath(suffix);
+    BOOST_REQUIRE(pv::util::write_file(path, std::string()));
+    std::error_code ec;
+    std::filesystem::resize_file(pv::util::path_from_utf8(path), static_cast<uintmax_t>(size), ec);
+    BOOST_REQUIRE(!ec);
+    return path;
 }
 
-QByteArray makeDsViewAlternatingCsvFixture(int sampleCount)
+std::string makeDsViewAlternatingCsvFixture(int sampleCount)
 {
-    QByteArray csv =
+    std::string csv =
         "; CSV, generated by libsigrok 0.2.0 on Wed Jul 22 18:44:40 2026\n"
         "; Channels (8/8)\n"
         "; Sample rate: 1 MHz\n"
-        "; Sample count: " + QByteArray::number(sampleCount) + " Samples\n"
+        "; Sample count: " + pv::util::int_to_string(sampleCount) + " Samples\n"
         "Time(s), D0, D1, D2, D3, D4, D5, D6, D7\n";
 
     for (int i = 0; i < sampleCount; i++) {
-        csv += QByteArray::number(i) + "e-06";
+        csv += pv::util::int_to_string(i) + "e-06";
         for (int ch = 0; ch < 8; ch++)
             csv += (i % 2) ? ",1" : ",0";
         csv += "\n";
@@ -364,9 +374,9 @@ QByteArray makeDsViewAlternatingCsvFixture(int sampleCount)
     return csv;
 }
 
-QByteArray makeDsViewAlternatingVcdFixture(int sampleCount)
+std::string makeDsViewAlternatingVcdFixture(int sampleCount)
 {
-    QByteArray vcd =
+    std::string vcd =
         "$date Wed Jul 22 22:20:21 2026 $end\n"
         "$version libsigrok 0.2.0 $end\n"
         "$comment\n"
@@ -387,7 +397,7 @@ QByteArray makeDsViewAlternatingVcdFixture(int sampleCount)
 
     for (int i = 0; i < sampleCount; i++) {
         vcd += '#';
-        vcd += QByteArray::number(i);
+        vcd += pv::util::int_to_string(i);
         for (int ch = 0; ch < 8; ch++) {
             vcd += ' ';
             vcd += (i % 2) ? '1' : '0';
@@ -396,7 +406,7 @@ QByteArray makeDsViewAlternatingVcdFixture(int sampleCount)
         vcd += '\n';
     }
     vcd += '#';
-    vcd += QByteArray::number(sampleCount);
+    vcd += pv::util::int_to_string(sampleCount);
     vcd += '\n';
 
     return vcd;
@@ -504,8 +514,8 @@ BOOST_AUTO_TEST_CASE(binary_input_streams_logic_packets)
         {"samplerate", g_variant_new_uint64(1000000)},
     }));
 
-    input.send(QByteArray::fromHex("0001"));
-    input.send(QByteArray::fromHex("0302"));
+    input.send(pv::util::from_hex("0001"));
+    input.send(pv::util::from_hex("0302"));
     input.end();
 
     BOOST_CHECK_EQUAL(input.headerPackets(), 1);
@@ -527,8 +537,8 @@ BOOST_AUTO_TEST_CASE(chronovu_input_streams_logic_packets)
         {"samplerate", g_variant_new_uint64(100000000)},
     }));
 
-    input.send(QByteArray::fromHex("0001"));
-    input.send(QByteArray::fromHex("0302"));
+    input.send(pv::util::from_hex("0001"));
+    input.send(pv::util::from_hex("0302"));
     input.end();
 
     BOOST_CHECK_EQUAL(input.headerPackets(), 1);
@@ -563,7 +573,7 @@ BOOST_AUTO_TEST_CASE(vcd_input_streams_logic_packets)
         {"compress", g_variant_new_uint64(0)},
     }));
 
-    input.send(QByteArray(vcd, sizeof(vcd) - 1));
+    input.send(std::string(vcd, sizeof(vcd) - 1));
     input.end();
 
     BOOST_CHECK_EQUAL(input.headerPackets(), 1);
@@ -578,7 +588,7 @@ BOOST_AUTO_TEST_CASE(vcd_import_timestamp_parser_accepts_inline_value_changes)
 {
     uint64_t timestamp = 0;
 
-    BOOST_REQUIRE(pv::data::parseVcdTimestampLine(QStringLiteral("#1024 0! 1\""), timestamp));
+    BOOST_REQUIRE(pv::data::parseVcdTimestampLine(std::string("#1024 0! 1\""), timestamp));
     BOOST_CHECK_EQUAL(timestamp, 1024ULL);
 }
 
@@ -627,7 +637,7 @@ BOOST_AUTO_TEST_CASE(raw_analog_input_streams_analog_packets)
         {"format", g_variant_new_string("U8 (0..255)")},
     }));
 
-    input.send(QByteArray::fromHex("0080ff"));
+    input.send(pv::util::from_hex("0080ff"));
     input.end();
 
     BOOST_CHECK_EQUAL(input.headerPackets(), 1);
@@ -720,7 +730,7 @@ BOOST_AUTO_TEST_CASE(csv_input_accepts_libsigrok_export_layout_by_default)
 
 BOOST_AUTO_TEST_CASE(csv_import_preserves_dsview_export_samplerate_and_limit)
 {
-    const QByteArray csv =
+    const std::string csv =
         "; CSV, generated by libsigrok 0.2.0 on Wed Jul 22 10:23:11 2026\n"
         "; Channels (2/2)\n"
         "; Sample rate: 1 MHz\n"
@@ -730,7 +740,7 @@ BOOST_AUTO_TEST_CASE(csv_import_preserves_dsview_export_samplerate_and_limit)
         "1e-06,1,1\n"
         "2e-06,0,0\n"
         "3e-06,1,1\n";
-    const QString fileName = writeFixtureFile(csv, ".csv");
+    const std::string fileName = writeFixtureFile(csv, ".csv");
 
     pv::data::CsvImportPlan plan;
     BOOST_REQUIRE(pv::data::estimateDsViewCsvImportPlan(fileName, plan));
@@ -738,12 +748,12 @@ BOOST_AUTO_TEST_CASE(csv_import_preserves_dsview_export_samplerate_and_limit)
     BOOST_CHECK_EQUAL(plan.sampleLimit, 4ULL);
     BOOST_CHECK_EQUAL(plan.logicChannelCount, 2ULL);
 
-    QFile::remove(fileName);
+    pv::util::remove_file(fileName);
 }
 
 BOOST_AUTO_TEST_CASE(csv_import_detects_dsview_export_channel_count)
 {
-    const QString fileName = writeFixtureFile(makeDsViewAlternatingCsvFixture(128), ".csv");
+    const std::string fileName = writeFixtureFile(makeDsViewAlternatingCsvFixture(128), ".csv");
 
     pv::data::CsvImportPlan plan;
     BOOST_REQUIRE(pv::data::estimateDsViewCsvImportPlan(fileName, plan));
@@ -751,12 +761,12 @@ BOOST_AUTO_TEST_CASE(csv_import_detects_dsview_export_channel_count)
     BOOST_CHECK_EQUAL(plan.sampleLimit, 128ULL);
     BOOST_CHECK_EQUAL(plan.logicChannelCount, 8ULL);
 
-    QFile::remove(fileName);
+    pv::util::remove_file(fileName);
 }
 
 BOOST_AUTO_TEST_CASE(csv_import_plan_applies_to_csv_input_option_types)
 {
-    const QByteArray csv =
+    const std::string csv =
         "; CSV, generated by libsigrok 0.2.0 on Wed Jul 22 10:23:11 2026\n"
         "; Channels (8/8)\n"
         "; Sample rate: 1 MHz\n"
@@ -764,7 +774,7 @@ BOOST_AUTO_TEST_CASE(csv_import_plan_applies_to_csv_input_option_types)
         "Time(s), D0, D1, D2, D3, D4, D5, D6, D7\n"
         "0,0,0,0,0,0,0,0,0\n"
         "1e-06,1,1,1,1,1,1,1,1\n";
-    const QString fileName = writeFixtureFile(csv, ".csv");
+    const std::string fileName = writeFixtureFile(csv, ".csv");
 
     const sr_input_module *module = sr_input_find("csv");
     BOOST_REQUIRE(module != nullptr);
@@ -778,12 +788,12 @@ BOOST_AUTO_TEST_CASE(csv_import_plan_applies_to_csv_input_option_types)
     BOOST_REQUIRE(pv::data::estimateDsViewCsvImportPlan(fileName, plan));
 
     BOOST_CHECK_NO_THROW(pv::data::applyDsViewCsvImportPlan(options, plan));
-    BOOST_CHECK_EQUAL(options.value("samplerate").value<guint64>(), 1000000ULL);
-    BOOST_CHECK_EQUAL(options.value("logic_channels").value<guint32>(), 8U);
-    BOOST_CHECK(options.value("dsview_cross_data").toBool());
+    BOOST_CHECK_EQUAL(options.value("samplerate").to_uint64(), 1000000ULL);
+    BOOST_CHECK_EQUAL(options.value("logic_channels").to_uint64(), 8U);
+    BOOST_CHECK(options.value("dsview_cross_data").to_bool());
 
     sr_input_options_free(definitions);
-    QFile::remove(fileName);
+    pv::util::remove_file(fileName);
 }
 
 BOOST_AUTO_TEST_CASE(csv_import_plan_streams_dsview_export_file)
@@ -796,16 +806,16 @@ BOOST_AUTO_TEST_CASE(csv_import_plan_streams_dsview_export_file)
 
     pv::data::IoOptions options(definitions);
 
-    const QString fileName = writeFixtureFile(makeDsViewAlternatingCsvFixture(128), ".csv");
+    const std::string fileName = writeFixtureFile(makeDsViewAlternatingCsvFixture(128), ".csv");
     pv::data::CsvImportPlan plan;
     BOOST_REQUIRE(pv::data::estimateDsViewCsvImportPlan(fileName, plan));
     pv::data::applyDsViewCsvImportPlan(options, plan);
 
-    QFile file(fileName);
-    BOOST_REQUIRE(file.open(QIODevice::ReadOnly));
+    std::string fileContents;
+    BOOST_REQUIRE(pv::util::read_file(fileName, fileContents));
 
     StreamingInput input("csv", options.toGHashTable());
-    input.send(file.readAll());
+    input.send(fileContents);
     input.end();
 
     BOOST_CHECK_EQUAL(input.headerPackets(), 1);
@@ -819,7 +829,7 @@ BOOST_AUTO_TEST_CASE(csv_import_plan_streams_dsview_export_file)
     BOOST_CHECK(input.sawEnd());
 
     sr_input_options_free(definitions);
-    QFile::remove(fileName);
+    pv::util::remove_file(fileName);
 }
 
 BOOST_AUTO_TEST_CASE(csv_import_streams_expected_dsview_export_waveform_bytes)
@@ -832,16 +842,16 @@ BOOST_AUTO_TEST_CASE(csv_import_streams_expected_dsview_export_waveform_bytes)
 
     pv::data::IoOptions options(definitions);
 
-    const QString fileName = writeFixtureFile(makeDsViewAlternatingCsvFixture(128), ".csv");
+    const std::string fileName = writeFixtureFile(makeDsViewAlternatingCsvFixture(128), ".csv");
     pv::data::CsvImportPlan plan;
     BOOST_REQUIRE(pv::data::estimateDsViewCsvImportPlan(fileName, plan));
     pv::data::applyDsViewCsvImportPlan(options, plan);
 
-    QFile file(fileName);
-    BOOST_REQUIRE(file.open(QIODevice::ReadOnly));
+    std::string fileContents;
+    BOOST_REQUIRE(pv::util::read_file(fileName, fileContents));
 
     StreamingInput input("csv", options.toGHashTable());
-    input.send(file.readAll());
+    input.send(fileContents);
     input.end();
 
     BOOST_REQUIRE_EQUAL(input.logicSamples(), 128);
@@ -851,12 +861,12 @@ BOOST_AUTO_TEST_CASE(csv_import_streams_expected_dsview_export_waveform_bytes)
         BOOST_CHECK_EQUAL(samples[i], 0xaa);
 
     sr_input_options_free(definitions);
-    QFile::remove(fileName);
+    pv::util::remove_file(fileName);
 }
 
 BOOST_AUTO_TEST_CASE(csv_import_streams_logic_as_cross_data)
 {
-    const QString fileName = writeFixtureFile(makeDsViewAlternatingCsvFixture(1024), ".csv");
+    const std::string fileName = writeFixtureFile(makeDsViewAlternatingCsvFixture(1024), ".csv");
 
     const sr_input_module *module = sr_input_find("csv");
     BOOST_REQUIRE(module != nullptr);
@@ -870,11 +880,11 @@ BOOST_AUTO_TEST_CASE(csv_import_streams_logic_as_cross_data)
     BOOST_REQUIRE(pv::data::estimateDsViewCsvImportPlan(fileName, plan));
     pv::data::applyDsViewCsvImportPlan(options, plan);
 
-    QFile file(fileName);
-    BOOST_REQUIRE(file.open(QIODevice::ReadOnly));
+    std::string fileContents;
+    BOOST_REQUIRE(pv::util::read_file(fileName, fileContents));
 
     StreamingInput input("csv", options.toGHashTable());
-    input.send(file.readAll());
+    input.send(fileContents);
     input.end();
 
     BOOST_REQUIRE_EQUAL(input.logicSamples(), 1024);
@@ -884,7 +894,7 @@ BOOST_AUTO_TEST_CASE(csv_import_streams_logic_as_cross_data)
         BOOST_CHECK_EQUAL(samples[i], 0xaa);
 
     sr_input_options_free(definitions);
-    QFile::remove(fileName);
+    pv::util::remove_file(fileName);
 }
 
 BOOST_AUTO_TEST_CASE(saleae_logic1_input_streams_logic_packets)
@@ -913,7 +923,7 @@ BOOST_AUTO_TEST_CASE(protocoldata_uart_input_streams_logic_packets)
         {"protocol", g_variant_new_string("uart")},
     }));
 
-    input.send(QByteArray(1, static_cast<char>(0x41)));
+    input.send(std::string(1, static_cast<char>(0x41)));
     input.end();
 
     BOOST_CHECK_EQUAL(input.headerPackets(), 1);
@@ -926,9 +936,9 @@ BOOST_AUTO_TEST_CASE(protocoldata_uart_input_streams_logic_packets)
 
 BOOST_AUTO_TEST_CASE(logicport_scan_buffer_selects_logicport_input_module)
 {
-    const QByteArray fixture = makeLogicportScanFixture();
+    const std::string fixture = makeLogicportScanFixture();
     const sr_input *input = nullptr;
-    GString *buffer = g_string_new_len(fixture.constData(), fixture.size());
+    GString *buffer = g_string_new_len(fixture.data(), fixture.size());
 
     BOOST_REQUIRE_EQUAL(sr_input_scan_buffer(buffer, &input), SR_OK);
     BOOST_REQUIRE(input != nullptr);
@@ -941,20 +951,20 @@ BOOST_AUTO_TEST_CASE(logicport_scan_buffer_selects_logicport_input_module)
 BOOST_AUTO_TEST_CASE(chronovu_scan_file_selects_chronovu_input_module)
 {
     const sr_input *input = nullptr;
-    const QString fileName = createSparseFile((8 * 1024 * 1024) + 5, ".kdt");
+    const std::string fileName = createSparseFile((8 * 1024 * 1024) + 5, ".kdt");
 
-    BOOST_REQUIRE_EQUAL(sr_input_scan_file(fileName.toUtf8().constData(), &input), SR_OK);
+    BOOST_REQUIRE_EQUAL(sr_input_scan_file(fileName.c_str(), &input), SR_OK);
     BOOST_REQUIRE(input != nullptr);
     BOOST_CHECK_EQUAL(std::string(sr_input_module_get(input)->id), "chronovu-la8");
 
     sr_input_free(input);
-    QFile::remove(fileName);
+    pv::util::remove_file(fileName);
 }
 
 BOOST_AUTO_TEST_CASE(trace32_scan_buffer_selects_trace32_input_module)
 {
     const sr_input *input = nullptr;
-    GString *buffer = g_string_new_len(makeTrace32HeaderFixture().constData(),
+    GString *buffer = g_string_new_len(makeTrace32HeaderFixture().data(),
         makeTrace32HeaderFixture().size());
 
     BOOST_REQUIRE_EQUAL(sr_input_scan_buffer(buffer, &input), SR_OK);
@@ -983,15 +993,15 @@ BOOST_AUTO_TEST_CASE(trace32_input_streams_logic_packets)
 BOOST_AUTO_TEST_CASE(stf_scan_file_selects_stf_input_module)
 {
     const sr_input *input = nullptr;
-    const QByteArray fixture = makeStfScanFixture();
-    const QString fileName = writeFixtureFile(fixture, ".stf");
+    const std::string fixture = makeStfScanFixture();
+    const std::string fileName = writeFixtureFile(fixture, ".stf");
 
-    BOOST_REQUIRE_EQUAL(sr_input_scan_file(fileName.toUtf8().constData(), &input), SR_OK);
+    BOOST_REQUIRE_EQUAL(sr_input_scan_file(fileName.c_str(), &input), SR_OK);
     BOOST_REQUIRE(input != nullptr);
     BOOST_CHECK_EQUAL(std::string(sr_input_module_get(input)->id), "stf");
 
     sr_input_free(input);
-    QFile::remove(fileName);
+    pv::util::remove_file(fileName);
 }
 
 BOOST_AUTO_TEST_CASE(stf_input_streams_logic_packets)

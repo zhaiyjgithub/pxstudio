@@ -45,8 +45,6 @@ enum View_type {
   
 
 #define DESTROY_OBJECT(p) if((p)){delete (p); p = NULL;} 
-#define DESTROY_QT_OBJECT(p) if((p)){((p))->deleteLater(); p = NULL;}
-#define DESTROY_QT_LATER(p) ((p))->deleteLater();
 
 #define RELEASE_ARRAY(a)   for (auto ptr : (a)){delete ptr;} (a).clear();
 

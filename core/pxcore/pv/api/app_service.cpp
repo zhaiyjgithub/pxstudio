@@ -14,6 +14,10 @@
  * GNU General Public License for more details.
  */
 
+#include <string>
+#include <vector>
+#include <map>
+#include <cstdint>
 #include "app_service.h"
 #include "session_service.h"
 #include "../appcontrol.h"
@@ -90,8 +94,8 @@ DeviceInfo AppService::translate_device_info(void* base_info_v,
     if (session) {
         ::DeviceAgent* dev = session->get_device();
         if (dev && dev->have_instance()) {
-            info.driver_name = dev->driver_name().toStdString();
-            info.path = dev->path().toStdString();
+            info.driver_name = dev->driver_name();
+            info.path = dev->path();
             info.is_hardware = dev->is_hardware();
             info.is_demo = dev->is_demo();
             info.is_file = dev->is_file();
@@ -157,9 +161,9 @@ Result<DeviceInfo> AppService::get_active_device() const
 
     DeviceInfo info;
     info.id = std::to_string(static_cast<uint64_t>(dev->handle()));
-    info.display_name = dev->name().toStdString();
-    info.driver_name = dev->driver_name().toStdString();
-    info.path = dev->path().toStdString();
+    info.display_name = dev->name();
+    info.driver_name = dev->driver_name();
+    info.path = dev->path();
     info.is_hardware = dev->is_hardware();
     info.is_demo = dev->is_demo();
     info.is_file = dev->is_file();
@@ -229,7 +233,7 @@ Result<int> AppService::create_session(
                                  "No SigSession available");
 
     if (!file_path.empty()) {
-        if (!session->set_file(QString::fromStdString(file_path)))
+        if (!session->set_file(std::string(file_path)))
             return Result<int>::Fail(ErrorCode::LoadFailed,
                                      "Failed to open file");
     }
@@ -340,12 +344,12 @@ void AppService::remove_event_listener(IServiceEventListener* listener)
 
 std::string AppService::get_app_data_dir() const
 {
-    return GetAppDataDir().toStdString();
+    return GetAppDataDir();
 }
 
 std::string AppService::get_decoder_search_path() const
 {
-    return GetDecodeScriptDir().toStdString();
+    return GetDecodeScriptDir();
 }
 
 // ---- 6. GUI integration callback ----

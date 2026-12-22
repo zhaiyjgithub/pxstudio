@@ -10,6 +10,7 @@
  * (at your option) any later version.
  */
 
+#include <vector>
 #include <boost/test/unit_test.hpp>
 
 #include "pv/data/analogpacketadapter.h"
@@ -34,7 +35,7 @@ BOOST_AUTO_TEST_CASE(keeps_float_channels_and_extrema)
 
 BOOST_AUTO_TEST_CASE(supports_demo_five_channel_capture)
 {
-    const QVector<pv::data::AnalogChannelRef> channels = {
+    const std::vector<pv::data::AnalogChannelRef> channels = {
         {"A0", 0}, {"A1", 1}, {"A2", 2}, {"A3", 3}, {"A4", 4}};
     std::vector<float> samples;
     for (int sample = 0; sample < 32; ++sample)

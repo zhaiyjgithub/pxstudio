@@ -24,25 +24,25 @@
 namespace pv{
 namespace path{
 
-    std::string ConvertPath(QString fileName)
+    std::string ConvertPath(const std::string &fileName)
     {
-        return fileName.toUtf8().toStdString();
+        return fileName;
     }
 
-    QString GetDirectoryName(QString path)
+    std::string GetDirectoryName(const std::string &path)
     {
-        int lstdex = path.lastIndexOf('/');
-        if (lstdex != -1)
+        size_t lstdex = path.rfind('/');
+        if (lstdex != std::string::npos)
         {
-            return path.left(lstdex);
+            return path.substr(0, lstdex);
         }
         return path;
     }
 
-    std::string ToUnicodePath(QString path)
+    std::string ToUnicodePath(const std::string &path)
     {
         // Modern Windows APIs work fine with UTF-8 paths.
-        return path.toUtf8().toStdString();
+        return path;
     }
 }
 }

@@ -19,6 +19,7 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301 USA
  */
 
+#include <string>
 #include <libsigrokdecode.h>
   
 #include "decode/annotation.h"
@@ -32,27 +33,24 @@ using namespace std;
 namespace pv {
 namespace data {
 
-DecoderModel::DecoderModel(QObject *parent)
-    : QAbstractTableModel(parent),
-      _decoder_stack(NULL)
+DecoderModel::DecoderModel()
+    : _decoder_stack(NULL)
 {
 }
 
 void DecoderModel::setDecoderStack(DecoderStack *decoder_stack)
 {
-    beginResetModel();
     _decoder_stack = decoder_stack;
-    endResetModel();
 }
  
-int DecoderModel::rowCount(const QModelIndex & /* parent */) const
+int DecoderModel::rowCount() const
 {
     if (_decoder_stack)
         return _decoder_stack->list_annotation_size();
     else
         return 100;
 }
-int DecoderModel::columnCount(const QModelIndex & /* parent */) const
+int DecoderModel::columnCount() const
 {
     if (_decoder_stack)
         return _decoder_stack->list_rows_size();
@@ -60,41 +58,25 @@ int DecoderModel::columnCount(const QModelIndex & /* parent */) const
         return 1;
 }
 
-QVariant DecoderModel::data(const QModelIndex &index, int role) const
+std::string DecoderModel::cellText(int row, int column) const
 {
-    if (!index.isValid())
-        return QVariant();
-
-    if (role == Qt::TextAlignmentRole) {
-        return int(Qt::AlignLeft | Qt::AlignVCenter);
-    }
-    else if (role == Qt::DisplayRole) {
-        if (_decoder_stack) {
-            pv::data::decode::Annotation ann;
-            if (_decoder_stack->list_annotation(&ann, index.column(), index.row())) {
-                return ann.annotations().at(0);
-            }
+    if (_decoder_stack) {
+        pv::data::decode::Annotation ann;
+        if (_decoder_stack->list_annotation(&ann, column, row)) {
+            return ann.annotations().at(0);
         }
     }
-    return QVariant();
+    return std::string();
 }
 
-QVariant DecoderModel::headerData(int section,
-                                   Qt::Orientation  orientation,
-                                   int role) const
+std::string DecoderModel::columnTitle(int column) const
 {
-    if (role != Qt::DisplayRole)
-        return QVariant();
-
-    if (orientation == Qt::Vertical)
-        return section;
-
     if (_decoder_stack) {
-        QString title;
-        if (_decoder_stack->list_row_title(section, title))
+        std::string title;
+        if (_decoder_stack->list_row_title(column, title))
             return title;
     }
-    return QVariant();
+    return std::string();
 }
 
 } // namespace data

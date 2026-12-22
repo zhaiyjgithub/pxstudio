@@ -20,6 +20,10 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301 USA
  */
 
+#include <string>
+#include "../util/strutil.h"
+#include <vector>
+#include <cstdint>
 #include "dial.h"
 
 #include <algorithm>
@@ -29,7 +33,7 @@ namespace pv {
 namespace model {
 
 Dial::Dial(uint64_t div, uint64_t step, const std::vector<uint64_t> &value,
-           const std::vector<QString> &unit, bool isMath)
+           const std::vector<std::string> &unit, bool isMath)
     : _div(div), _step(step), _value(value), _unit(unit), _sel(0), _factor(1),
       _is_math(isMath)
 {
@@ -81,7 +85,7 @@ void Dial::set_factor(uint64_t factor)
         _factor = factor;
 }
 
-QString Dial::display_text() const
+std::string Dial::display_text() const
 {
     uint64_t displayValue = get_value() * _factor;
     size_t displayIndex = 0;
@@ -89,7 +93,7 @@ QString Dial::display_text() const
         displayValue = displayValue / _step;
         displayIndex++;
     }
-    return QString::number(displayValue) + _unit[displayIndex] + "/div";
+    return pv::util::uint_to_string(displayValue) + _unit[displayIndex] + "/div";
 }
 
 } // namespace model

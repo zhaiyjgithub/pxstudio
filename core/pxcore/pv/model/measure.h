@@ -23,8 +23,9 @@
 #ifndef PXCORE_PV_MODEL_MEASURE_H
 #define PXCORE_PV_MODEL_MEASURE_H
 
+#include <string>
+#include <cstdint>
 #include <stdint.h>
-#include <QString>
 
 namespace pv {
 namespace data {
@@ -75,13 +76,13 @@ extern const char *const UnknownStr;
  * Text formats of the old ruler, kept so measurements compare byte for
  * byte with PXTOOL golden output.
  */
-QString format_time(double t, int prefix, unsigned int precision = 2);
-QString format_real_time(uint64_t delta_index, uint64_t sample_rate);
-QString format_freq(double period, unsigned int precision = 2);
-QString format_real_freq(uint64_t delta_index, uint64_t sample_rate);
+std::string format_time(double t, int prefix, unsigned int precision = 2);
+std::string format_real_time(uint64_t delta_index, uint64_t sample_rate);
+std::string format_freq(double period, unsigned int precision = 2);
+std::string format_real_freq(uint64_t delta_index, uint64_t sample_rate);
 
 /** "width" / "period" / "frequency" / "duty" strings of a pulse (old get_measure()). */
-QString pulse_measure_text(const LogicPulse &p, const QString &option);
+std::string pulse_measure_text(const LogicPulse &p, const std::string &option);
 
 } // namespace model
 } // namespace pv

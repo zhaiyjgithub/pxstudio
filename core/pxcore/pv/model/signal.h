@@ -23,6 +23,7 @@
 #ifndef PXCORE_PV_MODEL_SIGNAL_H
 #define PXCORE_PV_MODEL_SIGNAL_H
 
+#include <string>
 #include <libsigrok.h>
 
 #include "trace.h"
@@ -42,7 +43,7 @@ protected:
 
 public:
     bool enabled() override;
-    void set_name(QString name) override;
+    void set_name(std::string name) override;
 
     inline const sr_channel* probe() const { return _probe; }
 

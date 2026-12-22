@@ -19,6 +19,8 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301 USA
  */
 
+#include <string>
+#include "../../util/strutil.h"
 #include "row.h"
 
 #include <libsigrokdecode.h>
@@ -30,9 +32,9 @@ namespace decode {
 
 namespace {
 
-QString decoder_display_name(const srd_decoder *decoder)
+std::string decoder_display_name(const srd_decoder *decoder)
 {
-    return QString::fromUtf8((decoder && decoder->name) ? decoder->name : "");
+    return std::string((decoder && decoder->name) ? decoder->name : "");
 }
 
 } // namespace
@@ -66,36 +68,32 @@ Row& Row::operator=(const Row &o)
 	return (*this);
 }
 
-QString Row::title() const
+std::string Row::title() const
 {
 	if (_decoder && _decoder->name && _row && _row->desc)
-		return QString("%1: %2")
-			.arg(decoder_display_name(_decoder))
-			.arg(QString::fromUtf8(_row->desc));
+		return pv::util::arg("%1: %2", decoder_display_name(_decoder), std::string(_row->desc));
 
 	if (_decoder && _decoder->name)
 		return decoder_display_name(_decoder);
 
 	if (_row && _row->desc)
-		return QString::fromUtf8(_row->desc);
+		return std::string(_row->desc);
 
-	return QString();
+	return std::string();
 }
 
-QString Row::title_id() const
+std::string Row::title_id() const
 {
 	if (_decoder && _decoder->id && _row && _row->desc)
-		return QString("%1: %2")
-			.arg(QString::fromUtf8(_decoder->id))
-			.arg(QString::fromUtf8(_row->desc));
+		return pv::util::arg("%1: %2", std::string(_decoder->id), std::string(_row->desc));
 
 	if (_decoder && _decoder->id)
-		return QString::fromUtf8(_decoder->id);
+		return std::string(_decoder->id);
 
 	if (_row && _row->desc)
-		return QString::fromUtf8(_row->desc);
+		return std::string(_row->desc);
 
-	return QString();
+	return std::string();
 }
 
 bool Row::operator<(const Row &other) const

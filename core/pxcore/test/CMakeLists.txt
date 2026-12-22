@@ -17,8 +17,7 @@
 ## along with this program.  If not, see <http://www.gnu.org/licenses/>.
 ##
 
-# Headless pxcore tests. No Qt GUI, no widgets: everything links against
-# the pxcore library (Qt6::Core only).
+# Headless pxcore tests: everything links against the pxcore library.
 
 find_package(Boost CONFIG REQUIRED)
 
@@ -54,7 +53,34 @@ add_test(NAME pxcore_session
     COMMAND pxcore_session_test ${PROJECT_SOURCE_DIR}/resources ${PXCORE_OUTPUT_DIR})
 set_tests_properties(pxcore_session PROPERTIES TIMEOUT 120)
 
-# pxcore must not pull in Qt GUI modules or libpython.
-add_test(NAME pxcore_qt_core_only
-    COMMAND ${CMAKE_COMMAND} -DBINARIES=$<TARGET_FILE:pxcore_unit_tests>$<SEMICOLON>$<TARGET_FILE:pxcore_session_test>
-        -P ${CMAKE_CURRENT_SOURCE_DIR}/check_qt_core_only.cmake)
+# Golden data (produced once by the former Qt based build): JSON, string and time formatting,
+# and the files the session writes.
+target_sources(pxcore_unit_tests PRIVATE
+    test_strutil.cpp
+    test_json_golden.cpp
+    test_timeutil.cpp
+    test_paths.cpp
+    test_settings.cpp
+    test_io_options.cpp
+    test_eventloop.cpp
+    test_signal.cpp
+)
+target_compile_definitions(pxcore_unit_tests PRIVATE
+    PXCORE_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/golden")
+add_executable(pxcore_file_compat_test test_file_compat.cpp)
+target_link_libraries(pxcore_file_compat_test PRIVATE pxcore)
+target_compile_definitions(pxcore_file_compat_test PRIVATE
+    PXCORE_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/golden")
+add_dependencies(pxcore_file_compat_test c_decoders)
+set_target_properties(pxcore_file_compat_test PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/tests
+    BUILD_RPATH ${PXCORE_OUTPUT_DIR})
+foreach(mode save load)
+    add_test(NAME pxcore_file_compat_${mode}
+        COMMAND pxcore_file_compat_test ${PROJECT_SOURCE_DIR}/resources ${PXCORE_OUTPUT_DIR} ${mode})
+    set_tests_properties(pxcore_file_compat_${mode} PROPERTIES TIMEOUT 120)
+endforeach()
+# pxcore must not link Qt, ICU or libpython.
+add_test(NAME pxcore_no_qt
+    COMMAND ${CMAKE_COMMAND} -DBINARIES=$<TARGET_FILE:pxcore_unit_tests>$<SEMICOLON>$<TARGET_FILE:pxcore_session_test>$<SEMICOLON>$<TARGET_FILE:pxcore_file_compat_test>
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/check_no_qt.cmake)

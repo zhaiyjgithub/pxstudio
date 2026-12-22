@@ -23,6 +23,8 @@
 #ifndef PXCORE_PV_MODEL_SPECTRUMTRACE_H
 #define PXCORE_PV_MODEL_SPECTRUMTRACE_H
 
+#include <string>
+#include <cstdint>
 #include <vector>
 
 #include "trace.h"
@@ -80,15 +82,15 @@ public:
     int view_mode() const { return _view_mode; }
     void set_view_mode(unsigned int mode);
     /** Ids of the view modes, in ViewMode order (labels are up to the UI). */
-    static std::vector<QString> get_view_modes_support();
+    static std::vector<std::string> get_view_modes_support();
 
     /** Ids of the FFT windows, in SpectrumStack window order. */
-    static std::vector<QString> get_windows_support();
+    static std::vector<std::string> get_windows_support();
     static std::vector<uint64_t> get_length_support();
 
     data::SpectrumStack* get_spectrum_stack() { return _spectrum_stack; }
 
-    static QString format_freq(double freq, unsigned precision = 2);
+    static std::string format_freq(double freq, unsigned precision = 2);
 
 private:
     SigSession *_session;

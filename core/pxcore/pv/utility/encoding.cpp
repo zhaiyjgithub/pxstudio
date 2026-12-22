@@ -20,8 +20,6 @@
  */
 #include "encoding.h"
 
-#include <QTextStream>
-#include <QStringConverter>
 
 namespace pv{
 namespace encoding{
@@ -30,9 +28,5 @@ namespace encoding{
     {
     }
 
-    void set_utf8(QTextStream &stream)
-    {
-        stream.setEncoding(QStringConverter::Utf8);
-    }
 }
 }

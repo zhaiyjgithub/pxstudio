@@ -23,19 +23,24 @@
 #ifndef DSVIEW_PV_STORESESSION_H
 #define DSVIEW_PV_STORESESSION_H
 
+#include <vector>
+#include <cstdint>
 #include <stdint.h>
 #include <set>
 #include <string>
 #include <thread>
-#include <QObject>
-#include <QFile>
-#include <QFileInfo>
+#include <list>
+#include <memory>
+#include "util/signal.h"
 #include <libsigrok.h>
+#include <fstream>
 
 #include "interface/icallbacks.h"
 #include "data/iooptions.h"
 
 #include "ZipMaker.h"
+#include "util/json.h"
+#include "util/paths.h"
 
 namespace pv {
 
@@ -59,16 +64,15 @@ class Decoder;
  */
 struct DecoderLoadResult
 {
-    QString saved_id;
-    QString resolved_id;
+    std::string saved_id;
+    std::string resolved_id;
     int     trace_index = -1;
     bool    missing_channels = false;
-    QString error;
+    std::string error;
 };
 
-class StoreSession : public QObject
+class StoreSession
 {
-	Q_OBJECT
   
 public:
     StoreSession(SigSession *session);
@@ -76,7 +80,7 @@ public:
 	~StoreSession();
     SigSession* session();
     void get_progress(uint64_t *writed, uint64_t *total);
-	const QString& error();
+	const std::string& error();
     bool save_start();
     bool export_start();
     bool validateExportFormat();
@@ -90,32 +94,32 @@ private:
     void save_dso(pv::data::DsoSnapshot *dso_snapshot);
     void save_mso(pv::data::LogicSnapshot *logic_snapshot,
                   pv::data::AnalogSnapshot *analog_snapshot);
-    void abort_save(const QString &error = QString());
+    void abort_save(const std::string &error = std::string());
     bool meta_gen(data::Snapshot *snapshot, std::string &str);
     void export_proc(pv::data::Snapshot *snapshot);
     void export_exec(pv::data::Snapshot *snapshot);
     bool decoders_gen(std::string &str);
-    bool add_saved_decoder(const QString &saved_id,
+    bool add_saved_decoder(const std::string &saved_id,
                            std::list<pv::data::decode::Decoder*> &sub_decoders,
                            DecoderLoadResult &result);
  
 
 public:    
-    bool gen_decoders_json(QJsonArray &array);
-    bool load_decoders(QJsonArray &dec_array,
+    bool gen_decoders_json(util::Json &array);
+    bool load_decoders(const util::Json &dec_array,
                        std::vector<DecoderLoadResult> *results = nullptr);
-    QString MakeSaveFile();
-    QString MakeExportFile();
-    void setOutputFileName(const QString &fileName)
+    std::string MakeSaveFile();
+    std::string MakeExportFile();
+    void setOutputFileName(const std::string &fileName)
     {
         _file_name = fileName;
-        _suffix = QFileInfo(fileName).suffix();
+        _suffix = util::suffix(fileName);
     }
-    void setSelectedOutputFormatId(const QString &format_id);
+    void setSelectedOutputFormatId(const std::string &format_id);
     void setSelectedOutputOptions(const data::IoOptions &options);
     bool hasExplicitSelectedOutputFormat() const;
 
-    inline QString GetFileName(){
+    inline std::string GetFileName(){
         return _file_name;
     }
 
@@ -144,32 +148,33 @@ public:
     }
 
 private:
-    bool append_output(QFile &file, GString *chunk);
+    bool append_output(std::ofstream &file, GString *chunk);
     double get_integer(GVariant * var);
     void MakeChunkName(char *chunk_name, int chunk_num, int index, int type, int version);
 
-signals:
-	void progress_updated();
+public:
+	// Emitted by the writer thread; `progress_updated()` emits.
+	pv::util::Signal<> progress_updated;
 
 public:
    ISessionDataGetter   *_sessionDataGetter;
 
 private:
-    QString         _file_name;
-    QString         _suffix;
+    std::string         _file_name;
+    std::string         _suffix;
     SigSession      *_session;
 	std::thread     _thread;
     const struct sr_output_module* _outModule;
-    QString         _selectedOutputFormatId;
+    std::string         _selectedOutputFormatId;
     bool            _selectedOutputFormatExplicit = false;
-    QString         _selectedOptionsFormatId;
+    std::string         _selectedOptionsFormatId;
     data::IoOptions _selectedOutputOptions{nullptr};
     bool            _hasSelectedOutputOptions = false;
  
 	uint64_t        _units_stored;
 	uint64_t        _unit_count;
     bool            _has_error;
-	QString         _error;
+	std::string         _error;
     volatile bool   _canceled;
     ZipMaker        m_zipDoc;  
     uint64_t        _start_index;

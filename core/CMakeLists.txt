@@ -36,7 +36,7 @@ set(DS_VERSION_MICRO 0)
 set(DS_VERSION_STRING ${DS_VERSION_MAJOR}.${DS_VERSION_MINOR}.${DS_VERSION_MICRO})
 
 option(PXCORE_BUILD_TESTS "Build the core tests" ON)
-option(PXCORE_BUILD_PXCORE "Build the pxcore C++ library (needs Qt6::Core)" ON)
+option(PXCORE_BUILD_PXCORE "Build the pxcore C++ library" ON)
 option(PXCORE_ENABLE_UPSTREAM_COMPAT_DEMO "Build the upstream-compat demo driver" ON)
 option(PXCORE_ENABLE_UPSTREAM_FX2LAFW "Build the upstream-compat fx2lafw scan-only driver" OFF)
 # The Rust bridge (ext/pxstudio-core) links everything statically into the

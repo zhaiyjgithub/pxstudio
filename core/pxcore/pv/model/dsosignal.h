@@ -23,6 +23,8 @@
 #ifndef PXCORE_PV_MODEL_DSOSIGNAL_H
 #define PXCORE_PV_MODEL_DSOSIGNAL_H
 
+#include <string>
+#include <cstdint>
 #include "signal.h"
 #include "dial.h"
 
@@ -53,7 +55,7 @@ public:
 
 private:
     static const uint64_t vDialUnitCount = 2;
-    static const QString vDialUnit[vDialUnitCount];
+    static const std::string vDialUnit[vDialUnitCount];
     static const uint8_t DefaultBits = 8;
     static const int TrigHRng = 2;
 
@@ -143,8 +145,8 @@ public:
     /** Voltage in mV at a sample. */
     double get_voltage(uint64_t index);
     /** Formats a raw-sample delta as a voltage; `scaled` means v is a height ratio. */
-    QString get_voltage(double v, int p, bool scaled = false);
-    static QString get_time(double t);
+    std::string get_voltage(double v, int p, bool scaled = false);
+    static std::string get_time(double t);
 
     /**
      * Refreshes the automatic measurements from the device status
@@ -157,7 +159,7 @@ public:
      * values, step auto-set, and update the trigger sub-sample offset.
      */
     void prepare_frame();
-    QString get_measure(enum DSO_MEASURE_TYPE type);
+    std::string get_measure(enum DSO_MEASURE_TYPE type);
     /**
      * The number get_measure() formats: voltages in V, times in s,
      * frequency in Hz, duty and overshoot in %, the pulse count as is.

@@ -22,10 +22,11 @@
 #ifndef DEVICE_AGENT_H
 #define DEVICE_AGENT_H
  
+#include <string>
+#include <cstdint>
 #include <glib.h>
 #include <stdint.h>
 #include <libsigrok.h>
-#include <QString>
 #include <vector>
 
 class IDeviceAgentCallback
@@ -49,15 +50,15 @@ public:
         return _custom_device;
     }
 
-    inline QString name(){
+    inline std::string name(){
         return _dev_name;
     }
 
-    inline QString path(){
+    inline std::string path(){
         return _path;
     }
 
-    inline QString driver_name(){
+    inline std::string driver_name(){
         return _driver_name;
     }
 
@@ -168,9 +169,9 @@ public:
     void bind_custom_device(struct sr_dev_inst *di,
                             int dev_type,
                             int work_mode,
-                            const QString &name,
-                            const QString &path,
-                            const QString &driver_name,
+                            const std::string &name,
+                            const std::string &path,
+                            const std::string &driver_name,
                             uint64_t sample_rate,
                             uint64_t sample_limit);
 
@@ -198,7 +199,7 @@ public:
 
     bool check_firmware_version();
 
-    QString get_demo_operation_mode(); 
+    std::string get_demo_operation_mode(); 
 
 public:
     GVariant* get_config_list(const sr_channel_group *group, int key);
@@ -207,7 +208,7 @@ public:
     bool set_config(int key, GVariant *data, const sr_channel *ch = NULL, const sr_channel_group *cg = NULL);
     bool have_config(int key, const sr_channel *ch = NULL, const sr_channel_group *cg = NULL);
 
-    bool get_config_string(int key, QString &value, const sr_channel *ch = NULL, const sr_channel_group *cg = NULL);
+    bool get_config_string(int key, std::string &value, const sr_channel *ch = NULL, const sr_channel_group *cg = NULL);
     bool set_config_string(int key, const char *value, const sr_channel *ch = NULL, const sr_channel_group *cg = NULL);
 
     bool get_config_bool(int key, bool &value, const sr_channel *ch = NULL, const sr_channel_group *cg = NULL);
@@ -255,9 +256,9 @@ public:
 private:
     ds_device_handle _dev_handle;
     int         _dev_type;
-    QString     _dev_name;
-    QString     _driver_name;
-    QString     _path;
+    std::string     _dev_name;
+    std::string     _driver_name;
+    std::string     _path;
     bool        _is_new_device;
     struct sr_dev_inst  *_di; 
     IDeviceAgentCallback *_callback;

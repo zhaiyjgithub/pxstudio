@@ -20,6 +20,9 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301 USA
  */
 
+#include <string>
+#include "../util/strutil.h"
+#include <cstdint>
 #include "analogsignal.h"
 
 #include <algorithm>
@@ -166,9 +169,9 @@ bool AnalogSignal::get_mapDefault()
     return isDefault;
 }
 
-QString AnalogSignal::get_mapUnit()
+std::string AnalogSignal::get_mapUnit()
 {
-    QString unit;
+    std::string unit;
     session->get_device()->get_config_string(SR_CONF_PROBE_MAP_UNIT, unit, _probe, NULL);
     return unit;
 }
@@ -226,14 +229,14 @@ double AnalogSignal::get_zero_ratio()
     return value2ratio(_zero_offset);
 }
 
-QString AnalogSignal::get_voltage(double ratio, int p)
+std::string AnalogSignal::get_voltage(double ratio, int p)
 {
     const double mapRange = (get_mapMax() - get_mapMin()) * 1000;
-    const QString mapUnit = get_mapUnit();
+    const std::string mapUnit = get_mapUnit();
     const double v = ratio * mapRange;
 
-    return abs(v) >= 1000 ? QString::number(v / 1000.0, 'f', p) + mapUnit
-                          : QString::number(v, 'f', p) + "m" + mapUnit;
+    return abs(v) >= 1000 ? pv::util::number(v / 1000.0, 'f', p) + mapUnit
+                          : pv::util::number(v, 'f', p) + "m" + mapUnit;
 }
 
 } // namespace model

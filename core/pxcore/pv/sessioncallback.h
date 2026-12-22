@@ -24,8 +24,7 @@
 
 #include <cstdint>
 #include <string>
-#include <QtGlobal>
-#include <QString>
+#include <cstdint>
 #include "interface/icallbacks.h"
 
 namespace pv {
@@ -60,17 +59,17 @@ public:
     void update_capture() override;
     void cur_snap_samplerate_changed() override;
     void signals_changed() override;
-    void receive_trigger(quint64 trigger_pos) override;
+    void receive_trigger(uint64_t trigger_pos) override;
     void frame_ended() override;
     void frame_began() override;
     void show_region(uint64_t start, uint64_t end, bool keep) override;
     void show_wait_trigger() override;
     void repeat_hold(int percent) override;
     void decode_done() override;
-    void receive_data_len(quint64 len) override;
+    void receive_data_len(uint64_t len) override;
     void receive_header() override;
     void trigger_message(int msg) override;
-    void delay_prop_msg(QString strMsg) override;
+    void delay_prop_msg(const std::string &strMsg) override;
 
 private:
     ISessionCallback *_target;

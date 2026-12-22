@@ -10,6 +10,9 @@
  * (at your option) any later version.
  */
 
+#include <string>
+#include <vector>
+#include <cstdint>
 #include "analogpacketadapter.h"
 
 #include <cmath>
@@ -26,7 +29,7 @@ extern "C" {
 namespace pv {
 namespace data {
 
-AnalogChannelRef::AnalogChannelRef(const QString &channelName,
+AnalogChannelRef::AnalogChannelRef(const std::string &channelName,
                                    uint16_t channelIndex)
     : name(channelName), index(channelIndex)
 {
@@ -34,8 +37,8 @@ AnalogChannelRef::AnalogChannelRef(const QString &channelName,
 
 AnalogChannelRef::AnalogChannelRef(sr_channel *sourceChannel)
     : name(sourceChannel && sourceChannel->name
-               ? QString::fromUtf8(sourceChannel->name)
-               : QString()),
+               ? std::string(sourceChannel->name)
+               : std::string()),
       index(sourceChannel ? sourceChannel->index : 0),
       channel(sourceChannel)
 {
@@ -123,14 +126,14 @@ void AnalogPacket::moveFrom(AnalogPacket &&other) noexcept
 }
 
 AnalogPacket makeAnalogPacket(
-    const QVector<AnalogChannelRef> &channelRefs,
+    const std::vector<AnalogChannelRef> &channelRefs,
     const std::vector<float> &interleavedSamples,
     uint64_t samplesPerChannel,
     uint64_t samplerate,
     int mq,
     int unit)
 {
-    if (channelRefs.isEmpty())
+    if (channelRefs.empty())
         throw std::invalid_argument("Analog packet requires at least one channel");
     if (samplesPerChannel == 0 || samplerate == 0)
         throw std::invalid_argument("Analog packet requires samples and samplerate");
@@ -155,14 +158,14 @@ AnalogPacket makeAnalogPacket(
                 !channel->name)
                 throw std::invalid_argument("Invalid borrowed analog channel");
         } else {
-            if (ref.name.isEmpty())
+            if (ref.name.empty())
                 throw std::invalid_argument("Analog channel requires a name");
             channel = g_new0(sr_channel, 1);
             channel->index = ref.index;
             channel->type = SR_CHANNEL_ANALOG;
             channel->enabled = TRUE;
-            channel->name = g_strdup(ref.name.toUtf8().constData());
-            result.ownedChannels_.append(channel);
+            channel->name = g_strdup(ref.name.c_str());
+            result.ownedChannels_.push_back(channel);
         }
 
         if (g_slist_find(result.channels, channel))
@@ -194,10 +197,10 @@ std::vector<float> convertUnsigned8AnalogSamples(
     const uint8_t *interleavedSamples,
     uint64_t samplesPerChannel,
     uint32_t sourceChannelCount,
-    const QVector<Unsigned8AnalogConversion> &conversions)
+    const std::vector<Unsigned8AnalogConversion> &conversions)
 {
     if (!interleavedSamples || samplesPerChannel == 0 ||
-        sourceChannelCount == 0 || conversions.isEmpty())
+        sourceChannelCount == 0 || conversions.empty())
         throw std::invalid_argument("Invalid unsigned analog sample source");
 
     const uint64_t outputChannelCount =

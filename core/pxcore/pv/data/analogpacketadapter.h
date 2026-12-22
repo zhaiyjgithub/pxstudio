@@ -13,11 +13,10 @@
 #ifndef DSVIEW_PV_DATA_ANALOGPACKETADAPTER_H
 #define DSVIEW_PV_DATA_ANALOGPACKETADAPTER_H
 
+#include <string>
 #include <cstdint>
 #include <vector>
 
-#include <QString>
-#include <QVector>
 
 #include "libsigrok.h"
 
@@ -25,10 +24,10 @@ namespace pv {
 namespace data {
 
 struct AnalogChannelRef {
-    AnalogChannelRef(const QString &name, uint16_t index);
+    AnalogChannelRef(const std::string &name, uint16_t index);
     explicit AnalogChannelRef(sr_channel *channel);
 
-    QString name;
+    std::string name;
     uint16_t index = 0;
     sr_channel *channel = nullptr;
 };
@@ -64,10 +63,10 @@ private:
     void rebind();
     void moveFrom(AnalogPacket &&other) noexcept;
 
-    QVector<sr_channel *> ownedChannels_;
+    std::vector<sr_channel *> ownedChannels_;
 
     friend AnalogPacket makeAnalogPacket(
-        const QVector<AnalogChannelRef> &channels,
+        const std::vector<AnalogChannelRef> &channels,
         const std::vector<float> &interleavedSamples,
         uint64_t samplesPerChannel,
         uint64_t samplerate,
@@ -76,7 +75,7 @@ private:
 };
 
 AnalogPacket makeAnalogPacket(
-    const QVector<AnalogChannelRef> &channels,
+    const std::vector<AnalogChannelRef> &channels,
     const std::vector<float> &interleavedSamples,
     uint64_t samplesPerChannel,
     uint64_t samplerate,
@@ -87,7 +86,7 @@ std::vector<float> convertUnsigned8AnalogSamples(
     const uint8_t *interleavedSamples,
     uint64_t samplesPerChannel,
     uint32_t sourceChannelCount,
-    const QVector<Unsigned8AnalogConversion> &conversions);
+    const std::vector<Unsigned8AnalogConversion> &conversions);
 
 } // namespace data
 } // namespace pv

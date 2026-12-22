@@ -1,8 +1,8 @@
 //! The core thread (design §4.1).
 //!
-//! One thread per process owns the `QCoreApplication`, the `SigSession` and
-//! the services; pxcore keeps QtCore's event loop (timers, queued
-//! connections), so every call into it runs on that thread. Rust queues
+//! One thread per process owns the `pv::util::EventLoop`, the `SigSession` and
+//! the services; pxcore runs its timers and queued connections on that loop,
+//! so every call into it runs on that thread. Rust queues
 //! closures ([`call`]) and gets their results back through a oneshot
 //! channel, which any executor can await: NSH tasks, or
 //! `futures_executor::block_on` in plain tests.

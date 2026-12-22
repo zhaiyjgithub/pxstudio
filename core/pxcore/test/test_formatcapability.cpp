@@ -19,27 +19,29 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301 USA
  */
 
+#include <string>
+#include <vector>
 #include <boost/test/unit_test.hpp>
 
 #include <algorithm>
 
-#include <QStringList>
 
 #include "../pv/data/formatcapability.h"
+#include "../pv/util/strutil.h"
 
 using pv::data::FormatCapability;
 using pv::data::FormatKind;
 
 namespace {
-QStringList ids(const QVector<FormatCapability> &formats)
+std::vector<std::string> ids(const std::vector<FormatCapability> &formats)
 {
-    QStringList result;
+    std::vector<std::string> result;
     for (const FormatCapability &format : formats)
-        result.append(format.id);
+        result.push_back(format.id);
     return result;
 }
 
-FormatCapability find_id(const QVector<FormatCapability> &formats, const QString &id)
+FormatCapability find_id(const std::vector<FormatCapability> &formats, const std::string &id)
 {
     auto it = std::find_if(formats.begin(), formats.end(),
         [&](const FormatCapability &format) { return format.id == id; });
@@ -53,8 +55,8 @@ BOOST_AUTO_TEST_SUITE(formatcapability)
 
 BOOST_AUTO_TEST_CASE(enumerates_current_input_formats)
 {
-    const QVector<FormatCapability> inputs = pv::data::importFormats();
-    const QStringList expected = {
+    const std::vector<FormatCapability> inputs = pv::data::importFormats();
+    const std::vector<std::string> expected = {
         "binary", "chronovu-la8", "csv", "isf", "logicport", "null",
         "protocoldata", "raw_analog", "saleae", "stf", "trace32_ad",
         "vcd", "wav"
@@ -64,14 +66,14 @@ BOOST_AUTO_TEST_CASE(enumerates_current_input_formats)
 
     const FormatCapability vcd = find_id(inputs, "vcd");
     BOOST_CHECK(vcd.kind == FormatKind::Import);
-    BOOST_CHECK_EQUAL(vcd.description.toStdString(), "Value Change Dump data");
-    BOOST_CHECK(vcd.dialogFilter.contains("*.vcd"));
-    BOOST_CHECK(vcd.menuText.contains("Value Change Dump data"));
+    BOOST_CHECK_EQUAL(vcd.description, "Value Change Dump data");
+    BOOST_CHECK(pv::util::contains(vcd.dialogFilter, "*.vcd"));
+    BOOST_CHECK(pv::util::contains(vcd.menuText, "Value Change Dump data"));
 }
 
 BOOST_AUTO_TEST_CASE(enumerates_current_output_formats)
 {
-    const QVector<FormatCapability> outputs = pv::data::exportFormats();
+    const std::vector<FormatCapability> outputs = pv::data::exportFormats();
 
     BOOST_CHECK(find_id(outputs, "csv").id == "csv");
     BOOST_CHECK(find_id(outputs, "vcd").id == "vcd");
@@ -80,24 +82,24 @@ BOOST_AUTO_TEST_CASE(enumerates_current_output_formats)
 
     const FormatCapability csv = find_id(outputs, "csv");
     BOOST_CHECK(csv.kind == FormatKind::Export);
-    BOOST_CHECK_EQUAL(csv.description.toStdString(), "Comma-separated values");
-    BOOST_CHECK(csv.dialogFilter.contains("*.csv"));
-    BOOST_CHECK(csv.menuText.contains("Comma-separated values"));
+    BOOST_CHECK_EQUAL(csv.description, "Comma-separated values");
+    BOOST_CHECK(pv::util::contains(csv.dialogFilter, "*.csv"));
+    BOOST_CHECK(pv::util::contains(csv.menuText, "Comma-separated values"));
 }
 
 BOOST_AUTO_TEST_CASE(native_open_filter_precedes_import_filters)
 {
-    const QString filter = pv::data::openDialogFilter();
+    const std::string filter = pv::data::openDialogFilter();
 
-    BOOST_CHECK(filter.startsWith("DSView Data (*.dsl)"));
-    BOOST_CHECK(filter.contains("Comma-separated values"));
-    BOOST_CHECK(filter.contains("Value Change Dump data (*.vcd)"));
-    BOOST_CHECK(filter.contains("Microsoft WAV file format data (*.wav)"));
+    BOOST_CHECK(pv::util::starts_with(filter, "DSView Data (*.dsl)"));
+    BOOST_CHECK(pv::util::contains(filter, "Comma-separated values"));
+    BOOST_CHECK(pv::util::contains(filter, "Value Change Dump data (*.vcd)"));
+    BOOST_CHECK(pv::util::contains(filter, "Microsoft WAV file format data (*.wav)"));
 }
 
 BOOST_AUTO_TEST_CASE(import_capabilities_report_option_availability)
 {
-    const QVector<FormatCapability> inputs = pv::data::importFormats();
+    const std::vector<FormatCapability> inputs = pv::data::importFormats();
 
     BOOST_CHECK(find_id(inputs, "csv").hasOptions);
     BOOST_CHECK(find_id(inputs, "vcd").hasOptions);
@@ -107,33 +109,33 @@ BOOST_AUTO_TEST_CASE(import_capabilities_report_option_availability)
 
 BOOST_AUTO_TEST_CASE(import_menu_labels_are_stable)
 {
-    const QVector<FormatCapability> inputs = pv::data::importFormats();
+    const std::vector<FormatCapability> inputs = pv::data::importFormats();
 
     const FormatCapability vcd = find_id(inputs, "vcd");
     const FormatCapability wav = find_id(inputs, "wav");
 
-    BOOST_CHECK_EQUAL(vcd.menuText.toStdString(), "Import Value Change Dump data...");
-    BOOST_CHECK_EQUAL(wav.menuText.toStdString(), "Import Microsoft WAV file format data...");
+    BOOST_CHECK_EQUAL(vcd.menuText, "Import Value Change Dump data...");
+    BOOST_CHECK_EQUAL(wav.menuText, "Import Microsoft WAV file format data...");
 }
 
 BOOST_AUTO_TEST_CASE(export_menu_labels_are_stable)
 {
-    const QVector<FormatCapability> outputs = pv::data::exportFormats();
+    const std::vector<FormatCapability> outputs = pv::data::exportFormats();
 
-    BOOST_CHECK_EQUAL(find_id(outputs, "csv").menuText.toStdString(),
+    BOOST_CHECK_EQUAL(find_id(outputs, "csv").menuText,
                       "Export Comma-separated values...");
-    BOOST_CHECK_EQUAL(find_id(outputs, "vcd").menuText.toStdString(),
+    BOOST_CHECK_EQUAL(find_id(outputs, "vcd").menuText,
                       "Export Value Change Dump...");
 }
 
 BOOST_AUTO_TEST_CASE(export_menu_order_keeps_dsview_formats_first)
 {
-    const QStringList expected = {
+    const std::vector<std::string> expected = {
         "csv", "vcd", "gnuplot", "srzip", "analog", "ascii", "binary",
         "bits", "chronovu-la8", "hex", "null", "ols", "wav", "wavedrom"
     };
 
-    const QStringList actual = pv::data::exportMenuIds();
+    const std::vector<std::string> actual = pv::data::exportMenuIds();
     BOOST_CHECK(actual == expected);
 }
 
@@ -152,7 +154,7 @@ BOOST_AUTO_TEST_CASE(option_dialog_is_required_only_for_optioned_formats)
 
 BOOST_AUTO_TEST_CASE(export_capabilities_describe_data_compatibility)
 {
-    const QVector<FormatCapability> outputs = pv::data::exportFormats();
+    const std::vector<FormatCapability> outputs = pv::data::exportFormats();
 
     const FormatCapability csv = find_id(outputs, "csv");
     BOOST_CHECK(csv.supportsLogic);
@@ -173,105 +175,105 @@ BOOST_AUTO_TEST_CASE(export_capabilities_describe_data_compatibility)
 
 BOOST_AUTO_TEST_CASE(export_compatibility_errors_name_format_and_data_type)
 {
-    const QVector<FormatCapability> outputs = pv::data::exportFormats();
+    const std::vector<FormatCapability> outputs = pv::data::exportFormats();
     const FormatCapability vcd = find_id(outputs, "vcd");
     const FormatCapability wav = find_id(outputs, "wav");
     const FormatCapability null_output = find_id(outputs, "null");
 
-    const QString analog_error = pv::data::exportCompatibilityError(
+    const std::string analog_error = pv::data::exportCompatibilityError(
         vcd, pv::data::ExportDataType::Analog);
-    BOOST_CHECK(analog_error.contains(vcd.description));
-    BOOST_CHECK(analog_error.contains("analog", Qt::CaseInsensitive));
+    BOOST_CHECK(pv::util::contains(analog_error, vcd.description));
+    BOOST_CHECK(pv::util::icontains(analog_error, "analog"));
 
-    const QString logic_error = pv::data::exportCompatibilityError(
+    const std::string logic_error = pv::data::exportCompatibilityError(
         wav, pv::data::ExportDataType::Logic);
-    BOOST_CHECK(logic_error.contains(wav.description));
-    BOOST_CHECK(logic_error.contains("logic", Qt::CaseInsensitive));
+    BOOST_CHECK(pv::util::contains(logic_error, wav.description));
+    BOOST_CHECK(pv::util::icontains(logic_error, "logic"));
 
-    const QString dso_error = pv::data::exportCompatibilityError(
+    const std::string dso_error = pv::data::exportCompatibilityError(
         wav, pv::data::ExportDataType::Dso);
-    BOOST_CHECK(dso_error.contains(wav.description));
-    BOOST_CHECK(dso_error.contains("DSO"));
+    BOOST_CHECK(pv::util::contains(dso_error, wav.description));
+    BOOST_CHECK(pv::util::contains(dso_error, "DSO"));
 
     BOOST_CHECK(pv::data::exportCompatibilityError(
-        null_output, pv::data::ExportDataType::Dso).isEmpty());
+        null_output, pv::data::ExportDataType::Dso).empty());
 }
 
 BOOST_AUTO_TEST_CASE(generic_export_resolves_format_from_final_dialog_filter)
 {
-    const QVector<FormatCapability> outputs = pv::data::exportFormats();
+    const std::vector<FormatCapability> outputs = pv::data::exportFormats();
     const FormatCapability wav = find_id(outputs, "wav");
 
     const FormatCapability *resolved = pv::data::resolveExportFormatSelection(
-        outputs, QString(), wav.dialogFilter, QString());
+        outputs, std::string(), wav.dialogFilter, std::string());
 
     BOOST_REQUIRE(resolved != nullptr);
-    BOOST_CHECK_EQUAL(resolved->id.toStdString(), "wav");
+    BOOST_CHECK_EQUAL(resolved->id, "wav");
 }
 
 BOOST_AUTO_TEST_CASE(generic_export_resolves_format_from_final_suffix)
 {
-    const QVector<FormatCapability> outputs = pv::data::exportFormats();
+    const std::vector<FormatCapability> outputs = pv::data::exportFormats();
 
     const FormatCapability *resolved = pv::data::resolveExportFormatSelection(
-        outputs, QString(), QString(), QString("vcd"));
+        outputs, std::string(), std::string(), std::string("vcd"));
 
     BOOST_REQUIRE(resolved != nullptr);
-    BOOST_CHECK_EQUAL(resolved->id.toStdString(), "vcd");
+    BOOST_CHECK_EQUAL(resolved->id, "vcd");
 }
 
 BOOST_AUTO_TEST_CASE(generic_import_prefers_suffix_over_dialog_filter)
 {
-    const QVector<FormatCapability> inputs = pv::data::importFormats();
+    const std::vector<FormatCapability> inputs = pv::data::importFormats();
     const FormatCapability binary = find_id(inputs, "binary");
 
     const FormatCapability *resolved = pv::data::resolveImportFormatSelection(
-        inputs, QString(), binary.dialogFilter, QString("csv"));
+        inputs, std::string(), binary.dialogFilter, std::string("csv"));
 
     BOOST_REQUIRE(resolved != nullptr);
-    BOOST_CHECK_EQUAL(resolved->id.toStdString(), "csv");
+    BOOST_CHECK_EQUAL(resolved->id, "csv");
 }
 
 BOOST_AUTO_TEST_CASE(generic_import_falls_back_to_dialog_filter)
 {
-    const QVector<FormatCapability> inputs = pv::data::importFormats();
+    const std::vector<FormatCapability> inputs = pv::data::importFormats();
     const FormatCapability csv = find_id(inputs, "csv");
 
     const FormatCapability *resolved = pv::data::resolveImportFormatSelection(
-        inputs, QString(), csv.dialogFilter, QString());
+        inputs, std::string(), csv.dialogFilter, std::string());
 
     BOOST_REQUIRE(resolved != nullptr);
-    BOOST_CHECK_EQUAL(resolved->id.toStdString(), "csv");
+    BOOST_CHECK_EQUAL(resolved->id, "csv");
 }
 
 BOOST_AUTO_TEST_CASE(final_dialog_filter_controls_compatibility_validation)
 {
-    const QVector<FormatCapability> outputs = pv::data::exportFormats();
+    const std::vector<FormatCapability> outputs = pv::data::exportFormats();
     const FormatCapability wav = find_id(outputs, "wav");
 
     const FormatCapability *resolved = pv::data::resolveExportFormatSelection(
-        outputs, QString(), wav.dialogFilter, QString());
+        outputs, std::string(), wav.dialogFilter, std::string());
     BOOST_REQUIRE(resolved != nullptr);
 
-    const QString error = pv::data::exportCompatibilityError(
+    const std::string error = pv::data::exportCompatibilityError(
         *resolved, pv::data::ExportDataType::Logic);
 
-    BOOST_CHECK(error.contains(wav.description));
-    BOOST_CHECK(error.contains("logic", Qt::CaseInsensitive));
+    BOOST_CHECK(pv::util::contains(error, wav.description));
+    BOOST_CHECK(pv::util::icontains(error, "logic"));
 }
 
 BOOST_AUTO_TEST_CASE(export_capabilities_keep_declared_extensions)
 {
-    const QVector<FormatCapability> outputs = pv::data::exportFormats();
+    const std::vector<FormatCapability> outputs = pv::data::exportFormats();
 
-    BOOST_CHECK(find_id(outputs, "gnuplot").extensions == QStringList({"dat"}));
-    BOOST_CHECK(find_id(outputs, "srzip").extensions == QStringList({"sr"}));
-    BOOST_CHECK(find_id(outputs, "null").extensions.isEmpty());
+    BOOST_CHECK(find_id(outputs, "gnuplot").extensions == std::vector<std::string>({"dat"}));
+    BOOST_CHECK(find_id(outputs, "srzip").extensions == std::vector<std::string>({"sr"}));
+    BOOST_CHECK(find_id(outputs, "null").extensions.empty());
 }
 
 BOOST_AUTO_TEST_CASE(export_capabilities_report_option_availability)
 {
-    const QVector<FormatCapability> outputs = pv::data::exportFormats();
+    const std::vector<FormatCapability> outputs = pv::data::exportFormats();
 
     BOOST_CHECK(find_id(outputs, "csv").hasOptions);
     BOOST_CHECK(find_id(outputs, "srzip").hasOptions);
@@ -281,21 +283,21 @@ BOOST_AUTO_TEST_CASE(export_capabilities_report_option_availability)
 
 BOOST_AUTO_TEST_CASE(deferred_output_extensions_remain_unavailable_until_registered)
 {
-    const QVector<FormatCapability> outputs = pv::data::exportFormats();
+    const std::vector<FormatCapability> outputs = pv::data::exportFormats();
 
-    BOOST_CHECK(find_id(outputs, "chronovu-la8").extensions == QStringList({"kdt"}));
-    BOOST_CHECK(find_id(outputs, "ols").extensions == QStringList({"ols"}));
+    BOOST_CHECK(find_id(outputs, "chronovu-la8").extensions == std::vector<std::string>({"kdt"}));
+    BOOST_CHECK(find_id(outputs, "ols").extensions == std::vector<std::string>({"ols"}));
     BOOST_CHECK(find_id(outputs, "wavedrom").extensions ==
-                QStringList({"wavedrom", "json"}));
+                std::vector<std::string>({"wavedrom", "json"}));
 }
 
 BOOST_AUTO_TEST_SUITE_END()
 
 BOOST_AUTO_TEST_CASE(enumerates_final_export_format_manifest)
 {
-    const QVector<pv::data::FormatCapability> formats = pv::data::exportFormats();
-    const QStringList actual = ids(formats);
-    const QStringList expected = {
+    const std::vector<pv::data::FormatCapability> formats = pv::data::exportFormats();
+    const std::vector<std::string> actual = ids(formats);
+    const std::vector<std::string> expected = {
         "csv", "vcd", "gnuplot", "srzip",
         "analog", "ascii", "binary", "bits", "chronovu-la8",
         "hex", "null", "ols", "wav", "wavedrom"
@@ -303,5 +305,5 @@ BOOST_AUTO_TEST_CASE(enumerates_final_export_format_manifest)
 
     BOOST_REQUIRE_EQUAL(actual.size(), expected.size());
     for (int i = 0; i < actual.size(); ++i)
-        BOOST_CHECK_EQUAL(actual.at(i).toStdString(), expected.at(i).toStdString());
+        BOOST_CHECK_EQUAL(actual.at(i), expected.at(i));
 }

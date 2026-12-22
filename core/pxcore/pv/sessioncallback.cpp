@@ -19,6 +19,8 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301 USA
  */
 
+#include <string>
+#include <cstdint>
 #include "sessioncallback.h"
 
 namespace pv {
@@ -59,7 +61,7 @@ void SessionCallback::signals_changed()
     if (_active) _target->signals_changed();
 }
 
-void SessionCallback::receive_trigger(quint64 trigger_pos)
+void SessionCallback::receive_trigger(uint64_t trigger_pos)
 {
     if (_active) _target->receive_trigger(trigger_pos);
 }
@@ -94,7 +96,7 @@ void SessionCallback::decode_done()
     if (_active) _target->decode_done();
 }
 
-void SessionCallback::receive_data_len(quint64 len)
+void SessionCallback::receive_data_len(uint64_t len)
 {
     if (_active) _target->receive_data_len(len);
 }
@@ -109,7 +111,7 @@ void SessionCallback::trigger_message(int msg)
     if (_active) _target->trigger_message(msg);
 }
 
-void SessionCallback::delay_prop_msg(QString strMsg)
+void SessionCallback::delay_prop_msg(const std::string &strMsg)
 {
     if (_active) _target->delay_prop_msg(strMsg);
 }

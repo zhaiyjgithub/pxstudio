@@ -20,6 +20,9 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301 USA
  */
 
+#include <string>
+#include "../util/strutil.h"
+#include <cstdint>
 #include "mathtrace.h"
 
 #include <algorithm>
@@ -123,17 +126,17 @@ void MathTrace::set_zero_vrate(double rate)
     _hw_offset = _zero_vrate * (_ref_max - _ref_min) + _ref_min;
 }
 
-QString MathTrace::get_voltage(double v, int p)
+std::string MathTrace::get_voltage(double v, int p)
 {
     if (abs(v) >= 1000)
-        return QString::number(v / 1000, 'f', p) + _math_stack->get_unit(2);
+        return pv::util::number(v / 1000, 'f', p) + _math_stack->get_unit(2);
     else if (abs(v) >= 1)
-        return QString::number(v, 'f', p) + _math_stack->get_unit(1);
+        return pv::util::number(v, 'f', p) + _math_stack->get_unit(1);
     else
-        return QString::number(v * 1000, 'f', p) + _math_stack->get_unit(0);
+        return pv::util::number(v * 1000, 'f', p) + _math_stack->get_unit(0);
 }
 
-QString MathTrace::get_time(double t)
+std::string MathTrace::get_time(double t)
 {
     return DsoSignal::get_time(t);
 }

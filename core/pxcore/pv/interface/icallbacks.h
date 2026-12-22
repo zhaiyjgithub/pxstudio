@@ -23,6 +23,9 @@
 #ifndef _I_CALLBACKS_
 #define _I_CALLBACKS_
 
+#include <cstdint>
+#include <string>
+
 
 class ISessionCallback
 {
@@ -33,17 +36,17 @@ public:
     virtual void update_capture()=0;
     virtual void cur_snap_samplerate_changed()=0;
     virtual void signals_changed()=0;
-    virtual void receive_trigger(quint64 trigger_pos)=0;
+    virtual void receive_trigger(uint64_t trigger_pos)=0;
     virtual void frame_ended()=0;
     virtual void frame_began()=0;
     virtual void show_region(uint64_t start, uint64_t end, bool keep)=0;
     virtual void show_wait_trigger()=0;
     virtual void repeat_hold(int percent)=0;
     virtual void decode_done()=0;
-    virtual void receive_data_len(quint64 len)=0;    
+    virtual void receive_data_len(uint64_t len)=0;    
     virtual void receive_header()=0;
     virtual void trigger_message(int msg)=0;  
-    virtual void delay_prop_msg(QString strMsg)=0;
+    virtual void delay_prop_msg(const std::string &strMsg)=0;
 };
 
 class ISessionDataGetter
@@ -109,7 +112,7 @@ enum MessageLevel
 class IMessageSink
 {
 public:
-    virtual void post_message(int level, const QString &text)=0;
+    virtual void post_message(int level, const std::string &text)=0;
 };
 
 class IMessageListener

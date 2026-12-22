@@ -20,6 +20,12 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301 USA
  */
 
+#include <string>
+#include "util/strutil.h"
+#include "util/paths.h"
+#include "util/timeutil.h"
+#include <vector>
+#include <cstdint>
 #include <libsigrokdecode.h>
 extern "C" {
 #include "libsigrok-internal.h"
@@ -50,14 +56,12 @@ extern "C" {
 #include <stdexcept>
 #include <sys/stat.h>
 #include <map>
-#include <QString>
 
 #include "data/decode/decoderstatus.h"
 #include "dsvdef.h"
 #include "log.h"
 #include "config/appconfig.h"
 #include "utility/path.h"
-#include <QStandardPaths>
 
 namespace pv
 {
@@ -114,7 +118,7 @@ namespace pv
 
         this->add_msg_listener(this);
 
-        _decoder_model = new pv::data::DecoderModel(NULL);
+        _decoder_model = new pv::data::DecoderModel();
 
         _lissajous_trace = NULL;
         _math_trace = NULL;
@@ -165,7 +169,7 @@ namespace pv
         ds_set_datafeed_callback(data_feed_callback);
 
         // firmware resource directory
-        QString resdir = GetFirmwareDir();
+        std::string resdir = GetFirmwareDir();
         std::string res_path = pv::path::ToUnicodePath(resdir);
         ds_set_firmware_resource_dir(res_path.c_str());
 
@@ -217,7 +221,7 @@ namespace pv
         // upstream compatibility demo remains available in the Device combo,
         // but intentionally only advertises its logic-only capability.
         for (int i = 0; i < count; ++i) {
-            if (QString::fromUtf8(array[i].name) == QStringLiteral("Demo Device")) {
+            if (std::string(array[i].name) == std::string("Demo Device")) {
                 default_index = i;
                 break;
             }
@@ -262,14 +266,14 @@ namespace pv
             dsv_info("Switch to file \"%s\" done.", dev_name.c_str());
         }
         else
-            dsv_info("Switch to device \"%s\" done.", _device_agent.name().toUtf8().data());
+            dsv_info("Switch to device \"%s\" done.", _device_agent.name().c_str());
 
         int op_mode = -1;
         bool stream_cfg = false;
         const bool has_op_mode = _device_agent.get_config_int16(SR_CONF_OPERATION_MODE, op_mode);
         const bool has_stream_cfg = _device_agent.get_config_bool(SR_CONF_STREAM, stream_cfg);
         dsv_info("SigSession::set_device device=%s op_mode(valid=%d,val=%d) stream_cfg(valid=%d,val=%d) helper_stream=%d",
-                 _device_agent.name().toUtf8().data(),
+                 _device_agent.name().c_str(),
                  (int)has_op_mode, op_mode,
                  (int)has_stream_cfg, (int)stream_cfg,
                  (int)_device_agent.is_stream_mode());
@@ -296,28 +300,28 @@ namespace pv
 
         if (ds_get_last_error() == SR_ERR_DEVICE_FIRMWARE_VERSION_LOW)
         {
-            QString strMsg = QObject::tr("Please reconnect the device!");
+            std::string strMsg = "Please reconnect the device!";
             _callback->delay_prop_msg(strMsg);
             return false;
         }
 
         if (ds_get_last_error() == SR_ERR_FIRMWARE_NOT_EXIST)
         {
-            QString strMsg = QObject::tr("Firmware not exist!");
+            std::string strMsg = "Firmware not exist!";
             _callback->delay_prop_msg(strMsg);
             return false;
         }
 
         if (ds_get_last_error() == SR_ERR_DEVICE_USB_IO_ERROR)
         {
-            QString strMsg = QObject::tr("USB io error!");
+            std::string strMsg = "USB io error!";
             _callback->delay_prop_msg(strMsg);
             return false;
         }
 
         if (ds_get_last_error() == SR_ERR_DEVICE_IS_EXCLUSIVE)
         {
-            QString strMsg = QObject::tr("Device is busy!");
+            std::string strMsg = "Device is busy!";
             if (old_dev != NULL_HANDLE)
                 post_message(MSG_LEVEL_ERROR, strMsg);
             else
@@ -328,7 +332,7 @@ namespace pv
         return true;
     }
 
-    bool SigSession::set_file(QString name)
+    bool SigSession::set_file(std::string name)
     {
         assert(!_is_saving);
         assert(!_is_working);
@@ -336,7 +340,7 @@ namespace pv
         std::string file_name = pv::path::ToUnicodePath(name);
         dsv_info("Load file: \"%s\"", file_name.c_str());
 
-        std::string file_str = name.toUtf8().toStdString();
+        std::string file_str = name;
 
         // Note the devices listed before the file's is added: the file's
         // device is the one that is new afterwards. set_default_device()
@@ -656,7 +660,7 @@ namespace pv
         set_cur_snap_samplerate(_device_agent.get_sample_rate());
         set_cur_samplelimits(_device_agent.get_sample_limit());
 
-        set_session_time(QDateTime::currentDateTime());
+        set_session_time_ms(util::now_ms_since_epoch());
 
         int mode = _device_agent.get_work_mode();
         if (is_logic_capable_mode(mode))
@@ -676,7 +680,7 @@ namespace pv
 
             if (is_loop_mode() && _device_agent.is_demo())
             {
-                QString opt_mode = _device_agent.get_demo_operation_mode();
+                std::string opt_mode = _device_agent.get_demo_operation_mode();
                 if (opt_mode != "random"){
                     set_collect_mode(COLLECT_SINGLE);
                 }
@@ -733,7 +737,7 @@ namespace pv
 
         if (_device_agent.have_enabled_channel() == false)
         {
-            QString err_str(QObject::tr("No channels enabled!"));
+            std::string err_str("No channels enabled!");
             post_message(MSG_LEVEL_ERROR, err_str);
             return false;
         }
@@ -1446,7 +1450,7 @@ namespace pv
         if (!_is_triged && o.length > 0)
         {
             _is_triged = true;
-            _trig_time = QDateTime::currentDateTime();
+            _trig_time_ms = util::now_ms_since_epoch();
         }  
 
         if (_capture_data->get_logic()->last_ended())
@@ -1460,12 +1464,12 @@ namespace pv
                     ? SR_MB(32)
                     : (_disk_cache_settings.ram_limit_gb * SR_GB(1));
                 const uint64_t disk_limit = _disk_cache_settings.disk_limit_gb == 0 ? 0 : (_disk_cache_settings.disk_limit_gb * SR_GB(1));
-                QString spill_dir = _disk_cache_settings.spill_dir.trimmed();
-                if (spill_dir.isEmpty())
-                    spill_dir = QStandardPaths::writableLocation(QStandardPaths::TempLocation);
-                _spill_manager = new data::SpillManager(ram_limit, disk_limit, spill_dir.toStdString());
+                std::string spill_dir = util::trim(_disk_cache_settings.spill_dir);
+                if (spill_dir.empty())
+                    spill_dir = util::temp_dir();
+                _spill_manager = new data::SpillManager(ram_limit, disk_limit, spill_dir);
                 _spill_manager->init_channels((uint16_t)get_ch_num(SR_CHANNEL_LOGIC),
-                                              QString::number((qulonglong)QDateTime::currentMSecsSinceEpoch()).toStdString());
+                                              util::uint_to_string((unsigned long long)util::now_ms_since_epoch()));
             }
 
             bool bNotFree = is_decoding() && _view_data == _capture_data;
@@ -1529,8 +1533,8 @@ namespace pv
         if (!_is_triged && o.num_samples > 0)
         {
             _is_triged = true;
-            _trig_time = QDateTime::currentDateTime();
-            set_session_time(_trig_time);
+            _trig_time_ms = util::now_ms_since_epoch();
+            set_session_time_ms(_trig_time_ms);
         }
 
         if (_capture_data->get_dso()->last_ended())
@@ -1869,7 +1873,7 @@ namespace pv
             if (sub_decoders.size() > 0){
                 auto lst_sub = sub_decoders.end();
                 lst_sub--;
-                QString sub_dec_name((*lst_sub)->decoder()->name);
+                std::string sub_dec_name((*lst_sub)->decoder()->name);
                 if (sub_dec_name != "")
                     trace->set_name(sub_dec_name);
             }
@@ -1877,9 +1881,9 @@ namespace pv
             sub_decoders.clear();
 
             // Redraw whenever the decoder produces annotations.
-            QObject::connect(decoder_stack, &data::DecoderStack::new_decode_data,
-                             decoder_stack, [this]() { data_updated(); },
-                             Qt::QueuedConnection);
+            decoder_stack->new_decode_data.connect(
+                [this]() { data_updated(); },
+                util::ConnectionType::Queued, decoder_stack->alive_guard());
 
             // The old flow opened a modal options dialog here. The core takes
             // the decoder as configured by the caller (options already set on
@@ -2118,9 +2122,9 @@ namespace pv
         }
     }
 
-    void SigSession::post_message(int level, const QString &text)
+    void SigSession::post_message(int level, const std::string &text)
     {
-        dsv_info("Session message(%d): %s", level, text.toUtf8().data());
+        dsv_info("Session message(%d): %s", level, text.c_str());
         if (_message_sink)
             _message_sink->post_message(level, text);
     }
@@ -2155,17 +2159,17 @@ namespace pv
         // Remove any stale per-task connection before adding a new one.
         auto it = _decode_connections.find(ds);
         if (it != _decode_connections.end()) {
-            QObject::disconnect(it.value());
+            it->second.disconnect();
             _decode_connections.erase(it);
         }
 
-        // Connect the decoder's done signal to a lambda (using ds as the context
-        // object so Qt discards any queued event if ds is destroyed before delivery).
+        // Connect the decoder's done signal to a lambda (the decoder's alive guard stands
+        // for the context object, so a queued event is dropped if ds is destroyed before delivery).
         // The lambda owns the single counter decrement for this task.  Store the
         // handle so we can disconnect it precisely in remove/clear without disturbing
         // other slots connected to decode_done (e.g. DecodeTrace::on_decode_done).
-        _decode_connections[ds] = QObject::connect(ds, &pv::data::DecoderStack::decode_done,
-                ds, [this, ds]() {
+        _decode_connections[ds] = ds->decode_done.connect(
+                [this, ds]() {
                     if (ds->clear_task_active()) {
                         if (_running_decoder_count.fetch_sub(1) == 1) {
                             if (_view_data && _view_data->get_logic())
@@ -2173,7 +2177,7 @@ namespace pv
                             _callback->decode_done();
                         }
                     }
-                }, Qt::QueuedConnection);
+                }, util::ConnectionType::Queued, ds->alive_guard());
 
         ds->begin_decode_work();
     }
@@ -2186,14 +2190,14 @@ namespace pv
         // DecodeTrace::on_decode_done) intact.
         auto it = _decode_connections.find(ds);
         if (it != _decode_connections.end()) {
-            QObject::disconnect(it.value());
+            it->second.disconnect();
             _decode_connections.erase(it);
         }
 
         // The _task_active flag was already cleared above, so even if a
-        // decode_done QMetaCallEvent is already queued (posted before we
+        // decode_done event is already queued (posted before we
         // disconnected), the lambda body will be a no-op when it runs.
-        // ~QObject() / QCoreApplication::removePostedEvents handles any
+        // The connection's active flag and the decoder's alive guard drop any
         // residual events after the caller deletes the trace.
         ds->stop_decode_work();
 
@@ -2226,7 +2230,7 @@ namespace pv
             pv::data::DecoderStack *ds = trace->decoder();
             auto it = _decode_connections.find(ds);
             if (it != _decode_connections.end()) {
-                QObject::disconnect(it.value());
+                it->second.disconnect();
                 _decode_connections.erase(it);
             }
         }
@@ -2428,8 +2432,8 @@ namespace pv
                                           int work_mode,
                                           uint64_t sample_rate,
                                           uint64_t sample_limit,
-                                          const QString &name,
-                                          const QString &path)
+                                          const std::string &name,
+                                          const std::string &path)
     {
         assert(sdi);
         assert(_callback);
@@ -2445,7 +2449,7 @@ namespace pv
                                          work_mode,
                                          name,
                                          path,
-                                         QStringLiteral("input"),
+                                         std::string("input"),
                                          sample_rate == 0 ? 1 : sample_rate,
                                          sample_limit == 0 ? 1 : sample_limit);
 
@@ -2561,7 +2565,7 @@ namespace pv
 
         // Save string configs — SR_CONF_PATTERN_MODE controls "random"/"protocol" demo mode.
         _device_config_string_cache.clear();
-        QString sval;
+        std::string sval;
         if (_device_agent.get_config_string(SR_CONF_PATTERN_MODE, sval))
             _device_config_string_cache[SR_CONF_PATTERN_MODE] = sval;
     }
@@ -2573,7 +2577,7 @@ namespace pv
         // sample_generator == PATTERN_RANDOM, so order matters.
         for (auto &kv : _device_config_string_cache) {
             if (_device_agent.supports_config(kv.first))
-                _device_agent.set_config_string(kv.first, kv.second.toUtf8().constData());
+                _device_agent.set_config_string(kv.first, kv.second.c_str());
         }
 
         // Restore int16 device configs; SR_CONF_CHANNEL_MODE in particular
@@ -2765,7 +2769,7 @@ namespace pv
                         const auto conversion_configs = _analog_logic_configs;
                         for (const auto &entry : conversion_configs)
                             set_analog_logic_conversion(entry.first, entry.second);
-                        set_session_time(_trig_time);
+                        set_session_time_ms(_trig_time_ms);
 
                         _callback->receive_trigger(_view_data->_trig_pos); //Update trig position.
 
@@ -2795,7 +2799,7 @@ namespace pv
 
         case DS_EV_DEVICE_SPEED_NOT_MATCH:
             {
-                QString strMsg(QObject::tr("Speed too low!"));
+                std::string strMsg("Speed too low!");
                 _callback->delay_prop_msg(strMsg);
             }
             break;
@@ -2997,7 +3001,7 @@ namespace pv
         data_updated();
     }
 
-    void SigSession::set_trace_name(model::Trace *trace, QString name)
+    void SigSession::set_trace_name(model::Trace *trace, std::string name)
     {
         // assert() alone is not a guard here: release builds define NDEBUG, and
         // Trace::set_name is virtual, so a null trace faults on the vtable load.
@@ -3005,7 +3009,7 @@ namespace pv
 
         if (trace == NULL){
             dsv_err("SigSession::set_trace_name(): trace is null, name=\"%s\"",
-                    name.toUtf8().data());
+                    name.c_str());
             return;
         }
 
@@ -3015,14 +3019,14 @@ namespace pv
 
         if (traceType == SR_CHANNEL_LOGIC || traceType == SR_CHANNEL_ANALOG)
         { 
-            _device_agent.set_channel_name(trace->get_index(), name.toUtf8());
+            _device_agent.set_channel_name(trace->get_index(), name.c_str());
         }
         else if (traceType == SR_CHANNEL_DECODER && _decoder_pannel != NULL){
-            _decoder_pannel->update_deocder_item_name(trace, name.toUtf8().data());
+            _decoder_pannel->update_deocder_item_name(trace, name.c_str());
         }
     }
 
-    void SigSession::set_decoder_row_label(int index, QString label)
+    void SigSession::set_decoder_row_label(int index, std::string label)
     {
         auto trace = get_decoder_trace(index);
         if (trace != NULL){
@@ -3064,7 +3068,7 @@ namespace pv
         
         if (get_capture_status(triged, pro) && triged)
         {
-            _trig_time = QDateTime::currentDateTime();
+            _trig_time_ms = util::now_ms_since_epoch();
             _is_triged = true;
             _trig_check_timer.Stop();
         }

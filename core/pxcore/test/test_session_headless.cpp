@@ -22,25 +22,19 @@
 
 /*
  * Headless SigSession test on the demo device. No widgets, no view: the
- * session runs on a QCoreApplication event loop and is observed through
+ * session runs on a pv::util::EventLoop and is observed through
  * the model layer (ViewState, measure) and the session-file decoder JSON.
  */
 
+#include <cstdint>
 #include <stdio.h>
 #include <string.h>
+#include <regex>
 #include <set>
 #include <string>
 #include <vector>
 
-#include <QCoreApplication>
-#include <QDir>
-#include <QElapsedTimer>
-#include <QFile>
-#include <QFileInfo>
-#include <QJsonArray>
-#include <QJsonDocument>
-#include <QJsonObject>
-#include <QRegularExpression>
+#include "pv/util/eventloop.h"
 
 #include <libsigrok.h>
 #include <libsigrokdecode.h>
@@ -57,6 +51,11 @@
 #include "pv/data/decode/decoder.h"
 #include "pv/api/session_service.h"
 #include "pv/config/appconfig.h"
+#include "pv/util/json.h"
+#include "pv/util/paths.h"
+#include "pv/util/strutil.h"
+#include "pv/util/tempdir.h"
+#include "pv/util/timeutil.h"
 
 static int g_failures = 0;
 static int g_checks = 0;
@@ -91,24 +90,24 @@ public:
     void update_capture() override {}
     void cur_snap_samplerate_changed() override {}
     void signals_changed() override { signals_changed_count++; }
-    void receive_trigger(quint64) override {}
+    void receive_trigger(uint64_t) override {}
     void frame_ended() override { frames_ended++; }
     void frame_began() override {}
     void show_region(uint64_t, uint64_t, bool) override {}
     void show_wait_trigger() override {}
     void repeat_hold(int) override {}
     void decode_done() override { decode_done_count++; }
-    void receive_data_len(quint64) override {}
+    void receive_data_len(uint64_t) override {}
     void receive_header() override {}
     void trigger_message(int) override {}
-    void delay_prop_msg(QString) override {}
+    void delay_prop_msg(const std::string &) override {}
 };
 
 class TestSink : public IMessageSink
 {
 public:
-    std::vector<std::pair<int, QString>> messages;
-    void post_message(int level, const QString &text) override
+    std::vector<std::pair<int, std::string>> messages;
+    void post_message(int level, const std::string &text) override
     {
         messages.push_back({level, text});
     }
@@ -129,13 +128,13 @@ public:
 static pv::SigSession *g_session = nullptr;
 /* The number in a DsoSignal::get_measure() text ("1.25mV", "10.00kHz", "50.00%"), in the unit
  * measure_value() uses; `tolerance` is its rounding (the text has two decimals of its unit). */
-static bool text_number(const QString &text, double &value, double &tolerance)
+static bool text_number(const std::string &text, double &value, double &tolerance)
 {
-    static const QRegularExpression re("^(-?[0-9.]+)(mV|V|nS|uS|mS|S|Hz|kHz|MHz|%|K|M)?$");
-    const QRegularExpressionMatch m = re.match(text);
-    if (!m.hasMatch())
+    static const std::regex re("^(-?[0-9.]+)(mV|V|nS|uS|mS|S|Hz|kHz|MHz|%|K|M)?$");
+    std::smatch m;
+    if (!std::regex_match(text, m, re))
         return false;
-    const QString unit = m.captured(2);
+    const std::string unit = m[2].str();
     double mult = 1;
     if (unit == "mV" || unit == "mS")
         mult = 1e-3;
@@ -147,7 +146,9 @@ static bool text_number(const QString &text, double &value, double &tolerance)
         mult = 1e3;
     else if (unit == "MHz" || unit == "M")
         mult = 1e6;
-    value = m.captured(1).toDouble() * mult;
+    double number = 0;
+    pv::util::to_double(m[1].str(), number);
+    value = number * mult;
     tolerance = mult * 0.0051;
     return true;
 }
@@ -162,14 +163,7 @@ static void finish()
 template <typename Pred>
 static bool spin_until(Pred pred, int timeout_ms)
 {
-    QElapsedTimer t;
-    t.start();
-    while (!pred()) {
-        if (t.elapsed() > timeout_ms)
-            return false;
-        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
-    }
-    return true;
+    return pv::util::EventLoop::instance()->run_until(pred, timeout_ms, 20);
 }
 
 /* Edges around `sample` found by scanning raw samples, for comparison
@@ -212,7 +206,8 @@ int main(int argc, char **argv)
         return 2;
     }
 
-    QCoreApplication app(argc, argv);
+    pv::util::EventLoop loop;
+    pv::util::EventLoop::set_instance(&loop);
 
     ds_set_user_data_dir(argv[1]);
     REQUIRE(srd_init(argv[2]) == SRD_OK);
@@ -258,18 +253,19 @@ int main(int argc, char **argv)
 
     // Saved now, reopened at the end (set_file).
     TestDataGetter data_getter;
-    const QString saved_file = QDir::temp().filePath(
-        QString("pxcore_session_test_%1.dsl").arg(QCoreApplication::applicationPid()));
-    QFile::remove(saved_file);
+    pv::util::TempDir scratch("pxcore-session-test");
+    REQUIRE(scratch.is_valid());
+    const std::string saved_file = scratch.file_path("pxcore_session_test.dsl");
+    pv::util::remove_file(saved_file);
     {
         pv::StoreSession saver(&session);
         saver._sessionDataGetter = &data_getter;
         saver.setOutputFileName(saved_file);
         CHECK(saver.save_start());
         saver.wait();
-        CHECK(saver.error().isEmpty());
+        CHECK(saver.error().empty());
     }
-    CHECK(QFileInfo(saved_file).isFile());
+    CHECK(pv::util::is_regular_file(saved_file));
 
     // ---- view state ----
     pv::model::ViewState *vs = session.view_state();
@@ -391,15 +387,14 @@ int main(int argc, char **argv)
     {
         struct Csv {
             bool ok = false;
-            QStringList header;   // the column names after the comment lines
+            std::vector<std::string> header;   // the column names after the comment lines
             int rows = 0;
             double first_time = -1;
         };
-        const QString csv_file = QDir::temp().filePath(
-            QString("pxcore_export_test_%1.csv").arg(QCoreApplication::applicationPid()));
+        const std::string csv_file = scratch.file_path("pxcore_export_test.csv");
         auto export_csv = [&](uint64_t start, uint64_t end, const std::set<int> &channels, int original) {
             Csv r;
-            QFile::remove(csv_file);
+            pv::util::remove_file(csv_file);
             pv::StoreSession ex(&session);
             ex.setSelectedOutputFormatId("csv");
             ex.setOutputFileName(csv_file);
@@ -410,22 +405,25 @@ int main(int argc, char **argv)
             if (!ex.export_start())
                 return r;
             ex.wait();
-            if (!ex.error().isEmpty())
+            if (!ex.error().empty())
                 return r;
-            QFile f(csv_file);
-            if (!f.open(QIODevice::ReadOnly))
+            std::string content;
+            if (!pv::util::read_file(csv_file, content))
                 return r;
-            for (const QByteArray &raw : f.readAll().split('\n')) {
-                const QString line = QString::fromUtf8(raw).trimmed();
-                if (line.isEmpty() || line.startsWith(';'))
+            for (const std::string &raw : pv::util::split(content, '\n')) {
+                const std::string line = pv::util::trim(raw);
+                if (line.empty() || line[0] == ';')
                     continue;
-                if (r.header.isEmpty()) {
-                    for (const QString &c : line.split(','))
-                        r.header << c.trimmed();
+                if (r.header.empty()) {
+                    for (const std::string &c : pv::util::split(line, ','))
+                        r.header.push_back(pv::util::trim(c));
                     continue;
                 }
-                if (r.rows == 0)
-                    r.first_time = line.section(',', 0, 0).toDouble();
+                if (r.rows == 0) {
+                    double first = 0;
+                    pv::util::to_double(pv::util::split(line, ',')[0], first);
+                    r.first_time = first;
+                }
                 r.rows++;
             }
             r.ok = true;
@@ -459,7 +457,7 @@ int main(int argc, char **argv)
         // A start past the data is refused.
         Csv bad = export_csv((uint64_t)n + 10, 0, {}, 1);
         CHECK(!bad.ok);
-        QFile::remove(csv_file);
+        pv::util::remove_file(csv_file);
     }
     // ---- decoders from a PXTOOL session file (legacy ids) ----
     pv::StoreSession store(&session);
@@ -471,7 +469,9 @@ int main(int argc, char **argv)
          "options": {}, "stacked decoders": [], "version": 1},
         {"id": "nosuch_decoder", "channel": [], "options": {}}
     ])";
-    QJsonArray dec_array = QJsonDocument::fromJson(legacy_json).array();
+    pv::util::Json dec_array;
+    REQUIRE(pv::util::parse(legacy_json, dec_array));
+    REQUIRE(dec_array.is_array());
     REQUIRE(dec_array.size() == 3);
 
     std::vector<pv::DecoderLoadResult> results;
@@ -483,7 +483,7 @@ int main(int argc, char **argv)
     CHECK(results[1].resolved_id == "i2c_c");
     CHECK(results[1].trace_index == 1);
     CHECK(results[2].trace_index == -1);
-    CHECK(!results[2].error.isEmpty());
+    CHECK(!results[2].error.empty());
 
     auto &traces = session.get_decode_signals();
     REQUIRE(traces.size() == 2);
@@ -491,18 +491,19 @@ int main(int argc, char **argv)
     CHECK(traces[0]->decoder()->stack().front()->decoder() == srd_decoder_get_by_id("uart_c"));
 
     // Saved JSON uses the current ids and no longer carries engine_hint.
-    QJsonArray saved;
+    pv::util::Json saved = pv::util::Json::array();
     CHECK(store.gen_decoders_json(saved));
     REQUIRE(saved.size() == 2);
-    CHECK(saved[0].toObject()["id"].toString() == "uart_c");
-    CHECK(saved[1].toObject()["id"].toString() == "i2c_c");
-    CHECK(!saved[0].toObject().contains("engine_hint"));
-    CHECK(saved[0].toObject()["options"].toObject()["baudrate"].toInt() == 115200);
+    CHECK(saved[0]["id"].get<std::string>() == "uart_c");
+    CHECK(saved[1]["id"].get<std::string>() == "i2c_c");
+    CHECK(!pv::util::json_contains(saved[0], "engine_hint"));
+    CHECK(pv::util::json_int(saved[0]["options"]["baudrate"]) == 115200);
 
     // Loaded onto decoders that are there already: the results and the
     // labels point at the new traces, not at the first ones.
-    QJsonArray more = QJsonDocument::fromJson(
-        R"([{"id": "uart", "channel": [{"rx": 3}], "options": {}, "label": "UART-B"}])").array();
+        pv::util::Json more;
+    REQUIRE(pv::util::parse(
+        R"([{"id": "uart", "channel": [{"rx": 3}], "options": {}, "label": "UART-B"}])", more));
     std::vector<pv::DecoderLoadResult> more_results;
     CHECK(store.load_decoders(more, &more_results));
     REQUIRE(more_results.size() == 1);
@@ -528,7 +529,7 @@ int main(int argc, char **argv)
     REQUIRE(session.set_file(saved_file));
     CHECK(dev->is_file());
     CHECK(!dev->is_demo());
-    CHECK(QFileInfo(dev->path()).fileName() == QFileInfo(saved_file).fileName());
+    CHECK(pv::util::file_name(dev->path()) == pv::util::file_name(saved_file));
     REQUIRE(session.start_capture(true));
     CHECK(spin_until([&]() { return !session.is_working(); }, 30000));
     pv::data::LogicSnapshot *reread = session.get_view_logic_snapshot();
@@ -539,11 +540,10 @@ int main(int argc, char **argv)
     REQUIRE(session.set_default_device());
     CHECK(dev->is_demo());
     pv::api::SessionService file_service(&session, dev);
-    CHECK(file_service.load_file(saved_file.toStdString()).ok());
+    CHECK(file_service.load_file(saved_file).ok());
     CHECK(dev->is_file());
     CHECK(!dev->is_demo());
-    QFile::remove(saved_file);
-
+        pv::util::remove_file(saved_file);
     // ---- DSO measurements: the numbers are what the texts show ----
     REQUIRE(session.set_default_device());
     REQUIRE(dev->is_demo());
@@ -565,20 +565,20 @@ int main(int argc, char **argv)
         const auto type = static_cast<DSO_MEASURE_TYPE>(t);
         double number = 0;
         const bool has = dso->measure_value(type, number);
-        const QString text = dso->get_measure(type);
+        const std::string text = dso->get_measure(type);
         CHECK(has == (text != "--"));
         if (!has)
             continue;
         double parsed = 0, tolerance = 0;
         if (!CHECK(text_number(text, parsed, tolerance))) {
-            fprintf(stderr, "  type %d text \"%s\"\n", t, qPrintable(text));
+            fprintf(stderr, "  type %d text \"%s\"\n", t, text.c_str());
             continue;
         }
         valid++;
         const bool same = fabs(parsed - number) <= tolerance + fabs(number) * 1e-6;
         CHECK(same);
         if (!same)
-            fprintf(stderr, "  type %d: text \"%s\" (%g) vs number %g\n", t, qPrintable(text), parsed, number);
+            fprintf(stderr, "  type %d: text \"%s\" (%g) vs number %g\n", t, text.c_str(), parsed, number);
     }
     printf("%d of %d DSO measurements have a value\n", valid, (int)(DSO_MS_END - DSO_MS_BEGIN - 1));
     CHECK(valid > 0);

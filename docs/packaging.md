@@ -20,12 +20,11 @@ scripts/verify-macos.sh             # launches a copy and checks it
    or `PXSTUDIO_DECODER_DIR`) into `Contents/Frameworks/c_decoders/`.
 3. Copies `core/resources/{demo,res}` (demo data, firmware `.fw`/`.bin`, default `.dsc`/`.pxc`) into `Contents/Resources/`.
 4. Bundles every non-system library the executable and the plugins load, and their dependencies, recursively, into
-   `Contents/Frameworks/`: glib, intl, pcre2, libusb, fftw3, QtCore.framework (headers removed) with ICU, zstd,
-   double-conversion and libb2. Each gets the install name `@rpath/<name>`, every reference to it becomes
+   `Contents/Frameworks/`: glib, intl, pcre2, libusb and fftw3. Each gets the install name `@rpath/<name>`, every reference to it becomes
    `@rpath/<name>`, and each file gets the rpath that reaches `Frameworks/` (`@executable_path/../Frameworks` for the
    executable, `@loader_path/..` for plugins, `@loader_path` for libraries). The script fails if any reference
    or rpath still names another place than the system or the bundle.
-5. Signs inside-out (libraries, plugins, `QtCore.framework`, then the app with `--deep`) and runs
+5. Signs inside-out (libraries, plugins, then the app with `--deep`) and runs
    `codesign --verify --deep --strict`.
 
 Why each part is there:
@@ -34,7 +33,7 @@ Why each part is there:
 | --- | --- |
 | `Frameworks/c_decoders` | `libsigrokdecode` `dlopen`s the plugins at run time; `src/paths.rs` looks in `<exe>/../Frameworks/c_decoders` before the compile-time development path. |
 | `Resources/demo`, `Resources/res` | Demo data and the firmware/bitstreams the drivers upload to the DSLogic and DSCope devices; `paths.rs` looks for `<exe>/../Resources/demo`. |
-| Homebrew libraries | The core links glib, libusb, fftw3 and QtCore (QString/QByteArray in `pxcore`) dynamically. Without them the app does not start on another Mac. |
+| Homebrew libraries | The core links glib (with intl and pcre2), libusb and fftw3 dynamically. Without them the app does not start on another Mac. |
 
 Environment of `package-macos.sh`: `PXSTUDIO_SIGN_IDENTITY` (default `-`, ad hoc), `PXSTUDIO_ENTITLEMENTS`,
 `PXSTUDIO_DECODER_DIR`, `PXSTUDIO_ARCH` (passed to `--arch`), `CARGO_TARGET_DIR`. `--out DIR` changes the output folder.
@@ -85,8 +84,8 @@ PXSTUDIO_ENTITLEMENTS=my.entitlements PXSTUDIO_SIGN_IDENTITY="Developer ID Appli
 default); the self-test line is checked in both runs. NSH has no way to drive a packaged app (`nsh test --target` and
 `--attach` act on development hosts), so the check mode is part of the app. Without the flag it does nothing.
 
-The ICU data library is the largest part of the bundle (32 MB), pulled in by QtCore. Dropping QtCore from the
-core (its use is `QString`/`QByteArray` in `pxcore`) would remove about 45 MB; not done here.
+The bundle is 67 MB (`du -sh`; the decoder plugins are 13 MB of it). `pxcore` no longer uses Qt, so QtCore and
+ICU (about 45 MB) are not bundled; the ctest `pxcore_no_qt` fails if a core binary links Qt, ICU or libpython.
 
 ## Notarize (not run: needs credentials)
 
@@ -104,7 +103,7 @@ spctl --assess --type execute --verbose .nsh/out/PXStudio.app
 ## Universal (Intel and Apple silicon)
 
 Not feasible on this machine: only `aarch64-apple-darwin` is installed in rustup and Homebrew here is arm64-only
-(`/opt/homebrew`), so there are no x86_64 glib, libusb, fftw or QtCore to link or bundle. A universal build needs
+(`/opt/homebrew`), so there are no x86_64 glib, libusb or fftw to link or bundle. A universal build needs
 `rustup target add x86_64-apple-darwin`, a second (Intel or Rosetta) Homebrew prefix, CMake builds of the core for both
 architectures, and `lipo` on every bundled library and plugin. `PXSTUDIO_ARCH=x86_64` or `universal` is passed through to
 `nsh package` but the library step handles this Mac's architecture only.
@@ -114,7 +113,7 @@ architectures, and `lipo` on every bundled library and plugin. `PXSTUDIO_ARCH=x8
 Not built here. Next steps:
 
 - **Windows**: `nsh package App.tsx --target windows` (Inno Setup installer). Bundle the core's DLLs (glib, intl, libusb,
-  fftw3, QtCore or the Qt-free core) next to the executable, the plugins as `c_decoders\*.dll` and `resources\{demo,res}`;
+  fftw3) next to the executable, the plugins as `c_decoders\*.dll` and `resources\{demo,res}`;
   add the lookup for those folders to `src/paths.rs` (only the macOS bundle layout exists) with a test; install the
   WinUSB driver for the DSLogic/DSCope as DSView does; sign with signtool.
 - **Linux**: `nsh package App.tsx --target linux` (directory and `.tar.gz`). Bundle the shared objects with an `$ORIGIN`

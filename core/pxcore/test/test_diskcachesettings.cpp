@@ -1,3 +1,4 @@
+#include <cstdint>
 #include <boost/test/unit_test.hpp>
 
 #include "../pv/utility/diskcachesettings.h"
@@ -42,11 +43,11 @@ BOOST_AUTO_TEST_CASE(parse_disk_total_depth_text)
 
 BOOST_AUTO_TEST_CASE(format_size_text)
 {
-    BOOST_CHECK_EQUAL(DiskCacheSettings::format_ram_limit_text(0).toStdString(), "32 MB");
-    BOOST_CHECK_EQUAL(DiskCacheSettings::format_ram_limit_text(4).toStdString(), "4 GB");
-    BOOST_CHECK_EQUAL(DiskCacheSettings::format_disk_limit_text(0).toStdString(), "Unlimited");
-    BOOST_CHECK_EQUAL(DiskCacheSettings::format_disk_limit_text(128).toStdString(), "128 GB");
-    BOOST_CHECK_EQUAL(DiskCacheSettings::format_disk_limit_text(1024).toStdString(), "1 TB");
+    BOOST_CHECK_EQUAL(DiskCacheSettings::format_ram_limit_text(0), "32 MB");
+    BOOST_CHECK_EQUAL(DiskCacheSettings::format_ram_limit_text(4), "4 GB");
+    BOOST_CHECK_EQUAL(DiskCacheSettings::format_disk_limit_text(0), "Unlimited");
+    BOOST_CHECK_EQUAL(DiskCacheSettings::format_disk_limit_text(128), "128 GB");
+    BOOST_CHECK_EQUAL(DiskCacheSettings::format_disk_limit_text(1024), "1 TB");
 }
 
 BOOST_AUTO_TEST_CASE(stream_cache_capacity_uses_disk_limit)

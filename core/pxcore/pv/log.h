@@ -23,8 +23,8 @@
 #define _DSV_LOG_H_
 
 #include <log/xlog.h>
-#include <QString>
-#include <QList>
+#include <string>
+#include <vector>
 #include <assert.h>
 
 extern xlog_writer *dsv_log;
@@ -40,17 +40,17 @@ void dsv_remove_log_file();
 void dsv_clear_log_file();
 void dsv_set_log_file_enable(bool flag);
 
-QString get_dsv_log_path();
+std::string get_dsv_log_path();
 // Stores the log in `path` instead of the app data folder; an empty path restores the default.
-void dsv_set_log_path(const QString &path);
+void dsv_set_log_path(const std::string &path);
 // Whether the log file receiver is attached (dsv_log_enalbe_logfile was called and not removed).
 bool dsv_log_file_enabled();
 
 // UI log buffer — thread-safe, drained by LogDock every 100 ms
-struct UiLogEntry { int level; QString text; };
+struct UiLogEntry { int level; std::string text; };
 void dsv_ui_log(int level, const char *fmt, ...);
 void dsv_set_ui_log_level(int level);
-QList<UiLogEntry> dsv_take_ui_logs();
+std::vector<UiLogEntry> dsv_take_ui_logs();
 
 #define LOG_PREFIX ""
 #define dsv_err(fmt, args...)    do { xlog_err(dsv_log,    LOG_PREFIX fmt, ##args); dsv_ui_log(XLOG_LEVEL_ERR,    LOG_PREFIX fmt, ##args); } while(0)

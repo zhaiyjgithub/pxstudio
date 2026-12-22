@@ -63,26 +63,26 @@ BOOST_FIXTURE_TEST_CASE(format_changes_the_number_in_the_text, AnnotationFixture
     pv::data::decode::Annotation ann = make(with_number, "41");
     BOOST_REQUIRE(status.m_bNumeric);
     status.m_format = DecoderDataFormat::hex;
-    BOOST_CHECK_EQUAL(ann.annotations().at(0).toStdString(), "Data = 41");
+    BOOST_CHECK_EQUAL(ann.annotations().at(0), "Data = 41");
     status.m_format = DecoderDataFormat::dec;
-    BOOST_CHECK_EQUAL(ann.annotations().at(0).toStdString(), "Data = 65");
+    BOOST_CHECK_EQUAL(ann.annotations().at(0), "Data = 65");
     status.m_format = DecoderDataFormat::bin;
-    BOOST_CHECK_EQUAL(ann.annotations().at(0).toStdString(), "Data = 01000001");
+    BOOST_CHECK_EQUAL(ann.annotations().at(0), "Data = 01000001");
     status.m_format = DecoderDataFormat::oct;
-    BOOST_CHECK_EQUAL(ann.annotations().at(0).toStdString(), "Data = 101");
+    BOOST_CHECK_EQUAL(ann.annotations().at(0), "Data = 101");
     status.m_format = DecoderDataFormat::ascii;
-    BOOST_CHECK_EQUAL(ann.annotations().at(0).toStdString(), "Data = A");
+    BOOST_CHECK_EQUAL(ann.annotations().at(0), "Data = A");
     status.m_format = DecoderDataFormat::hex;
-    BOOST_CHECK_EQUAL(ann.annotations().at(0).toStdString(), "Data = 41");
+    BOOST_CHECK_EQUAL(ann.annotations().at(0), "Data = 41");
 }
 
 BOOST_FIXTURE_TEST_CASE(text_without_a_number_slot_keeps_its_text, AnnotationFixture)
 {
     pv::data::decode::Annotation ann = make(plain, "41");
     status.m_format = DecoderDataFormat::dec;
-    BOOST_CHECK_EQUAL(ann.annotations().at(0).toStdString(), "Plain 41");
+    BOOST_CHECK_EQUAL(ann.annotations().at(0), "Plain 41");
     status.m_format = DecoderDataFormat::bin;
-    BOOST_CHECK_EQUAL(ann.annotations().at(0).toStdString(), "Plain 41");
+    BOOST_CHECK_EQUAL(ann.annotations().at(0), "Plain 41");
 }
 
 BOOST_AUTO_TEST_SUITE_END()

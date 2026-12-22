@@ -22,14 +22,12 @@
 #ifndef UTILITY_ENCODING_H
 #define UTILITY_ENCODING_H
 
-class QTextStream;
 
 namespace pv{
 namespace encoding{
 
     void init();
     
-    void set_utf8(QTextStream &stream);
 }
 }
 

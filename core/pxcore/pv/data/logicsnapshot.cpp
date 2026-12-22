@@ -20,6 +20,10 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301 USA
  */
  
+#include <string>
+#include <vector>
+#include <map>
+#include <cstdint>
 #include <assert.h>
 #include <string.h>
 #include <cstring>
@@ -1349,7 +1353,7 @@ bool LogicSnapshot::block_pre_edge(uint64_t *lbp, uint64_t &index, bool last_sam
 }
 
 bool LogicSnapshot::pattern_search(int64_t start, int64_t end, int64_t& index,
-                        std::map<uint16_t, QString> &pattern, bool isNext)
+                        std::map<uint16_t, std::string> &pattern, bool isNext)
 {
     std::lock_guard<std::mutex> lock(_mutex);
     
@@ -1366,7 +1370,7 @@ bool LogicSnapshot::pattern_search(int64_t start, int64_t end, int64_t& index,
 }
 
 void LogicSnapshot::pattern_search_all(int64_t start, int64_t end,
-                                       std::map<uint16_t, QString> &pattern,
+                                       std::map<uint16_t, std::string> &pattern,
                                        std::vector<int64_t> &out,
                                        int max_results)
 {
@@ -1391,7 +1395,7 @@ void LogicSnapshot::pattern_search_all(int64_t start, int64_t end,
 }
 
 bool LogicSnapshot::pattern_search_self(int64_t start, int64_t end, int64_t &index,
-                    std::map<uint16_t, QString> &pattern, bool isNext)
+                    std::map<uint16_t, std::string> &pattern, bool isNext)
 {
     if (pattern.empty()) {
         return true;
@@ -1407,7 +1411,7 @@ bool LogicSnapshot::pattern_search_self(int64_t start, int64_t end, int64_t &ind
     const int64_t step = isNext ? 1 : -1;
 
     for (auto it = pattern.begin(); it != pattern.end(); it++){
-         char flag = *(it->second.toStdString().c_str());
+         char flag = *(it->second.c_str());
          int channel = it->first;
 
          if (flag != 'X' && has_data(channel)){

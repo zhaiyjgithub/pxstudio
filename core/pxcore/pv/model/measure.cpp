@@ -20,6 +20,9 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301 USA
  */
 
+#include <string>
+#include "../util/strutil.h"
+#include <cstdint>
 #include "measure.h"
 
 #include <algorithm>
@@ -135,7 +138,7 @@ EdgeCount count_edges(data::LogicSnapshot *data, int channel, uint64_t start, ui
     return r;
 }
 
-QString format_time(double t, int prefix, unsigned int precision)
+std::string format_time(double t, int prefix, unsigned int precision)
 {
     prefix = max(0, min(prefix, 8));
     const double multiplier = pow(10.0, -prefix * 3 - FirstSIPrefixPower + 6.0);
@@ -150,10 +153,10 @@ QString format_time(double t, int prefix, unsigned int precision)
     snprintf(buffer + 1, sizeof(buffer) - 1, format, fabs(v));
     strncat(buffer + 1, SIPrefixes[prefix], sizeof(buffer) - strlen(buffer) - 1);
     strncat(buffer + 1, "s", sizeof(buffer) - strlen(buffer) - 1);
-    return QString::fromUtf8(buffer);
+    return std::string(buffer);
 }
 
-QString format_real_time(uint64_t delta_index, uint64_t sample_rate)
+std::string format_real_time(uint64_t delta_index, uint64_t sample_rate)
 {
     if (sample_rate == 0)
         return UnknownStr;
@@ -178,7 +181,7 @@ QString format_real_time(uint64_t delta_index, uint64_t sample_rate)
         prefix / 3 * 3 > zero ? prefix / 3 * 3 - zero : 0);
 }
 
-QString format_freq(double period, unsigned int precision)
+std::string format_freq(double period, unsigned int precision)
 {
     if (period <= 0)
         return UnknownStr;
@@ -193,17 +196,17 @@ QString format_freq(double period, unsigned int precision)
     snprintf(buffer, sizeof(buffer), format, 1 / (period * multiplier));
     strncat(buffer, FreqPrefixes[prefix], sizeof(buffer) - strlen(buffer) - 1);
     strncat(buffer, "Hz", sizeof(buffer) - strlen(buffer) - 1);
-    return QString(buffer);
+    return std::string(buffer);
 }
 
-QString format_real_freq(uint64_t delta_index, uint64_t sample_rate)
+std::string format_real_freq(uint64_t delta_index, uint64_t sample_rate)
 {
     if (sample_rate == 0)
         return UnknownStr;
     return format_freq(delta_index * 1.0 / sample_rate);
 }
 
-QString pulse_measure_text(const LogicPulse &p, const QString &option)
+std::string pulse_measure_text(const LogicPulse &p, const std::string &option)
 {
     if (!p.valid)
         return UnknownStr;
@@ -211,13 +214,13 @@ QString pulse_measure_text(const LogicPulse &p, const QString &option)
     if (option == "width")
         return format_real_time(p.mid - p.start, p.samplerate);
     if (option == "period")
-        return p.period_valid ? format_real_time(p.end - p.start, p.samplerate) : QString(UnknownStr);
+        return p.period_valid ? format_real_time(p.end - p.start, p.samplerate) : std::string(UnknownStr);
     if (option == "frequency")
-        return p.period_valid ? format_real_freq(p.end - p.start, p.samplerate) : QString(UnknownStr);
+        return p.period_valid ? format_real_freq(p.end - p.start, p.samplerate) : std::string(UnknownStr);
     if (option == "duty")
         return p.period_valid
-            ? QString::number((p.mid - p.start) * 100.0 / (p.end - p.start), 'f', 2) + "%"
-            : QString(UnknownStr);
+            ? pv::util::number((p.mid - p.start) * 100.0 / (p.end - p.start), 'f', 2) + "%"
+            : std::string(UnknownStr);
     return UnknownStr;
 }
 

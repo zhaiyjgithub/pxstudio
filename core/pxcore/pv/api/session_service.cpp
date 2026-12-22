@@ -18,6 +18,10 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301 USA
  */
 
+#include <string>
+#include <vector>
+#include <map>
+#include <cstdint>
 #include "session_service.h"
 
 #include "../sigsession.h"
@@ -47,22 +51,18 @@
 #include <libsigrok.h>
 #include <libsigrokdecode/libsigrokdecode.h>
 
-#include <QDebug>
-#include <QDateTime>
-#include <QTimeZone>
-#include <QDir>
-#include <QEventLoop>
-#include <QFile>
-#include <QCoreApplication>
-#include <QString>
-#include <QTextStream>
-#include <QThread>
-#include <QTimer>
-#include <QMetaObject>
+#include <chrono>
+#include <thread>
+#include "../util/eventloop.h"
 
 #include <algorithm>
 #include <cstring>
 #include <condition_variable>
+#include <fstream>
+#include "../util/json.h"
+#include "../util/paths.h"
+#include "../util/strutil.h"
+#include "../util/timeutil.h"
 
 #ifdef WIN32
 #include <windows.h>
@@ -70,6 +70,15 @@
 
 namespace pv {
 namespace api {
+
+// The MCP debug log in the temp folder, shared by the debug blocks below.
+static std::ofstream &mcp_debug_file() {
+    static std::ofstream file;
+    if (!file.is_open())
+        file.open(util::path_from_utf8(util::temp_dir() + "/pxtool_mcp_debug.log"),
+                  std::ios::binary | std::ios::app);
+    return file;
+}
 
 // Convert a potentially GBK-encoded C string to UTF-8.
 // On Windows, C decoder DLLs may store Chinese text in the system default
@@ -203,7 +212,7 @@ Result<void> SessionService::stop_capture() {
     for (int i = 0; i < 30; i++) {
         if (!_session->is_working() && !_session->is_running_status())
             break;
-        QThread::msleep(100);
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
 
     return Result<void>::Success();
@@ -270,38 +279,20 @@ Result<void> SessionService::wait_capture_complete(uint64_t timeout_ms) {
         return Result<void>::Fail(ErrorCode::InvalidState,
                                  "Unexpected capture state");
 
-    // Block using QEventLoop until capture stops or timeout
-    QEventLoop loop;
-    QTimer timeout_timer;
-    timeout_timer.setSingleShot(true);
-
+    // Wait in a nested loop until capture stops or timeout.
+    // The ISessionCallback / IMessageListener callbacks arrive on the
+    // core thread, so the nested loop dispatches them while it waits. The
+    // session state is polled at least every 100 ms.
     _wait_capture_stop_flag = false;
 
-    // Connect timeout
-    QObject::connect(&timeout_timer, &QTimer::timeout, &loop, [&]() {
-        _wait_capture_stop_flag = false;
-        loop.quit();
-    });
-
-    // Check capture state periodically via a repeating timer.
-    // The ISessionCallback / IMessageListener callbacks arrive on the
-    // main thread, so a QEventLoop here will process them. We use a
-    // short-interval check timer to poll the session state.
-    QTimer check_timer;
-    QObject::connect(&check_timer, &QTimer::timeout, &loop, [&]() {
-        if (!_session->is_working() && !_session->is_running_status()) {
-            _wait_capture_stop_flag = true;
-            loop.quit();
-        }
-    });
-
-    timeout_timer.start(static_cast<int>(timeout_ms));
-    check_timer.start(100); // check every 100 ms
-
-    loop.exec();
-
-    check_timer.stop();
-    timeout_timer.stop();
+    pv::util::EventLoop *loop = pv::util::EventLoop::instance();
+    auto stopped = [this]() {
+        return !_session->is_working() && !_session->is_running_status();
+    };
+    if (loop)
+        _wait_capture_stop_flag = loop->run_until(stopped, static_cast<int64_t>(timeout_ms), 100);
+    else
+        _wait_capture_stop_flag = stopped();
 
     if (_wait_capture_stop_flag)
         return Result<void>::Success();
@@ -352,14 +343,10 @@ Result<int> SessionService::configure_and_start(
 
     // Write debug log to file (GUI app stderr is not captured reliably)
     auto dbg_log = [](const char* msg) {
-        static QFile dbg_file;
-        if (!dbg_file.isOpen()) {
-            dbg_file.setFileName(QDir::tempPath() + "/pxtool_mcp_debug.log");
-            (void)dbg_file.open(QIODevice::WriteOnly | QIODevice::Append);
-        }
-        if (dbg_file.isOpen()) {
-            dbg_file.write(msg);
-            dbg_file.write("\n");
+                std::ofstream &dbg_file = mcp_debug_file();
+        if (dbg_file.is_open()) {
+            dbg_file.write(msg, static_cast<std::streamsize>(std::strlen(msg)));
+            dbg_file.write("\n", 1);
             dbg_file.flush();
         }
     };
@@ -373,12 +360,12 @@ Result<int> SessionService::configure_and_start(
         int cur_mode = _device->get_work_mode();
         const char* mode_names[] = {"LOGIC", "DSO", "ANALOG", "UNKNOWN"};
         int mode_idx = (cur_mode >= 0 && cur_mode <= 2) ? cur_mode : 3;
-        dbg_log(QString("  current work mode: %1 (%2)").arg(cur_mode).arg(mode_names[mode_idx]).toUtf8().constData());
+        dbg_log(pv::util::arg("  current work mode: %1 (%2)", cur_mode, mode_names[mode_idx]).c_str());
 
         GSList *channels = _device->get_channels();
         int ch_count = 0;
         for (GSList *l = channels; l; l = l->next) ch_count++;
-        dbg_log(QString("  channel count: %1").arg(ch_count).toUtf8().constData());
+        dbg_log(pv::util::arg("  channel count: %1", ch_count).c_str());
 
         // If we need digital channels but have too few, force switch to LOGIC mode
         if (!digital_channels.empty() && (cur_mode != LOGIC || ch_count < 16)) {
@@ -391,20 +378,20 @@ Result<int> SessionService::configure_and_start(
                 // previously in DSO mode. Force a mode cycle to reinitialize.
                 dbg_log("  forcing mode cycle: LOGIC -> DSO -> LOGIC");
                 _device->set_config_int16(SR_CONF_DEVICE_MODE, DSO);
-                QCoreApplication::processEvents();
+                pv::util::process_events();
                 _device->set_config_int16(SR_CONF_DEVICE_MODE, LOGIC);
                 // Re-initialize signals after mode change
                 _session->init_signals();
             }
             // Let UI process the mode change events
-            QCoreApplication::processEvents();
-            QCoreApplication::processEvents();
+            pv::util::process_events();
+            pv::util::process_events();
 
             // Re-check channel count after mode switch
             channels = _device->get_channels();
             ch_count = 0;
             for (GSList *l = channels; l; l = l->next) ch_count++;
-            dbg_log(QString("  after switch: channel count=%1, mode=%2").arg(ch_count).arg(_device->get_work_mode()).toUtf8().constData());
+            dbg_log(pv::util::arg("  after switch: channel count=%1, mode=%2", ch_count, _device->get_work_mode()).c_str());
         }
     }
 
@@ -419,25 +406,25 @@ Result<int> SessionService::configure_and_start(
         GSList *channels = _device->get_channels();
         int ch_count = 0;
         for (GSList *l = channels; l; l = l->next) ch_count++;
-        dbg_log(QString("  total channels: %1").arg(ch_count).toUtf8().constData());
+        dbg_log(pv::util::arg("  total channels: %1", ch_count).c_str());
 
         for (GSList *l = channels; l; l = l->next) {
             auto *ch = static_cast<sr_channel *>(l->data);
             if (ch && ch->enabled) {
-                dbg_log(QString("  disabling channel %1 via ds_enable").arg(ch->index).toUtf8().constData());
+                dbg_log(pv::util::arg("  disabling channel %1 via ds_enable", ch->index).c_str());
                 ds_enable_device_channel_index(ch->index, false);
             }
         }
 
         // Enable specified digital channels
         for (int16_t idx : digital_channels) {
-            dbg_log(QString("  enabling digital channel %1 via ds_enable").arg(idx).toUtf8().constData());
+            dbg_log(pv::util::arg("  enabling digital channel %1 via ds_enable", idx).c_str());
             ds_enable_device_channel_index(idx, true);
         }
 
         // Enable specified analog channels
         for (int16_t idx : analog_channels) {
-            dbg_log(QString("  enabling analog channel %1 via ds_enable").arg(idx).toUtf8().constData());
+            dbg_log(pv::util::arg("  enabling analog channel %1 via ds_enable", idx).c_str());
             ds_enable_device_channel_index(idx, true);
         }
     }
@@ -559,7 +546,7 @@ Result<int> SessionService::configure_and_start(
     _session->init_signals();
 
     // Let the UI process the signals_changed event triggered by init_signals()
-    QCoreApplication::processEvents();
+    pv::util::process_events();
 
     dbg_log("configure_and_start: step 3 - set sample rate");
 
@@ -693,7 +680,7 @@ Result<int> SessionService::configure_and_start(
     }
 
     // Let the UI process any pending config change events before starting
-    QCoreApplication::processEvents();
+    pv::util::process_events();
 
     dbg_log("configure_and_start: step 8 - start capture");
 
@@ -802,9 +789,9 @@ DeviceInfo SessionService::get_device_info() const {
     if (!_device || !_device->have_instance())
         return info;
 
-    info.driver_name = _device->driver_name().toStdString();
-    info.display_name = _device->name().toStdString();
-    info.path = _device->path().toStdString();
+    info.driver_name = _device->driver_name();
+    info.display_name = _device->name();
+    info.path = _device->path();
     info.is_hardware = _device->is_hardware();
     info.is_demo = _device->is_demo();
     info.is_file = _device->is_file();
@@ -1254,12 +1241,12 @@ Result<std::string> SessionService::get_config_string(int key) {
         return Result<std::string>::Fail(ErrorCode::MissingDevice,
                                          "No device connected");
 
-    QString value;
+    std::string value;
     bool ok = _device->get_config_string(key, value);
     if (!ok)
         return Result<std::string>::Fail(ErrorCode::ConfigNotSupported,
                                          "Config key not supported");
-    return Result<std::string>::Success(value.toStdString());
+    return Result<std::string>::Success(value);
 }
 
 Result<bool> SessionService::set_config_string(int key,
@@ -1415,10 +1402,10 @@ TimeInfo SessionService::get_time_info() const {
     if (!_session)
         return info;
 
-    info.session_start_ms =
-        _session->get_session_time().toMSecsSinceEpoch();
+        info.session_start_ms =
+        _session->get_session_time_ms();
     info.trigger_pos = static_cast<int64_t>(_session->get_trigger_pos());
-    info.trigger_time_ms = _session->get_trig_time().toMSecsSinceEpoch();
+    info.trigger_time_ms = _session->get_trig_time_ms();
     info.is_triggered = _session->is_triged();
     info.session_duration_sec = _session->cur_sampletime();
     info.sample_time_sec = _session->cur_snap_sampletime();
@@ -1467,13 +1454,13 @@ std::vector<SignalInfo> SessionService::get_signal_list() const {
 
         SignalInfo info;
         info.index = sig->get_index();
-        info.name = sig->get_name().toStdString();
+        info.name = sig->get_name();
         info.type = sr_channel_type_to_api(sig->signal_type());
         info.enabled = sig->enabled();
         char colour[10];
         model::rgba_to_string(sig->get_colour(), colour);
         // Lower-case "#rrggbb", as QColor::name() produced before.
-        info.color = QString(colour).left(7).toLower().toStdString();
+        info.color = util::to_lower(std::string(colour).substr(0, 7));
 
         // Probe config for analog/dso signals
         if (info.type == ChannelType::Analog ||
@@ -1625,9 +1612,9 @@ Result<uint64_t> SessionService::find_pattern(
         return Result<uint64_t>::Fail(ErrorCode::NoData,
                                       "No logic data available");
 
-    std::map<uint16_t, QString> pattern_map;
+    std::map<uint16_t, std::string> pattern_map;
     pattern_map[static_cast<uint16_t>(channel_index)] =
-        QString::fromStdString(pattern);
+        std::string(pattern);
 
     int64_t index = static_cast<int64_t>(from_sample);
     int64_t end = static_cast<int64_t>(snapshot->get_sample_count() - 1);
@@ -1863,7 +1850,7 @@ Result<json> SessionService::get_decoder_options(const std::string& decoder_id) 
                 continue;
             available_signals.push_back({
                 {"index", sig->get_index()},
-                {"name", sig->get_name().toStdString()}
+                {"name", sig->get_name()}
             });
         }
     }
@@ -1896,7 +1883,7 @@ std::vector<DecoderInstance> SessionService::get_active_decoders() const {
             inst.decoder_id = root_id ? root_id : "";
         }
 
-        inst.display_name = trace->get_name().toStdString();
+        inst.display_name = trace->get_name();
 
         result.push_back(inst);
     }
@@ -2145,7 +2132,7 @@ Result<std::string> SessionService::add_decoder(
 
             // Apply label to the parent trace if specified
             if (!label.empty()) {
-                parent_trace->set_name(QString::fromStdString(label));
+                parent_trace->set_name(std::string(label));
             }
 
             // Apply options to the new sub-decoder
@@ -2252,30 +2239,7 @@ Result<std::string> SessionService::add_decoder(
             return Result<std::string>::Success(instance_id);
         };
 
-        Result<std::string> result = Result<std::string>::Fail(
-            ErrorCode::InternalError, "Pending");
-
-        if (QThread::currentThread() == qApp->thread()) {
-            result = do_stack();
-        } else {
-            std::mutex result_mutex;
-            std::condition_variable result_cv;
-            bool done = false;
-
-            QMetaObject::invokeMethod(qApp, [&do_stack, &result, &result_mutex, &result_cv, &done]() {
-                result = do_stack();
-                {
-                    std::lock_guard<std::mutex> lock(result_mutex);
-                    done = true;
-                }
-                result_cv.notify_one();
-            }, Qt::BlockingQueuedConnection);
-
-            {
-                std::unique_lock<std::mutex> lock(result_mutex);
-                result_cv.wait(lock, [&done]() { return done; });
-            }
-        }
+        Result<std::string> result = pv::util::invoke_on_core(do_stack);
 
         if (!result.ok())
             return result;
@@ -2290,7 +2254,7 @@ Result<std::string> SessionService::add_decoder(
             if (decoder_stack && decoder_stack->options_changed() &&
                 _session->have_view_data() &&
                 !_session->is_copy_in_progress()) {
-                QTimer::singleShot(0, qApp, [this, decode_trace]() {
+                pv::util::defer([this, decode_trace]() {
                     if (decode_trace && !decode_trace->_delete_flag) {
                         _session->add_decode_task(decode_trace);
                     }
@@ -2302,8 +2266,8 @@ Result<std::string> SessionService::add_decoder(
 #endif
     }
 
-    // The add_decoder operation creates QObjects (DecodeTrace) and triggers
-    // Qt signals, so it MUST run on the main (Qt GUI) thread.
+    // The add_decoder operation creates DecodeTrace objects and triggers
+    // signals, so it MUST run on the main (Qt GUI) thread.
     // If already on the main thread, execute directly to avoid deadlock.
 
     auto do_add = [this, dec, &options, &channel_map, &label]() -> Result<std::string> {
@@ -2390,12 +2354,12 @@ Result<std::string> SessionService::add_decoder(
         // add_decode_task(), starting a decode thread that emits
         // new_decode_data() signals. The main thread is still inside do_add()
         // (e.g., in rebuild_decoder_pannel), causing a race in Qt's signal
-        // delivery mechanism (crash in Qt6Core.dll).
+        // delivery mechanism (a crash inside the signal dispatch).
         //
         // Instead, if copy is in progress, we just set up the decoder and
         // let DSV_MSG_COPY_TO_DOC_DONE start the decode task for us.
         // If copy is NOT in progress, we defer the decode start to after
-        // do_add() returns using QTimer::singleShot.
+        // do_add() returns using pv::util::defer.
 
         model::Trace *out_trace = nullptr;
         std::list<pv::data::decode::Decoder *> sub_decoders;
@@ -2419,7 +2383,7 @@ Result<std::string> SessionService::add_decoder(
         auto *decoder_stack = decode_trace->decoder();
 
         if (!label.empty()) {
-            decode_trace->set_name(QString::fromStdString(label));
+            decode_trace->set_name(std::string(label));
         }
 
         if (decoder_stack) {
@@ -2443,7 +2407,7 @@ Result<std::string> SessionService::add_decoder(
             // new_decode_data() signals via queued connection, but the main
             // thread is still inside do_add() (e.g., in rebuild_decoder_pannel
             // or processEvents), leading to a race in Qt's signal delivery
-            // (crash in Qt6Core.dll at QMetaObject::activate).
+            // (a crash inside the signal dispatch).
             //
             // Three cases:
             // 1. No view data yet (added before capture): Just set
@@ -2455,7 +2419,7 @@ Result<std::string> SessionService::add_decoder(
             //    DSV_MSG_COPY_TO_DOC_DONE will start the decode for us.
             // 3. Data is ready (added after capture): Set capture_end_flag and
             //    frame_ended(), then defer add_decode_task() to after do_add()
-            //    returns via QTimer::singleShot.
+            //    returns via pv::util::defer.
             if (!_session->have_view_data()) {
                 // No data yet or copy in progress — the capture pipeline will
                 // start the decode for us when data is ready.
@@ -2477,32 +2441,7 @@ Result<std::string> SessionService::add_decoder(
         return Result<std::string>::Success(instance_id);
     };
 
-    Result<std::string> result = Result<std::string>::Fail(
-        ErrorCode::InternalError, "Pending");
-
-    if (QThread::currentThread() == qApp->thread()) {
-        // Already on the main thread, execute directly
-        result = do_add();
-    } else {
-        // Dispatch to the main thread and wait synchronously
-        std::mutex result_mutex;
-        std::condition_variable result_cv;
-        bool done = false;
-
-        QMetaObject::invokeMethod(qApp, [&do_add, &result, &result_mutex, &result_cv, &done]() {
-            result = do_add();
-            {
-                std::lock_guard<std::mutex> lock(result_mutex);
-                done = true;
-            }
-            result_cv.notify_one();
-        }, Qt::BlockingQueuedConnection);
-
-        {
-            std::unique_lock<std::mutex> lock(result_mutex);
-            result_cv.wait(lock, [&done]() { return done; });
-        }
-    }
+    Result<std::string> result = pv::util::invoke_on_core(do_add);
 
     if (!result.ok())
         return result;
@@ -2524,10 +2463,10 @@ Result<std::string> SessionService::add_decoder(
         if (decoder_stack && decoder_stack->options_changed() &&
             _session->have_view_data() &&
             true) {
-            // Use QTimer::singleShot(0, ...) to defer the decode start
+            // Use pv::util::defer(...) to defer the decode start
             // to the next event loop iteration, after all pending events
             // (including the DecoderAdded broadcast) have been processed.
-            QTimer::singleShot(0, qApp, [this, decode_trace]() {
+            pv::util::defer([this, decode_trace]() {
                 if (decode_trace)
                     decode_trace->frame_ended();
             });
@@ -2542,11 +2481,6 @@ Result<std::string> SessionService::add_decoder(
         auto *decoder_stack = decode_trace->decoder();
 
         if (decoder_stack) {
-            QEventLoop loop;
-            QTimer timer;
-            timer.setSingleShot(true);
-            QObject::connect(&timer, &QTimer::timeout, &loop, &QEventLoop::quit);
-
             // First, wait for copy_data_to_document to complete if it's
             // still in progress. The DSV_MSG_COPY_TO_DOC_DONE handler will
             // start the decode task for our new decoder.
@@ -2558,8 +2492,7 @@ Result<std::string> SessionService::add_decoder(
             // Wait for decode to start
             int wait_count = 0;
             while (!decoder_stack->IsRunning() && wait_count < 50) {
-                timer.start(100);
-                loop.exec();
+                pv::util::pump_events(100);
                 wait_count++;
                 if (decoder_stack->get_progress() >= 100)
                     break;
@@ -2567,12 +2500,11 @@ Result<std::string> SessionService::add_decoder(
 
             // Poll until decode completes
             while (decoder_stack->IsRunning()) {
-                timer.start(100);
-                loop.exec();
+                pv::util::pump_events(100);
 
-                if (!decoder_stack->error_message().isEmpty()) {
+                if (!decoder_stack->error_message().empty()) {
                     // Remove decoder with error on main thread
-                    QMetaObject::invokeMethod(qApp, [this, decode_trace]() {
+                    pv::util::invoke_on_core([this, decode_trace]() {
                         auto &traces = _session->get_decode_signals();
                         for (size_t i = 0; i < traces.size(); i++) {
                             if (traces[i] == decode_trace) {
@@ -2580,16 +2512,16 @@ Result<std::string> SessionService::add_decoder(
                                 break;
                             }
                         }
-                    }, Qt::BlockingQueuedConnection);
+                    });
                     return Result<std::string>::Fail(
                         ErrorCode::DecoderError,
-                        decoder_stack->error_message().toStdString());
+                        decoder_stack->error_message());
                 }
             }
 
             if (decoder_stack->get_progress() < 100) {
-                if (!decoder_stack->error_message().isEmpty()) {
-                    QMetaObject::invokeMethod(qApp, [this, decode_trace]() {
+                if (!decoder_stack->error_message().empty()) {
+                    pv::util::invoke_on_core([this, decode_trace]() {
                         auto &traces = _session->get_decode_signals();
                         for (size_t i = 0; i < traces.size(); i++) {
                             if (traces[i] == decode_trace) {
@@ -2597,10 +2529,10 @@ Result<std::string> SessionService::add_decoder(
                                 break;
                             }
                         }
-                    }, Qt::BlockingQueuedConnection);
+                    });
                     return Result<std::string>::Fail(
                         ErrorCode::DecoderError,
-                        decoder_stack->error_message().toStdString());
+                        decoder_stack->error_message());
                 }
             }
         }
@@ -2635,7 +2567,7 @@ Result<void> SessionService::update_decoder(
                                       "An option value does not fit its type");
         }
         if (!label.empty())
-            trace->set_name(QString::fromStdString(label));
+            trace->set_name(std::string(label));
         return Result<void>::Success();
     }
     return Result<void>::Fail(ErrorCode::DecoderNotFound,
@@ -2671,31 +2603,7 @@ Result<void> SessionService::remove_decoder(const std::string &instance_id) {
                                   "Decoder instance not found");
     };
 
-    if (QThread::currentThread() == qApp->thread()) {
-        return do_remove();
-    }
-
-    std::mutex result_mutex;
-    std::condition_variable result_cv;
-    bool done = false;
-    Result<void> result = Result<void>::Fail(
-        ErrorCode::InternalError, "Pending");
-
-    QMetaObject::invokeMethod(qApp, [&do_remove, &result, &result_mutex, &result_cv, &done]() {
-        result = do_remove();
-        {
-            std::lock_guard<std::mutex> lock(result_mutex);
-            done = true;
-        }
-        result_cv.notify_one();
-    }, Qt::BlockingQueuedConnection);
-
-    {
-        std::unique_lock<std::mutex> lock(result_mutex);
-        result_cv.wait(lock, [&done]() { return done; });
-    }
-
-    return result;
+    return pv::util::invoke_on_core(do_remove);
 }
 
 Result<void> SessionService::clear_all_decoders() {
@@ -2725,22 +2633,14 @@ Result<std::vector<DecoderAnnotation>> SessionService::get_decoder_annotations(
 
     // MCP debug
     {
-        static QFile s_dbg;
-        if (!s_dbg.isOpen()) {
-            s_dbg.setFileName(QDir::tempPath() + "/pxtool_mcp_debug.log");
-            (void)s_dbg.open(QIODevice::WriteOnly | QIODevice::Append);
-        }
-        if (s_dbg.isOpen()) {
-            QString msg = QString("get_decoder_annotations: instance_id='%1', traces.size()=%2\n")
-                .arg(QString::fromStdString(instance_id))
-                .arg(traces.size());
-            s_dbg.write(msg.toUtf8());
+                std::ofstream &s_dbg = mcp_debug_file();
+        if (s_dbg.is_open()) {
+            std::string msg = pv::util::arg("get_decoder_annotations: instance_id='%1', traces.size()=%2\n", std::string(instance_id), traces.size());
+            s_dbg.write(msg.data(), static_cast<std::streamsize>(msg.size()));
             for (auto *trace : traces) {
                 std::string tid = std::to_string(reinterpret_cast<intptr_t>(trace));
-                msg = QString("  trace: ptr=%1, tid='%2'\n")
-                    .arg(reinterpret_cast<quintptr>(trace))
-                    .arg(QString::fromStdString(tid));
-                s_dbg.write(msg.toUtf8());
+                msg = pv::util::arg("  trace: ptr=%1, tid='%2'\n", reinterpret_cast<uintptr_t>(trace), std::string(tid));
+                s_dbg.write(msg.data(), static_cast<std::streamsize>(msg.size()));
             }
             s_dbg.flush();
         }
@@ -2791,7 +2691,7 @@ Result<std::vector<DecoderAnnotation>> SessionService::get_decoder_annotations(
             const auto &texts = ann.annotations();
             da.texts.reserve(texts.size());
             for (const auto &text : texts)
-                da.texts.push_back(text.toStdString());
+                da.texts.push_back(text);
 
             result.push_back(da);
         }
@@ -3027,7 +2927,7 @@ Result<void> SessionService::load_file(const std::string &path) {
         return Result<void>::Fail(ErrorCode::InternalError,
                                   "Session is null");
 
-    bool ok = _session->set_file(QString::fromStdString(path));
+    bool ok = _session->set_file(std::string(path));
     if (!ok)
         return Result<void>::Fail(ErrorCode::LoadFailed,
                                   "Failed to load file: " + path);
@@ -3059,10 +2959,9 @@ Result<void> SessionService::export_binary(const ExportConfig &config) {
         return Result<void>::Fail(ErrorCode::InternalError,
                                   "Session is null");
 
-    QString output_dir = QString::fromStdString(config.output_path);
-    QDir dir(output_dir);
-    if (!dir.exists()) {
-        if (!dir.mkpath(output_dir))
+    std::string output_dir = std::string(config.output_path);
+        if (!util::is_directory(output_dir)) {
+        if (!util::make_dirs(output_dir))
             return Result<void>::Fail(ErrorCode::ExportFailed,
                                       "Failed to create output directory");
     }
@@ -3105,11 +3004,11 @@ Result<void> SessionService::export_binary(const ExportConfig &config) {
             }
         }
 
-        QString filename = output_dir + QString("/channel_%1.bin").arg(ch_idx);
-        QFile file(filename);
-        if (!file.open(QIODevice::WriteOnly))
+        std::string filename = output_dir + util::arg("/channel_%1.bin", ch_idx);
+        std::ofstream file(util::path_from_utf8(filename), std::ios::binary | std::ios::trunc);
+        if (!file.is_open())
             return Result<void>::Fail(ErrorCode::ExportFailed,
-                                      "Failed to open file: " + filename.toStdString());
+                                      "Failed to open file: " + filename);
 
         if (ch_type == ChannelType::Logic) {
             auto *snapshot = _session->get_view_logic_snapshot();
@@ -3216,12 +3115,12 @@ Result<void> SessionService::export_decoder_table(
         return Result<void>::Fail(ErrorCode::DecoderNotFound,
                                   "No matching decoders found");
 
-    QFile file(QString::fromStdString(filepath));
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text))
+    std::ofstream file(util::path_from_utf8(filepath), std::ios::trunc);
+    if (!file.is_open())
         return Result<void>::Fail(ErrorCode::ExportFailed,
                                   "Failed to open file: " + filepath);
 
-    QTextStream out(&file);
+    std::ostream &out = file;
 
     // CSV header
     out << "start_sample,end_sample,analyzer_name,annotation_class,text\n";
@@ -3231,7 +3130,7 @@ Result<void> SessionService::export_decoder_table(
         if (!decoder_stack)
             continue;
 
-        std::string analyzer_name = trace->get_name().toStdString();
+        std::string analyzer_name = trace->get_name();
         int row_count = decoder_stack->list_rows_size();
 
         for (int row = 0; row < row_count; row++) {
@@ -3245,45 +3144,41 @@ Result<void> SessionService::export_decoder_table(
                     continue;
 
                 // Format start/end sample
-                QString start_str, end_str;
+                std::string start_str, end_str;
                 if (iso8601_timestamp && samplerate > 0) {
                     double start_sec = static_cast<double>(ann.start_sample()) / samplerate;
                     double end_sec = static_cast<double>(ann.end_sample()) / samplerate;
-                    auto start_dt = QDateTime::fromMSecsSinceEpoch(
-                        static_cast<qint64>(start_sec * 1000), Qt::UTC);
-                    auto end_dt = QDateTime::fromMSecsSinceEpoch(
-                        static_cast<qint64>(end_sec * 1000), Qt::UTC);
-                    start_str = start_dt.toString(Qt::ISODateWithMs);
-                    end_str = end_dt.toString(Qt::ISODateWithMs);
+                                        start_str = util::format_iso_utc_ms(static_cast<int64_t>(start_sec * 1000));
+                    end_str = util::format_iso_utc_ms(static_cast<int64_t>(end_sec * 1000));
                 } else {
-                    start_str = QString::number(ann.start_sample());
-                    end_str = QString::number(ann.end_sample());
+                    start_str = util::uint_to_string(ann.start_sample());
+                    end_str = util::uint_to_string(ann.end_sample());
                 }
 
                 // Format annotation text with radix
                 const auto &texts = ann.annotations();
-                QString text;
+                std::string text;
                 if (!texts.empty()) {
                     text = texts[0];
                     // Apply radix formatting for numeric values
                     if (ann.is_numberic() && radix != 4) {
-                        bool ok = false;
-                        qulonglong val = text.toULongLong(&ok, 0);
+                        uint64_t val = 0;
+                        const bool ok = util::to_uint64(text, val, 0);
                         if (ok) {
                             switch (radix) {
-                            case 1: text = "0b" + QString::number(val, 2); break;
-                            case 2: text = QString::number(val, 10); break;
-                            case 3: text = "0x" + QString::number(val, 16); break;
+                            case 1: text = "0b" + util::uint_to_string(val, 2); break;
+                            case 2: text = util::uint_to_string(val, 10); break;
+                            case 3: text = "0x" + util::uint_to_string(val, 16); break;
                             default: break;
                             }
                         }
                     }
                     // Escape CSV
-                    text.replace("\"", "\"\"");
+                    text = util::replace_all(text, "\"", "\"\"");
                 }
 
                 out << start_str << "," << end_str << ","
-                    << QString::fromStdString(analyzer_name) << ","
+                    << std::string(analyzer_name) << ","
                     << ann.type() << ","
                     << "\"" << text << "\"\n";
             }
@@ -3309,9 +3204,8 @@ Result<void> SessionService::export_raw_data_csv(
                                   "Session is null");
 
     // Ensure output directory exists
-    QDir dir(QString::fromStdString(directory));
-    if (!dir.exists()) {
-        if (!dir.mkpath(".")) {
+        if (!util::is_directory(directory)) {
+        if (!util::make_dirs(directory)) {
             return Result<void>::Fail(ErrorCode::ExportFailed,
                                       "Failed to create output directory");
         }

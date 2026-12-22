@@ -10,135 +10,122 @@
  * (at your option) any later version.
  */
 
+#include <string>
+#include <vector>
+#include <map>
 #include "iooptions.h"
 
+#include <algorithm>
 #include <stdexcept>
 
-#include <QMetaType>
+#include "../util/value.h"
 
 namespace pv {
 namespace data {
 
 namespace {
 
-int variantMetaTypeId(const QVariant &value)
-{
-    return value.metaType().id();
-}
+using pv::util::Value;
 
-QVariant variantToQVariant(GVariant *value)
+Value variantToValue(GVariant *value)
 {
     if (g_variant_is_of_type(value, G_VARIANT_TYPE_BOOLEAN))
-        return QVariant(g_variant_get_boolean(value) != FALSE);
+        return Value(g_variant_get_boolean(value) != FALSE);
     if (g_variant_is_of_type(value, G_VARIANT_TYPE_BYTE))
-        return QVariant::fromValue(g_variant_get_byte(value));
+        return Value(static_cast<uint8_t>(g_variant_get_byte(value)));
     if (g_variant_is_of_type(value, G_VARIANT_TYPE_INT16))
-        return QVariant::fromValue(g_variant_get_int16(value));
+        return Value(static_cast<int16_t>(g_variant_get_int16(value)));
     if (g_variant_is_of_type(value, G_VARIANT_TYPE_UINT16))
-        return QVariant::fromValue(g_variant_get_uint16(value));
+        return Value(static_cast<uint16_t>(g_variant_get_uint16(value)));
     if (g_variant_is_of_type(value, G_VARIANT_TYPE_INT32))
-        return QVariant(g_variant_get_int32(value));
+        return Value(static_cast<int32_t>(g_variant_get_int32(value)));
     if (g_variant_is_of_type(value, G_VARIANT_TYPE_UINT32))
-        return QVariant::fromValue(g_variant_get_uint32(value));
+        return Value(static_cast<uint32_t>(g_variant_get_uint32(value)));
     if (g_variant_is_of_type(value, G_VARIANT_TYPE_INT64))
-        return QVariant::fromValue(g_variant_get_int64(value));
+        return Value(static_cast<int64_t>(g_variant_get_int64(value)));
     if (g_variant_is_of_type(value, G_VARIANT_TYPE_UINT64))
-        return QVariant::fromValue(g_variant_get_uint64(value));
+        return Value(static_cast<uint64_t>(g_variant_get_uint64(value)));
     if (g_variant_is_of_type(value, G_VARIANT_TYPE_DOUBLE))
-        return QVariant(g_variant_get_double(value));
+        return Value(g_variant_get_double(value));
     if (g_variant_is_of_type(value, G_VARIANT_TYPE_STRING))
-        return QVariant(QString::fromUtf8(g_variant_get_string(value, nullptr)));
-
+        return Value(std::string(g_variant_get_string(value, nullptr)));
     throw std::invalid_argument("Unsupported libsigrok option type");
 }
 
-bool matchesType(const QByteArray &typeSignature, const QVariant &value)
+bool matchesType(const std::string &typeSignature, const Value &value)
 {
-    const int type = variantMetaTypeId(value);
-
+    const Value::Type type = value.type();
     if (typeSignature == "b")
-        return type == QMetaType::Bool;
+        return type == Value::Type::Bool;
     if (typeSignature == "y")
-        return type == QMetaType::UChar;
+        return type == Value::Type::UInt8;
     if (typeSignature == "n")
-        return type == QMetaType::Short;
+        return type == Value::Type::Int16;
     if (typeSignature == "q")
-        return type == QMetaType::UShort;
+        return type == Value::Type::UInt16;
     if (typeSignature == "i")
-        return type == QMetaType::Int;
+        return type == Value::Type::Int32;
     if (typeSignature == "u")
-        return type == QMetaType::UInt;
+        return type == Value::Type::UInt32;
     if (typeSignature == "x")
-        return type == QMetaType::LongLong || type == QMetaType::Long;
+        return type == Value::Type::Int64;
     if (typeSignature == "t")
-        return type == QMetaType::ULongLong || type == QMetaType::ULong;
+        return type == Value::Type::UInt64;
     if (typeSignature == "d")
-        return type == QMetaType::Double;
+        return type == Value::Type::Double;
     if (typeSignature == "s")
-        return type == QMetaType::QString;
-
+        return type == Value::Type::String;
     throw std::invalid_argument("Unsupported libsigrok option type");
 }
 
-GVariant *qVariantToVariant(const QByteArray &typeSignature, const QVariant &value)
+GVariant *valueToVariant(const std::string &typeSignature, const Value &value)
 {
     if (typeSignature == "b")
-        return g_variant_new_boolean(value.toBool());
+        return g_variant_new_boolean(value.to_bool());
     if (typeSignature == "y")
-        return g_variant_new_byte(value.value<guchar>());
+        return g_variant_new_byte(static_cast<guchar>(value.to_uint64()));
     if (typeSignature == "n")
-        return g_variant_new_int16(value.value<gint16>());
+        return g_variant_new_int16(static_cast<gint16>(value.to_int64()));
     if (typeSignature == "q")
-        return g_variant_new_uint16(value.value<guint16>());
+        return g_variant_new_uint16(static_cast<guint16>(value.to_uint64()));
     if (typeSignature == "i")
-        return g_variant_new_int32(value.toInt());
+        return g_variant_new_int32(static_cast<int>(value.to_int64()));
     if (typeSignature == "u")
-        return g_variant_new_uint32(value.toUInt());
+        return g_variant_new_uint32(static_cast<uint32_t>(value.to_uint64()));
     if (typeSignature == "x")
-        return g_variant_new_int64(value.toLongLong());
+        return g_variant_new_int64(value.to_int64());
     if (typeSignature == "t")
-        return g_variant_new_uint64(value.toULongLong());
+        return g_variant_new_uint64(value.to_uint64());
     if (typeSignature == "d")
-        return g_variant_new_double(value.toDouble());
+        return g_variant_new_double(value.to_double());
     if (typeSignature == "s")
-        return g_variant_new_string(value.toString().toUtf8().constData());
-
+        return g_variant_new_string(value.to_string().c_str());
     throw std::invalid_argument("Unsupported libsigrok option type");
 }
 
-bool isEnumeratedValue(const QList<QVariant> &allowedValues,
-                       const QVariant &value)
+bool isEnumeratedValue(const std::vector<Value> &allowedValues,
+                       const Value &value)
 {
-    if (allowedValues.isEmpty())
+    if (allowedValues.empty())
         return true;
-    return allowedValues.contains(value);
+    return std::find(allowedValues.begin(), allowedValues.end(), value) != allowedValues.end();
 }
 
-QByteArray typeSignatureForVariant(const QVariant &value)
+std::string typeSignatureForValue(const Value &value)
 {
-    const int type = variantMetaTypeId(value);
-
-    if (type == QMetaType::Bool)
-        return "b";
-    if (type == QMetaType::UChar)
-        return "y";
-    if (type == QMetaType::Short)
-        return "n";
-    if (type == QMetaType::UShort)
-        return "q";
-    if (type == QMetaType::Int)
-        return "i";
-    if (type == QMetaType::UInt)
-        return "u";
-    if (type == QMetaType::LongLong || type == QMetaType::Long)
-        return "x";
-    if (type == QMetaType::ULongLong || type == QMetaType::ULong)
-        return "t";
-    if (type == QMetaType::Double)
-        return "d";
-    if (type == QMetaType::QString)
-        return "s";
-
+    switch (value.type()) {
+    case Value::Type::Bool: return "b";
+    case Value::Type::UInt8: return "y";
+    case Value::Type::Int16: return "n";
+    case Value::Type::UInt16: return "q";
+    case Value::Type::Int32: return "i";
+    case Value::Type::UInt32: return "u";
+    case Value::Type::Int64: return "x";
+    case Value::Type::UInt64: return "t";
+    case Value::Type::Double: return "d";
+    case Value::Type::String: return "s";
+    case Value::Type::Invalid: break;
+    }
     throw std::invalid_argument("Unsupported libsigrok option type");
 }
 
@@ -154,74 +141,71 @@ IoOptions::IoOptions(const sr_option *const *options)
         if (!option->id || !option->def)
             throw std::invalid_argument("Invalid libsigrok option definition");
 
-        const QString id = QString::fromUtf8(option->id);
-        if (id.isEmpty() || entries_.contains(id))
+        const std::string id = std::string(option->id);
+        if (id.empty() || entries_.count(id) != 0)
             throw std::invalid_argument("Duplicate libsigrok option ID");
 
         Entry entry;
-        entry.typeSignature = QByteArray(g_variant_get_type_string(option->def));
-        entry.value = variantToQVariant(option->def);
+        entry.typeSignature = std::string(g_variant_get_type_string(option->def));
+        entry.value = variantToValue(option->def);
         for (const GSList *allowed = option->values; allowed; allowed = allowed->next)
-            entry.allowedValues.append(
-                variantToQVariant(static_cast<GVariant *>(allowed->data)));
-        entries_.insert(id, entry);
+            entry.allowedValues.push_back(
+                variantToValue(static_cast<GVariant *>(allowed->data)));
+        entries_[id] = entry;
     }
 }
 
-IoOptions IoOptions::fromValues(const QMap<QString, QVariant> &values)
+IoOptions IoOptions::fromValues(const std::map<std::string, pv::util::Value> &values)
 {
     IoOptions options(nullptr);
     for (auto it = values.cbegin(); it != values.cend(); ++it) {
         Entry entry;
-        entry.typeSignature = typeSignatureForVariant(it.value());
-        entry.value = it.value();
-        options.entries_.insert(it.key(), entry);
+        entry.typeSignature = typeSignatureForValue(it->second);
+        entry.value = it->second;
+        options.entries_[it->first] = entry;
     }
     return options;
 }
 
-QVariant IoOptions::value(const QString &id) const
+pv::util::Value IoOptions::value(const std::string &id) const
 {
-    const auto entry = entries_.constFind(id);
+    const auto entry = entries_.find(id);
     if (entry == entries_.cend())
         throw std::invalid_argument("Unknown libsigrok option ID");
-    return entry->value;
+    return entry->second.value;
 }
 
-void IoOptions::set(const QString &id, const QVariant &value)
+void IoOptions::set(const std::string &id, const pv::util::Value &value)
 {
     auto entry = entries_.find(id);
     if (entry == entries_.end())
         throw std::invalid_argument("Unknown libsigrok option ID");
-    if (!matchesType(entry->typeSignature, value))
+    if (!matchesType(entry->second.typeSignature, value))
         throw std::invalid_argument("Invalid libsigrok option value type");
-    if (!isEnumeratedValue(entry->allowedValues, value))
+    if (!isEnumeratedValue(entry->second.allowedValues, value))
         throw std::invalid_argument("Invalid libsigrok option value");
-
-    entry->value = value;
+    entry->second.value = value;
 }
 
 bool IoOptions::empty() const
 {
-    return entries_.isEmpty();
+    return entries_.empty();
 }
 
 GHashTable *IoOptions::toGHashTable() const
 {
     GHashTable *options = g_hash_table_new_full(g_str_hash, g_str_equal,
         g_free, reinterpret_cast<GDestroyNotify>(g_variant_unref));
-
     try {
         for (auto entry = entries_.cbegin(); entry != entries_.cend(); ++entry) {
-            GVariant *value = qVariantToVariant(entry->typeSignature, entry->value);
-            g_hash_table_insert(options, g_strdup(entry.key().toUtf8().constData()),
+            GVariant *value = valueToVariant(entry->second.typeSignature, entry->second.value);
+            g_hash_table_insert(options, g_strdup(entry->first.c_str()),
                 g_variant_ref_sink(value));
         }
     } catch (...) {
         g_hash_table_destroy(options);
         throw;
     }
-
     return options;
 }
 

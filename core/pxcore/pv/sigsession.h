@@ -23,19 +23,18 @@
 #ifndef DSVIEW_PV_SIGSESSION_H
 #define DSVIEW_PV_SIGSESSION_H
  
+#include <unordered_map>
+#include <cstdint>
 #include <map>
 #include <set>
 #include <string>
 #include <vector>
 #include <stdint.h> 
-#include <QString>
 #include <thread>
 #include <atomic>
 #include <shared_mutex>
-#include <QDateTime>
 #include <list>
-#include <QHash>
-#include <QMetaObject>
+#include "util/signal.h"
 #include <memory>
 
 #include "model/mathtrace.h"
@@ -180,7 +179,7 @@ public:
         _message_sink = sink;
     }
 
-    void post_message(int level, const QString &text);
+    void post_message(int level, const std::string &text);
 
     // Horizontal view state (scale/offset, cursors, trigger position)
     // shared by the session and its clients; replaces pv::view::View.
@@ -195,7 +194,7 @@ public:
     
     bool set_default_device();
     bool set_device(ds_device_handle dev_handle);
-    bool set_file(QString name);
+    bool set_file(std::string name);
     void close_file(ds_device_handle dev_handle);
     bool start_capture(bool instant);
     bool stop_capture();
@@ -231,12 +230,12 @@ public:
         return start_capture(_is_instant);
     } 
 
-    inline QDateTime get_session_time(){
-        return _session_time;
+    inline int64_t get_session_time_ms(){
+        return _session_time_ms;
     }
 
-    inline QDateTime get_trig_time(){
-        return _trig_time;
+    inline int64_t get_trig_time_ms(){
+        return _trig_time_ms;
     }
 
     inline bool is_triged(){
@@ -485,8 +484,8 @@ public:
                               int work_mode,
                               uint64_t sample_rate,
                               uint64_t sample_limit,
-                              const QString &name,
-                              const QString &path);
+                              const std::string &name,
+                              const std::string &path);
     void finish_imported_capture(uint64_t sample_limit_override = 0);
     void refresh_signal_probes();
     void save_channel_enabled_states();
@@ -549,8 +548,8 @@ public:
     inline std::shared_mutex& view_data_lock(){
         return _view_data_lock;
     }
-    void set_trace_name(model::Trace *trace, QString name);
-    void set_decoder_row_label(int index, QString label);
+    void set_trace_name(model::Trace *trace, std::string name);
+    void set_decoder_row_label(int index, std::string label);
 
     inline void set_decoder_pannel(IDecoderPannel *pannel){
         _decoder_pannel = pannel;
@@ -585,7 +584,7 @@ public:
         uint64_t disk_cached_bytes = 0;
         uint64_t cached_bytes = 0;
         uint64_t write_bytes_per_sec = 0;
-        QString spill_dir;
+        std::string spill_dir;
     };
 
     DiskCacheStatus disk_cache_status() const;
@@ -611,7 +610,7 @@ private:
         _callback->signals_changed();
     }
 
-    inline void set_receive_data_len(quint64 len){
+    inline void set_receive_data_len(uint64_t len){
         _callback->receive_data_len(len);
     }
   
@@ -632,8 +631,8 @@ private:
     bool action_start_capture(bool instant);
     bool action_stop_capture();
 
-    inline void set_session_time(QDateTime time){
-        _session_time = time;
+    inline void set_session_time_ms(int64_t time_ms){
+        _session_time_ms = time_ms;
     }
   
     //IMessageListener
@@ -699,9 +698,9 @@ private:
     // add_decode_task call — either in the completion lambda or in remove_decode_task.
     std::atomic<int>        _running_decoder_count{0};
 
-    // Stores the QMetaObject::Connection handle for each decoder's decode_done lambda
+    // Stores the Connection handle for each decoder's decode_done lambda
     // so we can disconnect precisely without disturbing other slots (e.g. DecodeTrace).
-    QHash<pv::data::DecoderStack*, QMetaObject::Connection> _decode_connections;
+    std::unordered_map<pv::data::DecoderStack*, pv::util::Connection> _decode_connections;
 
 	std::vector<model::Signal*>      _signals; 
     struct DerivedLogic {
@@ -730,8 +729,8 @@ private:
     bool        _data_updated;
     int         _data_auto_lock;
 
-    QDateTime   _session_time;
-    QDateTime   _trig_time;
+    int64_t     _session_time_ms = 0; // ms since the epoch, 0: not set
+    int64_t     _trig_time_ms = 0;
     bool        _is_triged;
     bool        _trigger_flag;
     uint8_t     _trigger_ch;
@@ -771,7 +770,7 @@ private:
     DeviceEventObject   _device_event;
     std::map<int, bool>    _channel_enabled_cache;
     std::map<int, int>     _device_config_int16_cache;
-    std::map<int, QString> _device_config_string_cache;
+    std::map<int, std::string> _device_config_string_cache;
     SessionData       *_view_data;
     std::shared_mutex  _view_data_lock;
     SessionData       *_capture_data;

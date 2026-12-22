@@ -23,9 +23,10 @@
 #ifndef PXCORE_PV_MODEL_DIAL_H
 #define PXCORE_PV_MODEL_DIAL_H
 
+#include <string>
+#include <cstdint>
 #include <stdint.h>
 #include <vector>
-#include <QString>
 
 namespace pv {
 namespace model {
@@ -38,7 +39,7 @@ class Dial
 {
 public:
     Dial(uint64_t div, uint64_t step, const std::vector<uint64_t> &value,
-         const std::vector<QString> &unit, bool isMath);
+         const std::vector<std::string> &unit, bool isMath);
 
     void set_sel(uint64_t sel);
     uint64_t get_sel() const { return _sel; }
@@ -60,13 +61,13 @@ public:
     bool is_math() const { return _is_math; }
 
     /** Current value times factor, e.g. "500mV/div". */
-    QString display_text() const;
+    std::string display_text() const;
 
 private:
     uint64_t _div;
     uint64_t _step;
     std::vector<uint64_t> _value;
-    std::vector<QString> _unit;
+    std::vector<std::string> _unit;
     uint64_t _sel;
     uint64_t _factor;
     bool _is_math;

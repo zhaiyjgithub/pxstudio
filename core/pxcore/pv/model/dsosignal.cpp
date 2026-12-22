@@ -20,6 +20,10 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301 USA
  */
 
+#include <string>
+#include "../util/strutil.h"
+#include <vector>
+#include <cstdint>
 #include "dsosignal.h"
 
 #include <algorithm>
@@ -57,7 +61,7 @@ int64_t now_ms()
 
 } // namespace
 
-const QString DsoSignal::vDialUnit[DsoSignal::vDialUnitCount] = {
+const std::string DsoSignal::vDialUnit[DsoSignal::vDialUnitCount] = {
     "mV",
     "V",
 };
@@ -66,7 +70,7 @@ DsoSignal::DsoSignal(SigSession *s, data::DsoSnapshot *data, sr_channel *probe)
     : Signal(s, probe), _data(data)
 {
     std::vector<uint64_t> vValue;
-    std::vector<QString> vUnit(vDialUnit, vDialUnit + vDialUnitCount);
+    std::vector<std::string> vUnit(vDialUnit, vDialUnit + vDialUnitCount);
 
     _vDial = NULL;
     _scale = 0;
@@ -588,10 +592,10 @@ void DsoSignal::update_measure()
     _mean = hw_offset - _mean / _data->get_sample_count();
 }
 
-QString DsoSignal::get_measure(enum DSO_MEASURE_TYPE type)
+std::string DsoSignal::get_measure(enum DSO_MEASURE_TYPE type)
 {
-    const QString mNone = "--";
-    QString mString;
+    const std::string mNone = "--";
+    std::string mString;
 
     if (_data->empty())
         return mNone;
@@ -626,11 +630,11 @@ QString DsoSignal::get_measure(enum DSO_MEASURE_TYPE type)
         if (_period == 0)
             mString = mNone;
         else if (abs(_period) > 1000000)
-            mString = QString::number(1000000000 / _period, 'f', 2) + "Hz";
+            mString = pv::util::number(1000000000 / _period, 'f', 2) + "Hz";
         else if (abs(_period) > 1000)
-            mString = QString::number(1000000 / _period, 'f', 2) + "kHz";
+            mString = pv::util::number(1000000 / _period, 'f', 2) + "kHz";
         else
-            mString = QString::number(1000 / _period, 'f', 2) + "MHz";
+            mString = pv::util::number(1000 / _period, 'f', 2) + "MHz";
         break;
     case DSO_MS_VRMS:
         mString = get_voltage(_rms, 2);
@@ -640,25 +644,25 @@ QString DsoSignal::get_measure(enum DSO_MEASURE_TYPE type)
         break;
     case DSO_MS_NOVR:
         if (_level_valid && (_high - _low != 0))
-            mString = QString::number((_max - _high) * 100.0 / (_high - _low), 'f', 2) + "%";
+            mString = pv::util::number((_max - _high) * 100.0 / (_high - _low), 'f', 2) + "%";
         else
             mString = mNone;
         break;
     case DSO_MS_POVR:
         if (_level_valid && (_high - _low != 0))
-            mString = QString::number((_low - _min) * 100.0 / (_high - _low), 'f', 2) + "%";
+            mString = pv::util::number((_low - _min) * 100.0 / (_high - _low), 'f', 2) + "%";
         else
             mString = mNone;
         break;
     case DSO_MS_PDUT:
         if (_level_valid && _period != 0)
-            mString = QString::number(_high_time / _period * 100, 'f', 2) + "%";
+            mString = pv::util::number(_high_time / _period * 100, 'f', 2) + "%";
         else
             mString = mNone;
         break;
     case DSO_MS_NDUT:
         if (_level_valid && _period != 0)
-            mString = QString::number(100 - _high_time / _period * 100, 'f', 2) + "%";
+            mString = pv::util::number(100 - _high_time / _period * 100, 'f', 2) + "%";
         else
             mString = mNone;
         break;
@@ -679,9 +683,9 @@ QString DsoSignal::get_measure(enum DSO_MEASURE_TYPE type)
         break;
     case DSO_MS_PCNT:
         if (_level_valid)
-            mString = (_pcount > 1000000 ? QString::number((double)_pcount / 1000000.0, 'f', 6) + "M" :
-                       _pcount > 1000 ? QString::number((double)_pcount / 1000.0, 'f', 3) + "K" :
-                       QString::number((double)_pcount, 'f', 0));
+            mString = (_pcount > 1000000 ? pv::util::number((double)_pcount / 1000000.0, 'f', 6) + "M" :
+                       _pcount > 1000 ? pv::util::number((double)_pcount / 1000.0, 'f', 3) + "K" :
+                       pv::util::number((double)_pcount, 'f', 0));
         else
             mString = mNone;
         break;
@@ -967,7 +971,7 @@ double DsoSignal::get_voltage(uint64_t index)
     return (hw_offset - value) * data_scale * k * _vDial->get_factor() * DS_CONF_DSO_VDIVS;
 }
 
-QString DsoSignal::get_voltage(double v, int p, bool scaled)
+std::string DsoSignal::get_voltage(double v, int p, bool scaled)
 {
     assert(_data);
 
@@ -979,15 +983,15 @@ QString DsoSignal::get_voltage(double v, int p, bool scaled)
     else
         v = v * data_scale * k * _vDial->get_factor() * DS_CONF_DSO_VDIVS;
 
-    return abs(v) >= 1000 ? QString::number(v / 1000.0, 'f', p) + "V" : QString::number(v, 'f', p) + "mV";
+    return abs(v) >= 1000 ? pv::util::number(v / 1000.0, 'f', p) + "V" : pv::util::number(v, 'f', p) + "mV";
 }
 
-QString DsoSignal::get_time(double t)
+std::string DsoSignal::get_time(double t)
 {
-    return (abs(t) > 1000000000 ? QString::number(t / 1000000000, 'f', 2) + "S" :
-            abs(t) > 1000000 ? QString::number(t / 1000000, 'f', 2) + "mS" :
-            abs(t) > 1000 ? QString::number(t / 1000, 'f', 2) + "uS" :
-            QString::number(t, 'f', 2) + "nS");
+    return (abs(t) > 1000000000 ? pv::util::number(t / 1000000000, 'f', 2) + "S" :
+            abs(t) > 1000000 ? pv::util::number(t / 1000000, 'f', 2) + "mS" :
+            abs(t) > 1000 ? pv::util::number(t / 1000, 'f', 2) + "uS" :
+            pv::util::number(t, 'f', 2) + "nS");
 }
 
 } // namespace model

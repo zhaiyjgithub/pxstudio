@@ -21,6 +21,11 @@
  */
   
 
+#include <string>
+#include "../util/strutil.h"
+#include <vector>
+#include <map>
+#include <cstdint>
 #include <stdexcept>
 #include <algorithm>
 #include <assert.h>
@@ -177,8 +182,8 @@ void DecoderStack::build_row()
             std::map<const decode::Row, bool>::const_iterator iter = _rows_gshow.find(row);
             if (iter == _rows_gshow.end()) {
                 _rows_gshow[row] = true;
-                if (row.title().contains("bit", Qt::CaseInsensitive) ||
-                    row.title().contains("warning", Qt::CaseInsensitive)) {
+                if (pv::util::icontains(row.title(), "bit") ||
+                    pv::util::icontains(row.title(), "warning")) {
                     _rows_lshow[row] = false;
                 } else {
                     _rows_lshow[row] = true;
@@ -201,8 +206,8 @@ void DecoderStack::build_row()
             std::map<const decode::Row, bool>::const_iterator iter = _rows_gshow.find(row);
             if (iter == _rows_gshow.end()) {
                 _rows_gshow[row] = true;
-                if (row.title().contains("bit", Qt::CaseInsensitive) ||
-                    row.title().contains("warning", Qt::CaseInsensitive)) {
+                if (pv::util::icontains(row.title(), "bit") ||
+                    pv::util::icontains(row.title(), "warning")) {
                     _rows_lshow[row] = false;
                 } else {
                     _rows_lshow[row] = true;
@@ -359,7 +364,7 @@ bool DecoderStack::list_annotation(pv::data::decode::Annotation *ann,
 }
 
 
-bool DecoderStack::list_row_title(int row, QString &title)
+bool DecoderStack::list_row_title(int row, std::string &title)
 { 
     for (auto i = _rows.begin();i != _rows.end(); i++) {
         auto iter = _rows_lshow.find((*i).first);
@@ -382,7 +387,7 @@ void DecoderStack::init()
 {
     _sample_count = 0; 
     _samples_decoded = 0;
-    _error_message = QString();
+    _error_message = std::string();
     _no_memory = false;
     _snapshot = NULL;
     _result_count = 0;
@@ -416,7 +421,7 @@ void DecoderStack::begin_decode_work()
         _decode_state = Stopped;
         bool was_cancelled = _stask_stauts && _stask_stauts->_bStop;
         if (!was_cancelled && !_session->is_closed()) {
-            emit decode_done();
+            decode_done.fire();
         }
     });
 }
@@ -456,8 +461,8 @@ void DecoderStack::do_decode_work()
 
 	// Check that all decoders have the required channels
     if (!check_required_probes()) {
-        _error_message = tr("One or more required channels have not been specified");
-        dsv_err("ERROR:%s", _error_message.toStdString().c_str());
+        _error_message = "One or more required channels have not been specified";
+        dsv_err("ERROR:%s", _error_message.c_str());
         return;
 	}
 
@@ -484,8 +489,8 @@ void DecoderStack::do_decode_work()
 
 	if (_snapshot == NULL)
     {   
-        _error_message = tr("One or more required channels have not been specified");
-        dsv_err("ERROR:%s", _error_message.toStdString().c_str());
+        _error_message = "One or more required channels have not been specified";
+        dsv_err("ERROR:%s", _error_message.c_str());
         return;
     }		
 
@@ -627,7 +632,7 @@ void DecoderStack::decode_data(const uint64_t decode_start, const uint64_t decod
                     }
                 }
                 else {
-                    _error_message = tr("At least one of selected channels are not enabled.");
+                    _error_message = "At least one of selected channels are not enabled.";
                     return;
                 }
             }
@@ -650,7 +655,7 @@ void DecoderStack::decode_data(const uint64_t decode_start, const uint64_t decod
                 &error) != SRD_OK){
 
             if (error){
-                _error_message = QString::fromLocal8Bit(error);
+                _error_message = std::string(error);
                 dsv_err("Failed to call srd_session_send:%s", error);
                 g_free(error);
                 error = NULL;
@@ -689,7 +694,7 @@ void DecoderStack::decode_data(const uint64_t decode_start, const uint64_t decod
        srd_session_end(session, &error);
 
         if (error != NULL){
-            _error_message = QString::fromLocal8Bit(error);
+            _error_message = std::string(error);
             dsv_err("Failed to call srd_session_end:%s", error);
         }
     }
@@ -730,7 +735,7 @@ void DecoderStack::execute_decode_stack()
 
 		if (!di)
 		{
-			_error_message =tr("Failed to create decoder instance");
+			_error_message ="Failed to create decoder instance";
 			srd_session_destroy(session);
 			return;
 		}
@@ -766,7 +771,7 @@ void DecoderStack::execute_decode_stack()
         decode_data(decode_start, decode_end, session);
     }
     else if (error != NULL){
-        _error_message = QString::fromLocal8Bit(error);
+        _error_message = std::string(error);
     }
 
 	// Destroy the session

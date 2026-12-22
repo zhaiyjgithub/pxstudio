@@ -22,9 +22,9 @@
 #ifndef DSVIEW_PV_DATA_FORMATCAPABILITY_H
 #define DSVIEW_PV_DATA_FORMATCAPABILITY_H
 
-#include <QString>
-#include <QStringList>
-#include <QVector>
+#include <string>
+#include <vector>
+
 
 namespace pv {
 namespace data {
@@ -42,33 +42,33 @@ enum class ExportDataType {
 
 struct FormatCapability {
     FormatKind kind;
-    QString id;
-    QString description;
-    QString dialogFilter;
-    QString menuText;
-    QStringList extensions;
+    std::string id;
+    std::string description;
+    std::string dialogFilter;
+    std::string menuText;
+    std::vector<std::string> extensions;
     bool hasOptions = false;
     bool supportsLogic = false;
     bool supportsAnalog = false;
     bool acceptsAnyData = false;
 };
 
-QVector<FormatCapability> importFormats();
-QVector<FormatCapability> exportFormats();
-QStringList exportMenuIds();
-bool formatRequiresOptions(const QString &id);
-QString exportCompatibilityError(const FormatCapability &format,
+std::vector<FormatCapability> importFormats();
+std::vector<FormatCapability> exportFormats();
+std::vector<std::string> exportMenuIds();
+bool formatRequiresOptions(const std::string &id);
+std::string exportCompatibilityError(const FormatCapability &format,
                                  ExportDataType dataType);
 const FormatCapability *resolveExportFormatSelection(
-    const QVector<FormatCapability> &formats, const QString &formatId,
-    const QString &dialogFilter, const QString &suffix);
+    const std::vector<FormatCapability> &formats, const std::string &formatId,
+    const std::string &dialogFilter, const std::string &suffix);
 const FormatCapability *resolveImportFormatSelection(
-    const QVector<FormatCapability> &formats, const QString &formatId,
-    const QString &dialogFilter, const QString &suffix);
-QString openDialogFilter();
-QString saveDialogFilter(const QVector<FormatCapability> &formats);
-const FormatCapability *findFormatById(const QVector<FormatCapability> &formats,
-                                       const QString &id);
+    const std::vector<FormatCapability> &formats, const std::string &formatId,
+    const std::string &dialogFilter, const std::string &suffix);
+std::string openDialogFilter();
+std::string saveDialogFilter(const std::vector<FormatCapability> &formats);
+const FormatCapability *findFormatById(const std::vector<FormatCapability> &formats,
+                                       const std::string &id);
 
 } // namespace data
 } // namespace pv

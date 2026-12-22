@@ -19,17 +19,23 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301 USA
  */
 
+#include <string>
+#include <vector>
+#include <unordered_map>
+#include <cstdint>
 #include "inputimporter.h"
 
-#include <QFile>
-#include <QFileInfo>
-#include <QStringList>
 
 #include <glib.h>
 
 #include "../log.h"
 #include "../sigsession.h"
-
+#include "../util/paths.h"
+#include "../util/strutil.h"
+#include "../util/value.h"
+#include <algorithm>
+#include <fstream>
+#include <iterator>
 extern "C" {
 #include "libsigrok-internal.h"
 }
@@ -39,7 +45,7 @@ namespace data {
 
 namespace {
 
-constexpr qint64 kChunkSize = 512 * 1024;
+constexpr int64_t kChunkSize = 512 * 1024;
 
 struct ImportPlan {
     int workMode = LOGIC;
@@ -70,7 +76,7 @@ sr_dev_inst *cloneImportedDevice(const sr_dev_inst *source)
     if (source->version)
         clone->version = g_strdup(source->version);
 
-    QHash<const sr_channel *, sr_channel *> channelMap;
+    std::unordered_map<const sr_channel *, sr_channel *> channelMap;
     for (const GSList *l = source->channels; l; l = l->next) {
         const sr_channel *srcChannel = static_cast<const sr_channel *>(l->data);
         sr_channel *dstChannel = sr_channel_new(clone, srcChannel->index,
@@ -106,7 +112,7 @@ sr_dev_inst *cloneImportedDevice(const sr_dev_inst *source)
         if (srcChannel->trigger)
             dstChannel->trigger = g_strdup(srcChannel->trigger);
 
-        channelMap.insert(srcChannel, dstChannel);
+        channelMap[srcChannel] = dstChannel;
     }
 
     for (const GSList *l = source->channel_groups; l; l = l->next) {
@@ -117,7 +123,10 @@ sr_dev_inst *cloneImportedDevice(const sr_dev_inst *source)
 
         for (const GSList *groupChannel = srcGroup->channels; groupChannel; groupChannel = groupChannel->next) {
             const sr_channel *srcChannel = static_cast<const sr_channel *>(groupChannel->data);
-            sr_channel *dstChannel = channelMap.value(srcChannel, nullptr);
+            sr_channel *dstChannel = nullptr;
+            const auto mapped = channelMap.find(srcChannel);
+            if (mapped != channelMap.end())
+                dstChannel = mapped->second;
             if (dstChannel)
                 dstGroup->channels = g_slist_append(dstGroup->channels, dstChannel);
         }
@@ -149,63 +158,63 @@ unsigned int enabledChannelCount(const sr_dev_inst *sdi)
     return count;
 }
 
-QVariant explicitOptionValue(const IoOptions &options, const QString &id)
+pv::util::Value explicitOptionValue(const IoOptions &options, const std::string &id)
 {
     try {
         return options.value(id);
     } catch (...) {
-        return QVariant();
+        return pv::util::Value();
     }
 }
 
-QVariant defaultOptionValue(const sr_input_module *module, const QString &id)
+pv::util::Value defaultOptionValue(const sr_input_module *module, const std::string &id)
 {
     if (!module || !module->options)
-        return QVariant();
+        return pv::util::Value();
 
     const sr_option *defs = module->options();
     if (!defs)
-        return QVariant();
+        return pv::util::Value();
 
     for (int i = 0; defs[i].id; ++i) {
-        if (id != QString::fromUtf8(defs[i].id) || !defs[i].def)
+        if (id != std::string(defs[i].id) || !defs[i].def)
             continue;
         if (g_variant_is_of_type(defs[i].def, G_VARIANT_TYPE_INT32))
-            return QVariant(g_variant_get_int32(defs[i].def));
+            return pv::util::Value(static_cast<int32_t>(g_variant_get_int32(defs[i].def)));
         if (g_variant_is_of_type(defs[i].def, G_VARIANT_TYPE_UINT32))
-            return QVariant::fromValue(g_variant_get_uint32(defs[i].def));
+            return pv::util::Value(static_cast<uint32_t>(g_variant_get_uint32(defs[i].def)));
         if (g_variant_is_of_type(defs[i].def, G_VARIANT_TYPE_UINT64))
-            return QVariant::fromValue(g_variant_get_uint64(defs[i].def));
+            return pv::util::Value(static_cast<uint64_t>(g_variant_get_uint64(defs[i].def)));
         if (g_variant_is_of_type(defs[i].def, G_VARIANT_TYPE_BOOLEAN))
-            return QVariant(g_variant_get_boolean(defs[i].def) != FALSE);
+            return pv::util::Value(g_variant_get_boolean(defs[i].def) != FALSE);
     }
 
-    return QVariant();
+    return pv::util::Value();
 }
 
-QVariant optionValue(const IoOptions &options,
+pv::util::Value optionValue(const IoOptions &options,
                      const sr_input_module *module,
-                     const QString &primaryId,
-                     const QString &aliasId = QString())
+                     const std::string &primaryId,
+                     const std::string &aliasId = std::string())
 {
-    QVariant value = explicitOptionValue(options, primaryId);
-    if (value.isValid())
+    pv::util::Value value = explicitOptionValue(options, primaryId);
+    if (value.is_valid())
         return value;
 
-    if (!aliasId.isEmpty()) {
+    if (!aliasId.empty()) {
         value = explicitOptionValue(options, aliasId);
-        if (value.isValid())
+        if (value.is_valid())
             return value;
     }
 
     value = defaultOptionValue(module, primaryId);
-    if (value.isValid())
+    if (value.is_valid())
         return value;
 
-    if (!aliasId.isEmpty())
+    if (!aliasId.empty())
         return defaultOptionValue(module, aliasId);
 
-    return QVariant();
+    return pv::util::Value();
 }
 
 uint64_t clampSampleLimit(uint64_t sampleLimit)
@@ -235,41 +244,41 @@ int inferWorkMode(const sr_dev_inst *sdi, int fallback)
     return fallback;
 }
 
-bool parseTimescaleSamplerate(const QString &text, uint64_t &sampleRate)
+bool parseTimescaleSamplerate(const std::string &text, uint64_t &sampleRate)
 {
-    QByteArray bytes = text.trimmed().toUtf8();
+    std::string bytes = pv::util::trim(text);
     uint64_t p = 0;
     uint64_t q = 0;
-    if (sr_parse_period(bytes.constData(), &p, &q) != SR_OK || p == 0)
+    if (sr_parse_period(bytes.c_str(), &p, &q) != SR_OK || p == 0)
         return false;
     sampleRate = q / p;
     return sampleRate != 0;
 }
 
-ImportPlan estimateBinaryImport(const QString &fileName,
+ImportPlan estimateBinaryImport(const std::string &fileName,
                                 const sr_input_module *module,
                                 const IoOptions &options)
 {
     ImportPlan plan;
     plan.workMode = LOGIC;
 
-    const QVariant numChannelsOpt = optionValue(options, module,
-        QStringLiteral("numchannels"), QStringLiteral("numprobes"));
-    const uint64_t numChannels = numChannelsOpt.isValid()
-        ? static_cast<uint64_t>(numChannelsOpt.toUInt())
+    const pv::util::Value numChannelsOpt = optionValue(options, module,
+        std::string("numchannels"), std::string("numprobes"));
+    const uint64_t numChannels = numChannelsOpt.is_valid()
+        ? static_cast<uint64_t>(static_cast<uint32_t>(numChannelsOpt.to_uint64()))
         : 8ULL;
-    const uint64_t unitSize = qMax<uint64_t>(1, (numChannels + 7) / 8);
-    const uint64_t fileSize = static_cast<uint64_t>(QFileInfo(fileName).size());
+    const uint64_t unitSize = std::max<uint64_t>(1, (numChannels + 7) / 8);
+    const uint64_t fileSize = pv::util::file_size(fileName);
 
-    const QVariant sampleRateOpt = optionValue(options, module, QStringLiteral("samplerate"));
-    if (sampleRateOpt.isValid() && sampleRateOpt.toULongLong() != 0)
-        plan.sampleRate = sampleRateOpt.toULongLong();
+    const pv::util::Value sampleRateOpt = optionValue(options, module, std::string("samplerate"));
+    if (sampleRateOpt.is_valid() && sampleRateOpt.to_uint64() != 0)
+        plan.sampleRate = sampleRateOpt.to_uint64();
 
     plan.sampleLimit = clampSampleLimit(fileSize / unitSize);
     return plan;
 }
 
-ImportPlan estimateChronovuImport(const QString &fileName,
+ImportPlan estimateChronovuImport(const std::string &fileName,
                                   const sr_input_module *module,
                                   const IoOptions &options)
 {
@@ -277,49 +286,50 @@ ImportPlan estimateChronovuImport(const QString &fileName,
     ImportPlan plan;
     plan.workMode = LOGIC;
 
-    const QVariant numChannelsOpt = optionValue(options, module,
-        QStringLiteral("numchannels"), QStringLiteral("numprobes"));
-    const uint64_t numChannels = numChannelsOpt.isValid()
-        ? static_cast<uint64_t>(numChannelsOpt.toUInt())
+    const pv::util::Value numChannelsOpt = optionValue(options, module,
+        std::string("numchannels"), std::string("numprobes"));
+    const uint64_t numChannels = numChannelsOpt.is_valid()
+        ? static_cast<uint64_t>(static_cast<uint32_t>(numChannelsOpt.to_uint64()))
         : 8ULL;
-    const uint64_t unitSize = qMax<uint64_t>(1, (numChannels + 7) / 8);
-    const uint64_t fileSize = static_cast<uint64_t>(QFileInfo(fileName).size());
-    const uint64_t dataSize = qMin(fileSize, kChronovuDataSize);
-    const QVariant samplerateOpt = optionValue(options, module,
-        QStringLiteral("samplerate"));
+    const uint64_t unitSize = std::max<uint64_t>(1, (numChannels + 7) / 8);
+    const uint64_t fileSize = pv::util::file_size(fileName);
+    const uint64_t dataSize = std::min(fileSize, kChronovuDataSize);
+    const pv::util::Value samplerateOpt = optionValue(options, module,
+        std::string("samplerate"));
 
-    plan.sampleRate = samplerateOpt.isValid()
-        ? samplerateOpt.toULongLong()
+    plan.sampleRate = samplerateOpt.is_valid()
+        ? samplerateOpt.to_uint64()
         : 1ULL;
     plan.sampleLimit = clampSampleLimit(dataSize / unitSize);
     return plan;
 }
 
-ImportPlan estimateStreamingImport(const QString &fileName, int workMode,
+ImportPlan estimateStreamingImport(const std::string &fileName, int workMode,
                                   const sr_input_module *module,
                                   const IoOptions &options)
 {
     ImportPlan plan;
     plan.workMode = workMode;
-    plan.sampleLimit = qMax<uint64_t>(1024,
-        static_cast<uint64_t>(QFileInfo(fileName).size()));
-    const QVariant samplerateOpt = optionValue(options, module,
-        QStringLiteral("samplerate"));
-    if (samplerateOpt.isValid() && samplerateOpt.toULongLong() != 0)
-        plan.sampleRate = samplerateOpt.toULongLong();
+    plan.sampleLimit = std::max<uint64_t>(1024,
+        pv::util::file_size(fileName));
+    const pv::util::Value samplerateOpt = optionValue(options, module,
+        std::string("samplerate"));
+    if (samplerateOpt.is_valid() && samplerateOpt.to_uint64() != 0)
+        plan.sampleRate = samplerateOpt.to_uint64();
     return plan;
 }
 
-ImportPlan estimateWavImport(const QString &fileName)
+ImportPlan estimateWavImport(const std::string &fileName)
 {
     ImportPlan plan;
     plan.workMode = ANALOG;
 
-    QFile file(fileName);
-    if (!file.open(QIODevice::ReadOnly))
+        std::ifstream file(pv::util::path_from_utf8(fileName), std::ios::binary);
+    if (!file)
         return plan;
-
-    const QByteArray header = file.read(1024);
+    std::string header(1024, '\0');
+    file.read(&header[0], static_cast<std::streamsize>(header.size()));
+    header.resize(static_cast<size_t>(file.gcount()));
     if (header.size() < 44)
         return plan;
 
@@ -336,15 +346,15 @@ ImportPlan estimateWavImport(const QString &fileName)
             (static_cast<unsigned char>(header[offset + 3]) << 24));
     };
 
-    if (header.mid(0, 4) != "RIFF" || header.mid(8, 4) != "WAVE")
+    if (header.substr(0, 4) != "RIFF" || header.substr(8, 4) != "WAVE")
         return plan;
 
-    plan.sampleRate = qMax<uint64_t>(1, rl32(24));
+    plan.sampleRate = std::max<uint64_t>(1, rl32(24));
     const uint32_t blockAlign = rl16(32);
 
     int offset = 12;
-    while (offset + 8 <= header.size()) {
-        const QByteArray chunkId = header.mid(offset, 4);
+    while (offset + 8 <= static_cast<int>(header.size())) {
+        const std::string chunkId = header.substr(static_cast<size_t>(offset), 4);
         const uint32_t chunkSize = rl32(offset + 4);
         if (chunkId == "data") {
             if (blockAlign != 0)
@@ -357,27 +367,26 @@ ImportPlan estimateWavImport(const QString &fileName)
     return plan;
 }
 
-ImportPlan estimateVcdImport(const QString &fileName,
+ImportPlan estimateVcdImport(const std::string &fileName,
                              const sr_input_module *module,
                              const IoOptions &options)
 {
     ImportPlan plan;
     plan.workMode = LOGIC;
 
-    const QVariant sampleRateOverride = optionValue(options, module,
-        QStringLiteral("samplerate_overwrite"));
-    const QVariant downsampleOpt = optionValue(options, module, QStringLiteral("downsample"));
-    const QVariant compressOpt = optionValue(options, module, QStringLiteral("compress"));
-    const QVariant skipOpt = optionValue(options, module, QStringLiteral("skip"));
+    const pv::util::Value sampleRateOverride = optionValue(options, module,
+        std::string("samplerate_overwrite"));
+    const pv::util::Value downsampleOpt = optionValue(options, module, std::string("downsample"));
+    const pv::util::Value compressOpt = optionValue(options, module, std::string("compress"));
+    const pv::util::Value skipOpt = optionValue(options, module, std::string("skip"));
 
-    const uint64_t downsample = qMax<uint64_t>(1, downsampleOpt.toULongLong());
-    uint64_t compress = compressOpt.toULongLong();
+    const uint64_t downsample = std::max<uint64_t>(1, downsampleOpt.to_uint64());
+    uint64_t compress = compressOpt.to_uint64();
     compress /= downsample;
 
-    QFile file(fileName);
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+        std::ifstream file(pv::util::path_from_utf8(fileName), std::ios::binary);
+    if (!file)
         return plan;
-
     uint64_t firstTimestamp = 0;
     uint64_t prevTimestamp = 0;
     bool sawTimestamp = false;
@@ -385,39 +394,41 @@ ImportPlan estimateVcdImport(const QString &fileName,
     bool hasLogic = false;
     bool hasAnalog = false;
 
-    while (!file.atEnd()) {
-        const QString rawLine = QString::fromUtf8(file.readLine()).trimmed();
-        if (rawLine.isEmpty())
+        std::string lineBuffer;
+    while (std::getline(file, lineBuffer)) {
+        const std::string rawLine = pv::util::trim(lineBuffer);
+        if (rawLine.empty())
             continue;
-
-        if (rawLine.startsWith(QStringLiteral("$timescale"))) {
-            QString contents = rawLine;
-            contents.remove(QStringLiteral("$timescale"));
-            contents.remove(QStringLiteral("$end"));
+        if (pv::util::starts_with(rawLine, "$timescale")) {
+            std::string contents = rawLine;
+            contents = pv::util::replace_all(contents, "$timescale", "");
+            contents = pv::util::replace_all(contents, "$end", "");
             uint64_t parsedRate = 0;
             if (parseTimescaleSamplerate(contents, parsedRate))
                 plan.sampleRate = parsedRate;
             continue;
         }
 
-        if (rawLine.startsWith(QStringLiteral("$var"))) {
-            const QStringList parts = rawLine.split(QChar(' '), Qt::SkipEmptyParts);
+        if (pv::util::starts_with(rawLine, "$var")) {
+            const std::vector<std::string> parts = pv::util::split(rawLine, ' ', false);
             if (parts.size() >= 5) {
-                const QString type = parts[1];
-                const int width = parts[2].toInt();
-                if ((type == QLatin1String("wire") ||
-                     type == QLatin1String("reg") ||
-                     type == QLatin1String("logic")) && width == 1) {
+                const std::string type = parts[1];
+                int width = 0;
+                if (!pv::util::to_int(parts[2], width))
+                    width = 0;
+                if ((type == std::string("wire") ||
+                     type == std::string("reg") ||
+                     type == std::string("logic")) && width == 1) {
                     hasLogic = true;
-                } else if (type == QLatin1String("integer") ||
-                           type == QLatin1String("real")) {
+                } else if (type == std::string("integer") ||
+                           type == std::string("real")) {
                     hasAnalog = true;
                 }
             }
             continue;
         }
 
-        if (rawLine.startsWith(QLatin1Char('#'))) {
+        if (rawLine[0] == '#') {
             uint64_t timestamp = 0;
             if (!parseVcdTimestampLine(rawLine, timestamp))
                 continue;
@@ -427,7 +438,7 @@ ImportPlan estimateVcdImport(const QString &fileName,
                 prevTimestamp = timestamp;
                 sawTimestamp = true;
             } else {
-                prevTimestamp = qMax(prevTimestamp, timestamp);
+                prevTimestamp = std::max(prevTimestamp, timestamp);
             }
             dataAfterTimestamp = false;
             continue;
@@ -437,8 +448,8 @@ ImportPlan estimateVcdImport(const QString &fileName,
             dataAfterTimestamp = true;
     }
 
-    if (sampleRateOverride.isValid() && sampleRateOverride.toULongLong() != 0)
-        plan.sampleRate = sampleRateOverride.toULongLong();
+    if (sampleRateOverride.is_valid() && sampleRateOverride.to_uint64() != 0)
+        plan.sampleRate = sampleRateOverride.to_uint64();
 
     if (hasAnalog && !hasLogic)
         plan.workMode = ANALOG;
@@ -449,28 +460,29 @@ ImportPlan estimateVcdImport(const QString &fileName,
     }
 
     uint64_t startTimestamp = firstTimestamp;
-    const uint64_t skipRaw = skipOpt.toULongLong();
-    if (skipOpt.isValid() && skipRaw != ~UINT64_C(0))
+    const uint64_t skipRaw = skipOpt.to_uint64();
+    if (skipOpt.is_valid() && skipRaw != ~UINT64_C(0))
         startTimestamp = skipRaw / downsample;
 
-    file.seek(0);
+    file.clear();
+    file.seekg(0);
     uint64_t totalSamples = 0;
     uint64_t effectivePrev = startTimestamp;
     bool firstSeen = false;
     dataAfterTimestamp = false;
 
-    while (!file.atEnd()) {
-        const QString rawLine = QString::fromUtf8(file.readLine()).trimmed();
-        if (rawLine.isEmpty())
+    while (std::getline(file, lineBuffer)) {
+        const std::string rawLine = pv::util::trim(lineBuffer);
+        if (rawLine.empty())
             continue;
-        if (rawLine.startsWith(QLatin1Char('#'))) {
+        if (rawLine[0] == '#') {
             uint64_t timestamp = 0;
             if (!parseVcdTimestampLine(rawLine, timestamp))
                 continue;
             timestamp /= downsample;
             if (!firstSeen) {
                 firstSeen = true;
-                if (skipOpt.isValid() && skipRaw == ~UINT64_C(0)) {
+                if (skipOpt.is_valid() && skipRaw == ~UINT64_C(0)) {
                     effectivePrev = timestamp;
                     dataAfterTimestamp = false;
                     continue;
@@ -499,12 +511,12 @@ ImportPlan estimateVcdImport(const QString &fileName,
     return plan;
 }
 
-ImportPlan makeImportPlan(const QString &formatId,
-                          const QString &fileName,
+ImportPlan makeImportPlan(const std::string &formatId,
+                          const std::string &fileName,
                           const sr_input_module *module,
                           const IoOptions &options)
 {
-    if (formatId == QLatin1String("csv")) {
+    if (formatId == std::string("csv")) {
         CsvImportPlan csv_plan;
         if (estimateDsViewCsvImportPlan(fileName, csv_plan)) {
             ImportPlan plan;
@@ -515,22 +527,22 @@ ImportPlan makeImportPlan(const QString &formatId,
             return plan;
         }
     }
-    if (formatId == QLatin1String("binary"))
+    if (formatId == std::string("binary"))
         return estimateBinaryImport(fileName, module, options);
-    if (formatId == QLatin1String("chronovu-la8"))
+    if (formatId == std::string("chronovu-la8"))
         return estimateChronovuImport(fileName, module, options);
-    if (formatId == QLatin1String("raw_analog") ||
-        formatId == QLatin1String("isf"))
+    if (formatId == std::string("raw_analog") ||
+        formatId == std::string("isf"))
         return estimateStreamingImport(fileName, ANALOG, module, options);
-    if (formatId == QLatin1String("logicport") ||
-        formatId == QLatin1String("saleae") ||
-        formatId == QLatin1String("protocoldata") ||
-        formatId == QLatin1String("trace32_ad") ||
-        formatId == QLatin1String("stf"))
+    if (formatId == std::string("logicport") ||
+        formatId == std::string("saleae") ||
+        formatId == std::string("protocoldata") ||
+        formatId == std::string("trace32_ad") ||
+        formatId == std::string("stf"))
         return estimateStreamingImport(fileName, LOGIC, module, options);
-    if (formatId == QLatin1String("wav"))
+    if (formatId == std::string("wav"))
         return estimateWavImport(fileName);
-    if (formatId == QLatin1String("vcd"))
+    if (formatId == std::string("vcd"))
         return estimateVcdImport(fileName, module, options);
 
     ImportPlan plan;
@@ -540,45 +552,45 @@ ImportPlan makeImportPlan(const QString &formatId,
 } // namespace
 
 ImportResult InputImporter::importFile(SigSession &session,
-                                       const QString &formatId,
-                                       const QString &fileName,
+                                       const std::string &formatId,
+                                       const std::string &fileName,
                                        const IoOptions &options)
 {
     ImportResult result;
 
-    if (formatId.isEmpty()) {
-        result.error = QStringLiteral("Import format is empty.");
+    if (formatId.empty()) {
+        result.error = std::string("Import format is empty.");
         return result;
     }
-    if (fileName.isEmpty()) {
-        result.error = QStringLiteral("Import file name is empty.");
+    if (fileName.empty()) {
+        result.error = std::string("Import file name is empty.");
         return result;
     }
 
-    const sr_input_module *module = sr_input_find(formatId.toUtf8().constData());
+    const sr_input_module *module = sr_input_find(formatId.c_str());
     if (!module) {
-        result.error = QStringLiteral("Unsupported import format: %1").arg(formatId);
+        result.error = pv::util::arg("Unsupported import format: %1", formatId);
         return result;
     }
 
-    QFile file(fileName);
-    if (!file.open(QIODevice::ReadOnly)) {
-        result.error = QStringLiteral("Failed to open %1 for import.").arg(fileName);
+    std::ifstream file(pv::util::path_from_utf8(fileName), std::ios::binary);
+    if (!file) {
+        result.error = pv::util::arg("Failed to open %1 for import.", fileName);
         return result;
     }
 
     const ImportPlan plan = makeImportPlan(formatId, fileName, module, options);
     dsv_info("InputImporter: plan format=%s file=%s work_mode=%d samplerate=%llu samplelimit=%llu",
-             formatId.toUtf8().constData(),
-             fileName.toUtf8().constData(),
+             formatId.c_str(),
+             fileName.c_str(),
              plan.workMode,
              (unsigned long long)plan.sampleRate,
              (unsigned long long)plan.sampleLimit);
-    if (formatId == QLatin1String("csv")) {
+    if (formatId == std::string("csv")) {
         result.sampleRate = plan.sampleRate;
         result.sampleLimit = plan.sampleLimit;
     }
-    const QString displayName = QFileInfo(fileName).completeBaseName();
+    const std::string displayName = pv::util::complete_base_name(fileName);
     auto make_input = [&]() -> sr_input * {
         GHashTable *option_table = nullptr;
         if (!options.empty())
@@ -590,19 +602,24 @@ ImportResult InputImporter::importFile(SigSession &session,
         return input;
     };
     auto send_file = [&](sr_input *input) -> bool {
-        file.seek(0);
-        while (!file.atEnd()) {
-            const QByteArray chunk = file.read(kChunkSize);
-            if (chunk.isEmpty() && file.error() != QFileDevice::NoError) {
-                result.error = QStringLiteral("Failed to read %1 during import.").arg(fileName);
-                return false;
+        file.clear();
+        file.seekg(0);
+        std::string chunk(static_cast<size_t>(kChunkSize), '\0');
+        while (file) {
+            file.read(&chunk[0], static_cast<std::streamsize>(chunk.size()));
+            const std::streamsize got = file.gcount();
+            if (got <= 0) {
+                if (file.bad()) {
+                    result.error = pv::util::arg("Failed to read %1 during import.", fileName);
+                                    return false;
+                }
+                break;
             }
-
-            GString *buffer = g_string_new_len(chunk.constData(), chunk.size());
+            GString *buffer = g_string_new_len(chunk.data(), static_cast<gssize>(got));
             const int rc = sr_input_send(input, buffer);
             g_string_free(buffer, TRUE);
             if (rc != SR_OK) {
-                result.error = QStringLiteral("Failed while parsing %1.").arg(fileName);
+                result.error = pv::util::arg("Failed while parsing %1.", fileName);
                 return false;
             }
         }
@@ -615,13 +632,13 @@ ImportResult InputImporter::importFile(SigSession &session,
             const int rc = sr_input_send(input, flush);
             g_string_free(flush, TRUE);
             if (rc != SR_OK) {
-                result.error = QStringLiteral("Failed while flushing %1.").arg(fileName);
+                result.error = pv::util::arg("Failed while flushing %1.", fileName);
                 return false;
             }
         }
 
         if (sr_input_end(input) != SR_OK) {
-            result.error = QStringLiteral("Failed to finish importing %1.").arg(fileName);
+            result.error = pv::util::arg("Failed to finish importing %1.", fileName);
             return false;
         }
 
@@ -630,14 +647,14 @@ ImportResult InputImporter::importFile(SigSession &session,
 
     sr_input *probe_input = make_input();
     if (!probe_input) {
-        result.error = QStringLiteral("Failed to initialize import format %1.").arg(formatId);
+        result.error = pv::util::arg("Failed to initialize import format %1.", formatId);
         return result;
     }
 
     ds_set_datafeed_callback(discard_datafeed_callback);
     if (!send_file(probe_input)) {
         dsv_info("InputImporter: probe pass failed error=%s",
-                 result.error.toUtf8().constData());
+                 result.error.c_str());
         sr_input_free(probe_input);
         ds_set_datafeed_callback(SigSession::data_feed_callback);
         return result;
@@ -650,7 +667,7 @@ ImportResult InputImporter::importFile(SigSession &session,
     if (!probe_input->sdi_ready) {
         sr_input_free(probe_input);
         ds_set_datafeed_callback(SigSession::data_feed_callback);
-        result.error = QStringLiteral("Import format %1 did not produce a usable device.").arg(formatId);
+        result.error = pv::util::arg("Import format %1 did not produce a usable device.", formatId);
         return result;
     }
 
@@ -659,7 +676,7 @@ ImportResult InputImporter::importFile(SigSession &session,
     ds_set_datafeed_callback(SigSession::data_feed_callback);
 
     if (!ownedDevice) {
-        result.error = QStringLiteral("Failed to preserve imported device state for %1.").arg(fileName);
+        result.error = pv::util::arg("Failed to preserve imported device state for %1.", fileName);
         return result;
     }
 
@@ -668,7 +685,7 @@ ImportResult InputImporter::importFile(SigSession &session,
                                  inferWorkMode(ownedDevice, plan.workMode),
                                  clampSampleLimit(plan.sampleRate),
                                  clampSampleLimit(plan.sampleLimit),
-                                 displayName.isEmpty() ? fileName : displayName,
+                                 displayName.empty() ? fileName : displayName,
                                  fileName);
     // Binding may initialize application-owned helpers that replace the
     // global libsigrok datafeed route.
@@ -683,13 +700,13 @@ ImportResult InputImporter::importFile(SigSession &session,
 
     sr_input *real_input = make_input();
     if (!real_input) {
-        result.error = QStringLiteral("Failed to initialize import format %1.").arg(formatId);
+        result.error = pv::util::arg("Failed to initialize import format %1.", formatId);
         return result;
     }
 
     if (!send_file(real_input)) {
         dsv_info("InputImporter: real pass failed error=%s",
-                 result.error.toUtf8().constData());
+                 result.error.c_str());
         sr_input_free(real_input);
         return result;
     }

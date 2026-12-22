@@ -24,7 +24,6 @@
 #include <map>
 #include <string>
 #include <vector>
-#include <QString>
 
 #define DECODER_MAX_DATA_BLOCK_LEN 256
 #define CONVERT_STR_MAX_LEN 150
@@ -34,8 +33,8 @@ struct AnnotationSourceItem
     bool    is_numeric;
     char    *str_number_hex; //numerical value hex format string
 
-    std::vector<QString> src_lines; //the origin source string lines
-    std::vector<QString> cvt_lines; //the converted to bin/hex/oct format string lines
+    std::vector<std::string> src_lines; //the origin source string lines
+    std::vector<std::string> cvt_lines; //the converted to bin/hex/oct format string lines
     int     cur_display_format; //current format  as bin/ex/oct..., init with -1
 };
  

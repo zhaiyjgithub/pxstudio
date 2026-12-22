@@ -22,7 +22,7 @@
 #ifndef DSVIEW_PV_DATA_DECODERMODEL_H
 #define DSVIEW_PV_DATA_DECODERMODEL_H
 
-#include <QAbstractTableModel>
+#include <string>
   
 #include "decode/rowdata.h"
 
@@ -37,15 +37,17 @@ class Decoder;
 class Row;
 }
 
-class DecoderModel : public QAbstractTableModel
+// A table view of the annotations of a decoder stack: one column per decoder row.
+class DecoderModel
 {
 public:
-    DecoderModel(QObject *parent = 0);
-
-    int rowCount(const QModelIndex & /*parent*/) const;
-    int columnCount(const QModelIndex & /*parent*/) const;
-    QVariant data(const QModelIndex &index, int role) const;
-    QVariant headerData(int section, Qt::Orientation orientation,int role) const;
+    DecoderModel();
+    int rowCount() const;
+    int columnCount() const;
+    // The first annotation text of the cell ("" when there is none).
+    std::string cellText(int row, int column) const;
+    // The row title of a column ("" when unknown).
+    std::string columnTitle(int column) const;
 
     void setDecoderStack(DecoderStack *decoder_stack);
 
