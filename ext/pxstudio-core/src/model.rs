@@ -976,6 +976,17 @@ pub struct Cursor {
     pub sample: f64,
 }
 
+/// A Y cursor: a voltage level on an analog or oscilloscope channel.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct YCursor {
+    /// Its key, stable while it exists (apart from the time cursors' keys).
+    pub key: f64,
+    /// The channel's index.
+    pub channel: i32,
+    /// The level in volts.
+    pub volts: f64,
+}
+
 /// Where pulse measurements are taken.
 #[derive(Debug, Clone, Default, PartialEq, JsObject)]
 pub struct MeasurePoint {
@@ -1004,6 +1015,9 @@ pub struct ViewState {
     pub trigger_sample: Option<f64>,
     /// The time cursors.
     pub cursors: Vec<Cursor>,
+    /// The Y (voltage) cursors, in the order they were added; cleared by a
+    /// device, mode or capture change.
+    pub y_cursors: Vec<YCursor>,
     /// Where pulses are measured, when set.
     pub measure_point: Option<MeasurePoint>,
 }
@@ -1022,6 +1036,10 @@ impl From<ffi::ViewRaw> for ViewState {
                 .cursors
                 .iter()
                 .map(|c| Cursor { key: c.key as f64, sample: c.sample as f64 })
+                .collect(),
+            y_cursors: crate::ycursor::list()
+                .into_iter()
+                .map(|c| YCursor { key: c.key as f64, channel: c.channel, volts: c.volts })
                 .collect(),
             measure_point: v.measure_valid.then_some(MeasurePoint {
                 channel: v.measure_channel,
@@ -1827,11 +1845,28 @@ pub struct WheelInput {
     pub pan: bool,
 }
 
+/// An analog or oscilloscope lane as the pointer sees it, in the waveform's
+/// points from its top (the lanes TSX draws, scrolled): where the lane is and
+/// what its top and bottom mean in volts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize, JsObject)]
+pub struct YLane {
+    /// The channel's index.
+    pub channel: i32,
+    /// The lane's top edge, and its height.
+    pub top: f64,
+    pub height: f64,
+    /// The volts at the lane's bottom and top (its value axis).
+    pub min: f64,
+    pub max: f64,
+}
+
 /// What a drag on the waveform moves.
 #[derive(Debug, Clone, Default, PartialEq, JsObject)]
 pub struct DragInfo {
-    /// The cursor's key, or `null` when the drag pans.
+    /// The cursor's key, or `null` when the drag pans (or moves a Y cursor).
     pub cursor: Option<f64>,
+    /// The Y cursor's key when the drag moves one, else `null`.
+    pub y_cursor: Option<f64>,
 }
 
 /// What is under a point of the waveform.
@@ -1841,6 +1876,12 @@ pub struct HitInfo {
     pub sample: f64,
     /// The cursor there (within 5 points), or `null`.
     pub cursor: Option<f64>,
+    /// The Y cursor within 5 points of the pointer's y, or `null`.
+    pub y_cursor: Option<f64>,
+    /// The analog or oscilloscope lane's channel under the pointer's y, or `null`.
+    pub channel: Option<i32>,
+    /// The volts at the pointer's y in that lane, or `null`.
+    pub volts: Option<f64>,
 }
 
 // ---- trigger ----

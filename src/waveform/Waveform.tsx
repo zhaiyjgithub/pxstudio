@@ -9,7 +9,7 @@
 import { type ContextMenuEvent, gpuView, PanResponder, type Point, resource, signal, View } from "nsh";
 import type { Session } from "pxstudio-core";
 
-import type { WaveLane } from "./lanes";
+import { type WaveLane, yLanes } from "./lanes";
 
 import type { WavePalette } from "../ui";
 import { t } from "../i18n";
@@ -32,8 +32,15 @@ export interface WaveContextMenu {
   /** The x in the waveform (points) and the sample there. */
   x: number;
   sample: number;
-  /** The cursor under the pointer, or `null`. */
+  /** The time cursor under the pointer, or `null`. */
   cursor: number | null;
+  /** The pointer's y in the waveform (points). */
+  y: number;
+  /** The Y (voltage) cursor within reach of the pointer, or `null`. */
+  yCursor: number | null;
+  /** The analog or oscilloscope channel whose lane (with a value axis) is under the pointer, and the volts there; `null` over any other lane. */
+  channel: number | null;
+  volts: number | null;
 }
 
 /** What the renderer draws: the lanes on the time axis, the FFT spectrum or the XY plot. */
@@ -83,8 +90,10 @@ export interface WaveformProps {
   stats?: boolean;
   onFrame?: (stats: WaveFrameStats) => void;
   onContextMenu?: (e: WaveContextMenu) => void;
-  /** A drag started on the cursor with this key. */
+  /** A drag started on the time cursor with this key. */
   onCursorPick?: (key: number) => void;
+  /** A drag started on the Y cursor with this key. */
+  onYCursorPick?: (key: number) => void;
   class?: string;
   testID?: string;
   /** What screen readers call it ("Waveform" when left out). */
@@ -92,7 +101,8 @@ export interface WaveformProps {
 }
 
 /** The session's waveform: wheel zooms around the pointer (Shift pans,
- * Ctrl/⌘ zooms finely, Alt scrolls the lanes), a drag pans or moves the cursor under it, and a
+ * Ctrl/⌘ zooms finely, Alt scrolls the lanes), a drag pans or moves the cursor under it (a Y cursor
+ * moves with the pointer's height), and a
  * secondary click asks for a context menu. */
 export function Waveform(props: WaveformProps) {
   const hoverX = signal<number | null>(null);
@@ -102,6 +112,9 @@ export function Waveform(props: WaveformProps) {
   let lastDx = 0;
   const viewMix = resource(() => props.session.viewMix());
 
+  // The analog lanes where the pointer is: the layout less the lane scroll.
+  const pointerLanes = () => yLanes(props.lanes, props.scrollY ?? 0);
+
   const responder = PanResponder.create({
     onStartShouldSetPanResponder: () => view() !== "xy",
     onPanResponderGrant: (e) => {
@@ -109,8 +122,9 @@ export function Waveform(props: WaveformProps) {
         lastDx = 0;
         return;
       }
-      const hit = props.session.dragStart(e.locationX);
-      if (hit.cursor !== undefined && hit.cursor !== null) props.onCursorPick?.(hit.cursor);
+      const hit = props.session.dragStart(e.locationX, e.locationY, pointerLanes());
+      if (hit.yCursor !== undefined && hit.yCursor !== null) props.onYCursorPick?.(hit.yCursor);
+      else if (hit.cursor !== undefined && hit.cursor !== null) props.onCursorPick?.(hit.cursor);
     },
     onPanResponderMove: (_e, g) => {
       if (view() === "spectrum") {
@@ -118,7 +132,7 @@ export function Waveform(props: WaveformProps) {
         const d = g.dx - lastDx;
         lastDx = g.dx;
         if (d !== 0) void props.session.fftPan(-d / width()).catch(() => {});
-      } else props.session.dragMove(g.dx);
+      } else props.session.dragMove(g.dx, g.dy);
     },
     onPanResponderRelease: () => view() === "time" && props.session.dragEnd(),
     onPanResponderTerminate: () => view() === "time" && props.session.dragEnd(),
@@ -148,12 +162,16 @@ export function Waveform(props: WaveformProps) {
           pan: e.modifiers.shift,
         });
   const contextMenu = (e: ContextMenuEvent) => {
-    const hit = props.session.hitTest(e.position.x);
+    const hit = props.session.hitTest(e.position.x, e.position.y, pointerLanes());
     props.onContextMenu?.({
       pagePosition: e.pagePosition,
       x: e.position.x,
       sample: hit.sample,
       cursor: hit.cursor ?? null,
+      y: e.position.y,
+      yCursor: hit.yCursor ?? null,
+      channel: hit.channel ?? null,
+      volts: hit.volts ?? null,
     });
   };
 

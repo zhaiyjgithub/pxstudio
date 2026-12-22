@@ -3,11 +3,23 @@
 // this file only remembers which cursor is the active one (the one Delete
 // removes and the cursor keys step from) and calls session methods.
 import { signal } from "nsh";
-import type { Session, ViewState } from "pxstudio-core";
+import type { Session, ViewState, YCursor } from "pxstudio-core";
 import { act } from "../../store/act";
 import type { Core } from "../../store/core";
-/** The key of the active cursor, or `null`. */
+/** The key of the active time cursor, or `null`. At most one of this and `activeYCursor` is set: `selectCursor` and `selectYCursor` keep it so. */
 export const activeCursor = signal<number | null>(null);
+/** The key of the active Y (voltage) cursor, or `null`. */
+export const activeYCursor = signal<number | null>(null);
+/** Makes the time cursor `key` (or none) the active one. */
+export function selectCursor(key: number | null) {
+  activeCursor.set(key);
+  if (key !== null) activeYCursor.set(null);
+}
+/** Makes the Y cursor `key` (or none) the active one. */
+export function selectYCursor(key: number | null) {
+  activeYCursor.set(key);
+  if (key !== null) activeCursor.set(null);
+}
 const centreOf = (v: ViewState) => v.offsetSamples + (v.samplesPerPixel * v.width) / 2;
 // Keeps the zoom: `showRegion` fits the region and may widen it, so the left edge is set in pixels.
 const show = (s: Session, v: ViewState, sample: number) =>
@@ -17,7 +29,7 @@ export function addAtCentre(core: Core) {
   const v = core.viewState();
   const s = core.session();
   if (!v || !s) return;
-  act(s.addCursor(Math.max(0, Math.round(centreOf(v)))).then((key) => activeCursor.set(key)));
+  act(s.addCursor(Math.max(0, Math.round(centreOf(v)))).then((key) => selectCursor(key)));
 }
 /** Centres `sample` at the zoom the view has. */
 export function jumpTo(core: Core, sample: number) {
@@ -35,17 +47,28 @@ export function navCursor(core: Core, dir: -1 | 1) {
   const from = active ? active.sample : centreOf(v);
   const next = dir > 0 ? cursors.find((c) => c.sample > from) : [...cursors].reverse().find((c) => c.sample < from);
   if (!next) return;
-  activeCursor.set(next.key);
+  selectCursor(next.key);
   act(show(s, v, next.sample));
 }
-/** Whether there is a cursor to remove with Delete. */
-export const hasActiveCursor = (core: Core) => {
+const hasActiveXCursor = (core: Core) => {
   const key = activeCursor();
   return key !== null && !!core.viewState()?.cursors.some((c) => c.key === key);
 };
-/** Removes the active cursor; nothing when there is none. */
+const hasActiveY = (core: Core) => {
+  const key = activeYCursor();
+  return key !== null && !!core.viewState()?.yCursors.some((c) => c.key === key);
+};
+/** Whether there is a cursor (time or voltage) to remove with Delete. */
+export const hasActiveCursor = (core: Core) => hasActiveXCursor(core) || hasActiveY(core);
+/** Removes the active cursor (the Y cursor when that is the active one); nothing when there is none. */
 export function removeActive(core: Core) {
-  if (!hasActiveCursor(core)) return;
+  if (hasActiveY(core)) {
+    const key = activeYCursor()!;
+    activeYCursor.set(null);
+    act(core.session()?.removeYCursor(key));
+    return;
+  }
+  if (!hasActiveXCursor(core)) return;
   const key = activeCursor()!;
   activeCursor.set(null);
   act(core.session()?.removeCursor(key));
@@ -77,4 +100,22 @@ export function cursorRegion(core: Core): { start: number; end: number } | null 
 export function zoomRegion(core: Core) {
   const r = cursorRegion(core);
   if (r) act(core.session()?.showRegion(r.start, r.end));
+}
+/** A Y cursor with its 1-based place in the session's list (its label `Y1`). */
+export type LabelledY = YCursor & { label: number };
+/**
+ * The two Y cursors the pair read-out measures: on the active Y cursor's channel (else the first
+ * channel with two or more), the active one and the next one up in volts (the one below for the
+ * highest). `null` without such a pair.
+ */
+export function yPair(core: Core): { channel: number; low: LabelledY; high: LabelledY } | null {
+  const all: LabelledY[] = (core.viewState()?.yCursors ?? []).map((c, i) => ({ ...c, label: i + 1 }));
+  const active = all.find((c) => c.key === activeYCursor());
+  const channel = active?.channel ?? all.find((c) => all.filter((o) => o.channel === c.channel).length >= 2)?.channel;
+  if (channel === undefined) return null;
+  const sorted = all.filter((c) => c.channel === channel).sort((a, b) => a.volts - b.volts);
+  if (sorted.length < 2) return null;
+  const at = Math.max(0, sorted.findIndex((c) => c.key === active?.key));
+  const [low, high] = at + 1 < sorted.length ? [sorted[at], sorted[at + 1]] : [sorted[at - 1], sorted[at]];
+  return { channel, low, high };
 }

@@ -1,7 +1,7 @@
 // The waveform's lanes: what each horizontal band of the renderer shows,
 // laid out from the session's traces and decoders. The trace headers (P5)
 // use the same layout, so headers and lanes line up.
-import type { ChannelConfig, DecoderState, FunctionState, TraceInfo } from "pxstudio-core";
+import type { ChannelConfig, DecoderState, FunctionState, TraceInfo, YLane } from "pxstudio-core";
 import { t } from "../i18n";
 
 /** A lane as the `pxstudio/waveform` renderer takes it (points). */
@@ -34,6 +34,21 @@ export function channelAxis(c: Pick<ChannelConfig, "vdivMv" | "offset" | "offset
   const room = c.offsetMax - c.offsetMin;
   const zero = room > 0 ? Math.min(1, Math.max(0, (c.offset - c.offsetMin) / room)) : 0.5;
   return { min: -zero * span, max: (1 - zero) * span };
+}
+
+/**
+ * The analog and oscilloscope lanes that have a value axis, as the pointer's hit test takes them:
+ * where each is on screen (`scrollY` points scrolled up) and what its bottom and top mean in volts.
+ * Y cursors live on these lanes only.
+ */
+export function yLanes(lanes: readonly WaveLane[], scrollY = 0): YLane[] {
+  const out: YLane[] = [];
+  for (const l of lanes) {
+    if ((l.kind === "analog" || l.kind === "dso") && l.channel !== undefined && l.axis) {
+      out.push({ channel: l.channel, top: l.y - scrollY, height: l.height, min: l.axis.min, max: l.axis.max });
+    }
+  }
+  return out;
 }
 
 export interface LaneSizes {

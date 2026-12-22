@@ -686,18 +686,22 @@ impl Session {
         });
     }
 
-    /// A drag starts at `x` (points): it moves the cursor there, if one is
-    /// within 5 points, else pans. What it moves.
-    pub fn drag_start(&self, x: f64) -> DragInfo {
-        match viewport::drag_start(x) {
-            Some(viewport::DragTarget::Cursor { key, .. }) => DragInfo { cursor: Some(key as f64) },
-            _ => DragInfo { cursor: None },
+    /// A drag starts at `x`, `y` (points): it moves the Y cursor there if one
+    /// is within 5 points of `y` on its lane (`lanes`: the analog lanes as
+    /// drawn now), else the time cursor within 5 points of `x`, else pans.
+    /// What it moves.
+    pub fn drag_start(&self, x: f64, y: Option<f64>, lanes: Option<Vec<YLane>>) -> DragInfo {
+        match viewport::drag_start_at(x, y, &lanes.unwrap_or_default()) {
+            Some(viewport::DragTarget::Cursor { key, .. }) => DragInfo { cursor: Some(key as f64), y_cursor: None },
+            Some(viewport::DragTarget::YCursor { key, .. }) => DragInfo { cursor: None, y_cursor: Some(key as f64) },
+            _ => DragInfo { cursor: None, y_cursor: None },
         }
     }
 
-    /// The drag is `dx` points from where it started.
-    pub fn drag_move(&self, dx: f64) {
-        viewport::drag_move(dx);
+    /// The drag is `dx` points right and `dy` points down from where it
+    /// started (`dy` only moves a Y cursor).
+    pub fn drag_move(&self, dx: f64, dy: Option<f64>) {
+        viewport::drag_move_by(dx, dy.unwrap_or(0.0));
     }
 
     /// The drag ended (no inertia).
@@ -705,14 +709,22 @@ impl Session {
         viewport::drag_end();
     }
 
-    /// What is at `x` (points): the sample, and the cursor within 5 points.
-    pub fn hit_test(&self, x: f64) -> HitInfo {
+    /// What is at `x`, `y` (points): the sample, the time cursor within 5
+    /// points of `x`, the Y cursor within 5 points of `y`, and the analog lane
+    /// under `y` with the volts there (`lanes` as for `dragStart`).
+    pub fn hit_test(&self, x: f64, y: Option<f64>, lanes: Option<Vec<YLane>>) -> HitInfo {
         match render::view() {
             Some(v) => {
-                let hit = viewport::hit_test(&v, x);
-                HitInfo { sample: hit.sample.round(), cursor: hit.cursor.map(|k| k as f64) }
+                let hit = viewport::hit_test_at(&v, x, y, &lanes.unwrap_or_default());
+                HitInfo {
+                    sample: hit.sample.round(),
+                    cursor: hit.cursor.map(|k| k as f64),
+                    y_cursor: hit.y_cursor.map(|(k, _)| k as f64),
+                    channel: hit.lane.map(|(l, _)| l.channel),
+                    volts: hit.lane.map(|(_, v)| v),
+                }
             }
-            None => HitInfo { sample: 0.0, cursor: None },
+            None => HitInfo::default(),
         }
     }
 
@@ -760,6 +772,33 @@ impl Session {
     pub async fn clear_cursors(this: Instance<Self>) -> Result<ViewState, JsError> {
         let _ = this;
         view(api::clear_cursors().await).await
+    }
+
+    /// Adds a Y (voltage) cursor on analog or oscilloscope channel `channel`
+    /// at `volts`; its key. Cleared by a device, mode or capture change.
+    pub async fn add_y_cursor(this: Instance<Self>, channel: i32, volts: f64) -> Result<f64, JsError> {
+        let _ = this;
+        let key = api::add_y_cursor(channel, volts).await?;
+        settle(only(false, false, false, true, false)).await?;
+        Ok(key as f64)
+    }
+
+    /// Moves Y cursor `key` to `volts`.
+    pub async fn move_y_cursor(this: Instance<Self>, key: f64, volts: f64) -> Result<ViewState, JsError> {
+        let _ = this;
+        view(api::move_y_cursor(sample_arg(key, "key")?, volts).await).await
+    }
+
+    /// Removes Y cursor `key`.
+    pub async fn remove_y_cursor(this: Instance<Self>, key: f64) -> Result<ViewState, JsError> {
+        let _ = this;
+        view(api::remove_y_cursor(sample_arg(key, "key")?).await).await
+    }
+
+    /// Removes every Y cursor.
+    pub async fn clear_y_cursors(this: Instance<Self>) -> Result<ViewState, JsError> {
+        let _ = this;
+        view(api::clear_y_cursors().await).await
     }
 
     /// Measures the pulse on channel `channel` around `sample`

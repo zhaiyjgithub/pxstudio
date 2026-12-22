@@ -2,7 +2,7 @@
 // point from `viewState()` and the pulse numbers from `Session.measurements()`,
 // read again when the measure point or the capture changes.
 import { type Accessor, resource, signal, Storage, untracked } from "nsh";
-import type { Cursor, Measurement, MeasurePoint } from "pxstudio-core";
+import type { Cursor, Measurement, MeasurePoint, YCursor } from "pxstudio-core";
 import type { Core } from "../../store/core";
 export type TimeOrigin = "start" | "trigger";
 const originKey = "pxstudio.measure.v1";
@@ -31,6 +31,8 @@ export const timeOriginOf = (core: Core): TimeOrigin => (chosenOrigin() === "tri
 export const originSample = (core: Core) => (timeOriginOf(core) === "trigger" ? (core.viewState()?.triggerSample ?? 0) : 0);
 export interface MeasureState {
   cursors: Accessor<Cursor[]>;
+  /** The Y (voltage) cursors. */
+  yCursors: Accessor<YCursor[]>;
   point: Accessor<MeasurePoint | null>;
   /** The capture's sample rate in Hz (0 without data). */
   rate: Accessor<number>;
@@ -41,6 +43,7 @@ export interface MeasureState {
 }
 export function createMeasureState(core: Core): MeasureState {
   const cursors = () => core.viewState()?.cursors ?? [];
+  const yCursors = () => core.viewState()?.yCursors ?? [];
   const point = () => core.viewState()?.measurePoint ?? null;
   const rate = () => core.capture()?.sampleRate ?? 0;
   // A string key: the view state's objects are new at every change, and the
@@ -53,6 +56,7 @@ export function createMeasureState(core: Core): MeasureState {
   const loaded = resource(key, () => untracked(() => core.session())?.measurements() ?? []);
   return {
     cursors,
+    yCursors,
     point,
     rate,
     origin: () => originSample(core),

@@ -5,7 +5,7 @@ import { signal, View } from "nsh";
 import { act } from "../../store/act";
 import type { Core } from "../../store/core";
 import { t } from "../../i18n";
-import { activeCursor, cursorRegion, zoomRegion } from "../measure/cursors";
+import { cursorRegion, selectCursor, selectYCursor, zoomRegion } from "../measure/cursors";
 import { timeOriginOf } from "../measure/state";
 import { searchHit } from "../search/state";
 import { defaultLaneSizes, layoutLanes } from "../../waveform/lanes";
@@ -49,8 +49,12 @@ export function WaveformPanel(props: { core: Core }) {
     if (!s) return;
     void Menu.popup(
       [
-        { label: t("wave.addCursorHere"), onSelect: () => void s.addCursor(e.sample) },
-        e.cursor !== null && { label: t("wave.removeCursor"), onSelect: () => void s.removeCursor(e.cursor!) },
+        { label: t("wave.addXCursor"), onSelect: () => void s.addCursor(e.sample) },
+        // Only over an analog or oscilloscope lane that has a value axis: the pointer's y is a voltage there.
+        e.channel !== null &&
+          e.volts !== null && { label: t("wave.addYCursor"), onSelect: () => act(s.addYCursor(e.channel!, e.volts!).then((key) => selectYCursor(key))) },
+        e.cursor !== null && { label: t("wave.removeXCursor"), onSelect: () => void s.removeCursor(e.cursor!) },
+        e.yCursor !== null && { label: t("wave.removeYCursor"), onSelect: () => void s.removeYCursor(e.yCursor!) },
         !!core.viewState()?.measurePoint && { label: t("wave.clearMeasurePoint"), onSelect: () => act(s.clearMeasurePoint()) },
         { type: "separator" },
         { label: t("wave.zoomRegion"), disabled: cursorRegion(core) === null, onSelect: () => zoomRegion(core) },
@@ -80,7 +84,8 @@ export function WaveformPanel(props: { core: Core }) {
                 timeOrigin={timeOriginOf(core)}
                 onScrollY={scrollBy}
                 onContextMenu={contextMenu}
-                onCursorPick={(key) => activeCursor.set(key)}
+                onCursorPick={(key) => selectCursor(key)}
+                onYCursorPick={(key) => selectYCursor(key)}
               />
               <View class="shrink-0">
                 <View style={{ height: ruler }} />

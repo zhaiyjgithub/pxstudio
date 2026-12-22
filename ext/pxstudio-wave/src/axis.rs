@@ -42,6 +42,24 @@ pub fn format_volts(volts: f64, step: f64) -> String {
     format!("{:.*} {}", decimals, value, unit)
 }
 
+/// A cursor's level with about three significant digits and the unit that
+/// fits it: `0 V`, `1.25 V`, `-250 mV`, `12.5 mV`, `800 µV`.
+pub fn format_level(volts: f64) -> String {
+    let a = volts.abs();
+    let (scale, unit) = if a >= 1.0 - 1e-9 {
+        (1.0, "V")
+    } else if a >= 1e-3 - 1e-12 {
+        (1e-3, "mV")
+    } else if a >= 1e-9 {
+        (1e-6, "µV")
+    } else {
+        return "0 V".into();
+    };
+    let value = volts / scale;
+    let decimals = if value.abs() >= 99.95 { 0 } else if value.abs() >= 9.995 { 1 } else { 2 };
+    format!("{:.*} {}", decimals, value, unit)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -55,6 +73,18 @@ mod tests {
         assert!((step - 0.1).abs() < 1e-12);
         assert_eq!(t.len(), 6);
         assert!(ticks(1.0, 1.0, 4).0.is_empty());
+    }
+
+    #[test]
+    fn levels_read_with_three_digits_and_a_fitting_unit() {
+        assert_eq!(format_level(0.0), "0 V");
+        assert_eq!(format_level(1.25), "1.25 V");
+        assert_eq!(format_level(-2.5), "-2.50 V");
+        assert_eq!(format_level(12.5), "12.5 V");
+        assert_eq!(format_level(-0.25), "-250 mV");
+        assert_eq!(format_level(0.0125), "12.5 mV");
+        assert_eq!(format_level(0.0008), "800 µV");
+        assert_eq!(format_level(1e-12), "0 V");
     }
 
     #[test]

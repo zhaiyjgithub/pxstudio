@@ -10,6 +10,7 @@ use crate::{
     error::{PxError, PxErrorCode},
     ffi::ffi,
     model::*,
+    ycursor,
 };
 
 fn cxx<T>(r: Result<T, cxx::Exception>) -> Result<T, PxError> {
@@ -316,6 +317,66 @@ pub async fn clear_measure_point() -> Result<ViewState, PxError> {
 
 pub async fn add_cursor(sample: u64) -> Result<u64, PxError> {
     core::try_call(move || cxx(ffi::add_cursor(sample))).await
+}
+
+// ---- Y (voltage) cursors ----
+
+/// Adds a Y cursor on analog or oscilloscope channel `channel` at `volts`; its key.
+pub async fn add_y_cursor(channel: i32, volts: f64) -> Result<u64, PxError> {
+    if !volts.is_finite() {
+        return Err(PxError::invalid("`volts` must be a number"));
+    }
+    core::try_call(move || {
+        let kind = ffi::traces()
+            .iter()
+            .find(|t| t.index == channel && t.enabled && TraceKind::from_raw(t.kind) != TraceKind::Logic)
+            .map(|t| t.kind);
+        let Some(kind) = kind else {
+            return Err(PxError::invalid(format!("channel {channel} is not an enabled analog or oscilloscope channel")));
+        };
+        let key = ycursor::add(channel, kind, volts);
+        ycursor::notify();
+        Ok(key)
+    })
+    .await
+}
+
+/// Moves Y cursor `key` to `volts`.
+pub async fn move_y_cursor(key: u64, volts: f64) -> Result<ViewState, PxError> {
+    if !volts.is_finite() {
+        return Err(PxError::invalid("`volts` must be a number"));
+    }
+    core::try_call(move || {
+        if !ycursor::move_to(key, volts) {
+            return Err(PxError::invalid(format!("there is no Y cursor {key}")));
+        }
+        ycursor::notify();
+        Ok(ffi::view_state().into())
+    })
+    .await
+}
+
+/// Removes Y cursor `key`.
+pub async fn remove_y_cursor(key: u64) -> Result<ViewState, PxError> {
+    core::try_call(move || {
+        if !ycursor::remove(key) {
+            return Err(PxError::invalid(format!("there is no Y cursor {key}")));
+        }
+        ycursor::notify();
+        Ok(ffi::view_state().into())
+    })
+    .await
+}
+
+/// Removes every Y cursor.
+pub async fn clear_y_cursors() -> Result<ViewState, PxError> {
+    core::try_call(|| {
+        if ycursor::clear() {
+            ycursor::notify();
+        }
+        Ok(ffi::view_state().into())
+    })
+    .await
 }
 
 pub async fn measurements() -> Result<Vec<Measurement>, PxError> {

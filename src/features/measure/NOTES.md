@@ -82,3 +82,61 @@ None. The card's numbers change with the cursors and are not animated (tabular n
 - Tests: `ext/pxstudio-core/tests/edges.rs` checks counts against the pattern search's rising and
   falling hits; the ctest `pxcore_session` compares `count_edges` with a raw sample scan. No
   hardware needed.
+## Y cursors and X/Y pairs (item 3, parity rows 46, 60, 117, 125)
+### Motion inventory
+None. Y cursor lines appear, move and go with the data they mark, without a transition. A drag on
+a level line moves it 1:1 with the pointer, with no inertia and no easing; the Measure panel's
+levels, ΔV, Δt and 1/Δt are numbers that change in place (tabular numerals, not animated).
+### Behaviour
+- Naming: X cursor = time (vertical line, the existing cursors), Y cursor = voltage (horizontal
+  line on an analog or oscilloscope lane). PXTOOL uses the opposite words (its "Add Y-cursor" is the
+  time cursor, "Add X-cursor" the voltage pair, `xcursor.cpp`).
+- State is Rust's (`ext/pxstudio-core/src/ycursor.rs`): `(key, channel, volts)` in
+  `ViewState.yCursors` and the renderer's `RenderView.y_cursors`. Session methods `addYCursor`,
+  `moveYCursor`, `removeYCursor`, `clearYCursors`. `addYCursor` refuses a channel that is not an
+  enabled analog or oscilloscope channel. Every change wakes the renderer and the view state.
+- Cleared at the start of a capture, on a device change or detach, and on a mode change; a change
+  of the signal list drops the cursors whose channel is gone or changed kind (oscilloscope ↔ analog).
+- The pointer: `hitTest(x, y, lanes)` and `dragStart(x, y, lanes)` take the analog lanes with a value
+  axis as TSX lays them out (`yLanes` in `src/waveform/lanes.ts`, scrolled). The volts at a row follow
+  the renderer's mapping (the lane less a 10% pad at both ends). A Y cursor within 5 points of the
+  pointer's row on its own lane is picked up; when a time cursor is in reach too, the nearer wins (a
+  tie goes to the time cursor). `dragMove(dx, dy)`: the level moves `dy` points 1:1 and stops at the
+  axis' ends. Over a pad, the pointer's volts stop at the axis' end.
+- The renderer draws each Y cursor on its channel's lane (only lanes with an axis): a dashed line in
+  the `cursor` token and a flag at the right edge (`Y1 1.25 V`, background-token text), clipped and
+  scrolled with the lane. A level outside the axis is not drawn.
+- Waveform context menu: "Add X Cursor" (was "Add Cursor Here"), "Add Y Cursor" only over an analog or
+  oscilloscope lane with an axis (at the pointer's volts), "Remove X Cursor" / "Remove Y Cursor" when one
+  is under the pointer. A Y cursor added or picked up becomes the active cursor; Delete (and Backspace)
+  removes the active cursor, time or voltage (`activeCursor` / `activeYCursor` in `cursors.ts`, at most
+  one set).
+- Measure panel, shown while an analog or oscilloscope channel is on: a "Y cursors" section (add at
+  0 V, or the middle of the range when 0 V is outside it; clear), one row per cursor (`Y1`, channel
+  name, a typed level field that takes `1.25`, `250 mV`, `-0.5 V`, a bare number in the unit shown,
+  kept inside the channel's range; remove), "Voltage distance" rows (ΔV of each cursor and the next
+  higher one on the same channel), and a "Cursor pair" card: ΔV of the pair `yPair` picks (the active
+  Y cursor and the next one up, else the first channel with two) with Δt and 1/Δt of the time cursor
+  pair `cursorRegion` picks, "—" for a missing half. Same in oscilloscope and analog (DAQ) mode.
+- The status readout adds `ΔV 1.25 V` while a Y pair exists.
+### PXTOOL UI | Redesign | Reason
+| PXTOOL UI | Redesign | Reason |
+| --- | --- | --- |
+| "Add Y-cursor" adds a time cursor, "Add X-cursor" a voltage pair (`viewport.cpp`, `xcursor.cpp`) | X = time, Y = voltage, in the menu and the panel | The axis a line measures names it; PXTOOL's names are swapped against that |
+| An X-cursor is a pair of levels with a per-channel ladder of labels beside the trace, dragged by its handles | Single Y cursors per channel with a flag at the lane's right edge; ΔV between neighbours in the Measure panel | One line is one value, like the time cursors; the numbers sit in one place instead of over the trace |
+| Voltage read-outs only in DSO mode | The same rows and pair card in oscilloscope and analog (DAQ) mode | Both modes have volts per division |
+| Δt and frequency of a cursor pair and ΔV live in separate places | One "Cursor pair" card with ΔV, Δt and 1/Δt | The X/Y pair is read together |
+### Parity
+| Row | State |
+| --- | --- |
+| 46 Context menu Add X / Add Y cursor | Done: Add X Cursor, Add Y Cursor over analog/DSO lanes, Remove X / Y Cursor |
+| 60 Y cursors (voltage), X/Y pairs | Done in Rust (not pxcore's `XCursor`); single cursors, pair read-out in the panel |
+| 117 X/Y cursors with voltage and frequency | Done: ΔV, Δt, 1/Δt card |
+| 125 Cursor measurement X and Y | Done for DSO and analog (DAQ) mode |
+### Open points
+- Y cursors are not saved with a session file (PXTOOL does not save its X-cursors either).
+- A Y cursor keeps its volts when the channel's volts per division or offset change; it may then
+  leave the axis and is not drawn until it is back in range (the panel still lists it).
+- The math lane has no value axis, so it takes no Y cursors.
+- Hardware: true oscilloscope vertical values need a scope; the demo DSO and the demo data logger
+  are the headless stand-ins (`YCursors.test.tsx`, `ext/pxstudio-core/tests/ycursor.rs`).
