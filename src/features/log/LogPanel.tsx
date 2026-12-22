@@ -4,6 +4,7 @@ import { Text, View } from "nsh";
 import { Button, Checkbox, DataTable, type DataTableColumn, IconButton, Input, Label, Select } from "../../ui";
 import type { Core } from "../../store/core";
 import { t } from "../../i18n";
+import { LogFileOptions } from "./LogFileOptions";
 import { type LogLevel, logOf } from "./log";
 interface Row {
   time: string;
@@ -75,6 +76,7 @@ export function LogPanel(props: { core: Core }) {
         <Text class="w-16 text-sm text-muted-foreground tabular-nums" testID="log:position">
           {position()}
         </Text>
+        <LogFileOptions log={log} />
         <Button
           variant="outline"
           icon="trash-2"

@@ -387,6 +387,51 @@ pub async fn measurements() -> Result<Vec<Measurement>, PxError> {
 pub async fn count_edges(channel: i32, start: u64, end: u64) -> Result<EdgeCount, PxError> {
     core::try_call(move || cxx(ffi::count_edges(channel, start, end)).map(Into::into)).await
 }
+// ---- log ----
+
+/// The core's log level and file settings, and the file's state.
+pub async fn log_options() -> Result<LogOptions, PxError> {
+    core::call(|| ffi::log_options().into()).await
+}
+
+/// Sets what the core logs and whether it writes the log file. Rejects a
+/// level outside 0 to 5 with `invalidRequest`.
+pub async fn set_log_options(settings: LogSettings) -> Result<(), PxError> {
+    core::try_call(move || cxx(ffi::set_log_options(settings.level, settings.save_to_file, settings.append))).await
+}
+
+/// Empties the log file when it is being written, else deletes it.
+pub async fn clear_log_file() -> Result<(), PxError> {
+    core::call(|| ffi::clear_log_file()).await
+}
+
+/// Opens the log file with the system's program for it. Rejects with
+/// `invalidState` when there is no file or the system has no program to run.
+pub async fn open_log_file() -> Result<(), PxError> {
+    let options = log_options().await?;
+    if !options.file_exists {
+        return Err(PxError::new(PxErrorCode::InvalidState, "there is no log file yet"));
+    }
+    open_with_system(&options.path)
+}
+
+fn open_with_system(path: &str) -> Result<(), PxError> {
+    #[cfg(target_os = "macos")]
+    let mut command = std::process::Command::new("open");
+    #[cfg(target_os = "windows")]
+    let mut command = std::process::Command::new("explorer");
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let mut command = std::process::Command::new("xdg-open");
+    command
+        .arg(path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(drop)
+        .map_err(|e| PxError::new(PxErrorCode::InvalidState, format!("the log file cannot be opened: {e}")))
+}
+
 // ---- decoders ----
 
 pub async fn available_decoders() -> Result<Vec<DecoderInfo>, PxError> {

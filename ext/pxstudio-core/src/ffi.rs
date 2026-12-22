@@ -340,6 +340,16 @@ pub mod ffi {
         rising: u64,
         falling: u64,
     }
+    /// The core's log settings and the log file.
+    #[derive(Debug, Clone)]
+    struct LogOptionsRaw {
+        level: i32,
+        save_to_file: bool,
+        append: bool,
+        path: String,
+        file_exists: bool,
+        file_size: u64,
+    }
     #[derive(Debug, Clone)]
     struct MeasurementRaw {
         kind: i32,
@@ -824,6 +834,9 @@ pub mod ffi {
         fn clear_measure_point();
         fn measurements() -> Vec<MeasurementRaw>;
         fn count_edges(channel: i32, start: u64, end: u64) -> Result<EdgeCountRaw>;
+        fn log_options() -> LogOptionsRaw;
+        fn set_log_options(level: i32, save_to_file: bool, append: bool) -> Result<()>;
+        fn clear_log_file();
 
         // ---- decoders ----
         fn available_decoders() -> Vec<DecoderDescRaw>;

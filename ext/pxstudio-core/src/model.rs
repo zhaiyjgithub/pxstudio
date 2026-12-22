@@ -1110,6 +1110,47 @@ impl From<ffi::EdgeCountRaw> for EdgeCount {
         Self { valid: e.valid, rising: e.rising as f64, falling: e.falling as f64, total: (e.rising + e.falling) as f64 }
     }
 }
+/// The core's log: what it records and where the file is.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct LogOptions {
+    /// What the core logs, 0 to 5: none, error, warning, info, debug, detail.
+    pub level: i32,
+    /// Whether the core writes its log to the file at `path`.
+    pub save_to_file: bool,
+    /// Whether turning the file on adds to it (else it starts empty).
+    pub append: bool,
+    /// The log file's path.
+    pub path: String,
+    /// Whether the file exists now.
+    pub file_exists: bool,
+    /// The file's size in bytes; 0 when it does not exist.
+    pub file_size: f64,
+}
+
+impl From<ffi::LogOptionsRaw> for LogOptions {
+    fn from(l: ffi::LogOptionsRaw) -> Self {
+        Self {
+            level: l.level,
+            save_to_file: l.save_to_file,
+            append: l.append,
+            path: l.path,
+            file_exists: l.file_exists,
+            file_size: l.file_size as f64,
+        }
+    }
+}
+
+/// The log settings `App.setLogOptions` takes.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct LogSettings {
+    /// What the core logs, 0 to 5: none, error, warning, info, debug, detail.
+    pub level: i32,
+    /// Write the log to the file.
+    pub save_to_file: bool,
+    /// Add to the file when it is turned on, instead of starting it empty.
+    pub append: bool,
+}
+
 /// A decoder's input channel.
 #[derive(Debug, Clone, Default, PartialEq, JsObject)]
 pub struct DecoderChannel {
