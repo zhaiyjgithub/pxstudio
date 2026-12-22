@@ -26,6 +26,14 @@
 #include "golden_io.h"
 
 using pv::util::Json;
+using pv::util::json_array;
+using pv::util::json_bool;
+using pv::util::json_contains;
+using pv::util::json_double;
+using pv::util::json_int;
+using pv::util::json_member;
+using pv::util::json_object;
+using pv::util::json_string;
 
 BOOST_AUTO_TEST_SUITE(JsonGolden)
 
@@ -133,6 +141,36 @@ BOOST_AUTO_TEST_CASE(parse_failure_leaves_output)
     BOOST_CHECK(!pv::util::parse("{", keep, &error));
     BOOST_CHECK(!error.empty());
     BOOST_CHECK_EQUAL(pv::util::dump_compact(keep), "[1]");
+}
+
+BOOST_AUTO_TEST_CASE(accessors_match_qjsonvalue)
+{
+    // Values measured on the Qt build (QJsonValue::toInt/toDouble/toBool/toString).
+    BOOST_CHECK_EQUAL(json_int(Json(1.5), 99), 99);
+    BOOST_CHECK_EQUAL(json_int(Json(3e10), 99), 99);
+    BOOST_CHECK_EQUAL(json_int(Json(-2.0), 99), -2);
+    BOOST_CHECK_EQUAL(json_int(Json(7), 99), 7);
+    BOOST_CHECK_EQUAL(json_int(Json(2147483648.0), 99), 99);
+    BOOST_CHECK_EQUAL(json_int(Json(-0.9), 99), 99);
+    BOOST_CHECK_EQUAL(json_int(Json("5"), 99), 99);
+    BOOST_CHECK_EQUAL(json_int(Json(true), 99), 99);
+    BOOST_CHECK_EQUAL(json_int(Json(), 99), 99);
+    BOOST_CHECK_EQUAL(json_double(Json(1.5)), 1.5);
+    BOOST_CHECK_EQUAL(json_double(Json("5")), 0.0);
+    BOOST_CHECK_EQUAL(json_double(Json(true)), 0.0);
+    BOOST_CHECK(json_bool(Json(true)));
+    BOOST_CHECK(!json_bool(Json(1)));
+    BOOST_CHECK_EQUAL(json_string(Json("5")), "5");
+    BOOST_CHECK_EQUAL(json_string(Json(5)), "");
+    Json obj = Json::object();
+    obj["a"] = 1;
+    BOOST_CHECK(json_contains(obj, "a"));
+    BOOST_CHECK(!json_contains(obj, "zz"));
+    BOOST_CHECK_EQUAL(json_int(json_member(obj, "zz")), 0);
+    BOOST_CHECK_EQUAL(json_int(json_member(obj, "a")), 1);
+    BOOST_CHECK(json_array(Json(1)).empty());
+    BOOST_CHECK(json_object(Json(1)).empty());
+    BOOST_CHECK(json_member(Json::array(), "a").is_null());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -161,4 +161,27 @@ BOOST_AUTO_TEST_CASE(utf8_length_counts_code_points)
     BOOST_CHECK_EQUAL(utf8_length("\xE4\xB8\xAD\xE6\x96\x87"), 2u);
 }
 
+BOOST_AUTO_TEST_CASE(from_hex_like_qbytearray)
+{
+    BOOST_CHECK_EQUAL(from_hex("34127856bc9af0de"), std::string("\x34\x12\x78\x56\xbc\x9a\xf0\xde"));
+    BOOST_CHECK_EQUAL(from_hex("0080FF"), std::string("\x00\x80\xff", 3));
+    BOOST_CHECK_EQUAL(from_hex("0 0-8x0"), std::string("\x00\x80", 2));
+    BOOST_CHECK_EQUAL(from_hex("abc"), std::string("\xab"));
+    BOOST_CHECK(from_hex("").empty());
+}
+
+BOOST_AUTO_TEST_CASE(arg_substitutes_like_qstring_arg)
+{
+    BOOST_CHECK_EQUAL(arg("%1 %2 %1", 5, "x"), "5 x 5");
+    BOOST_CHECK_EQUAL(arg("%2 %1", "a", "b"), "b a");
+    BOOST_CHECK_EQUAL(arg("%1 and %3", "a", "b"), "a and b");
+    BOOST_CHECK_EQUAL(arg("%1 %2", "a"), "a %2");
+    BOOST_CHECK_EQUAL(arg("%1", 0.1 + 0.2), "0.3");
+    BOOST_CHECK_EQUAL(arg("%1", 1234567.891), "1.23457e+06");
+    BOOST_CHECK_EQUAL(arg("%1/%2", uint64_t(18446744073709551615ull), int64_t(-3)),
+                      "18446744073709551615/-3");
+    BOOST_CHECK_EQUAL(arg("%1", "%2"), "%2");
+    BOOST_CHECK_EQUAL(arg("100% done %1", "x"), "100% done x");
+}
+
 BOOST_AUTO_TEST_SUITE_END()

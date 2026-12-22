@@ -25,6 +25,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #if defined(__GNUC__) || defined(__clang__)
@@ -57,6 +58,9 @@ std::string to_lower(std::string s);
 std::string to_upper(std::string s);
 bool starts_with(const std::string &s, const std::string &prefix);
 bool ends_with(const std::string &s, const std::string &suffix);
+// QString::contains(sub) and contains(sub, Qt::CaseInsensitive) (ASCII case folding).
+bool contains(const std::string &s, const std::string &sub);
+bool icontains(const std::string &s, const std::string &sub);
 // Replaces every non-overlapping `from` (QString::replace(from, to)). Empty `from`
 // leaves `s` unchanged.
 std::string replace_all(std::string s, const std::string &from, const std::string &to);
@@ -89,6 +93,41 @@ std::string uint_to_string(uint64_t v, int base = 10, int width = 0, char fill =
 // for the BMP, characters above it count 1 here and 2 there). Stray continuation bytes
 // are not counted.
 size_t utf8_length(const std::string &s);
+
+// QByteArray::fromHex: pairs of hex digits (either case) become bytes; characters that
+// are not hex digits are skipped, and a trailing single digit is dropped.
+std::string from_hex(const std::string &hex);
+
+// QString::arg: replaces the %1..%99 markers of `tmpl`, the lowest marker number with
+// args[0], the next with args[1] and so on (every occurrence of a marker gets the same
+// text; the substituted text is not scanned again). Markers beyond the arguments stay.
+std::string substitute(const std::string &tmpl, const std::vector<std::string> &args);
+
+namespace detail {
+inline std::string arg_text(const std::string &s) { return s; }
+inline std::string arg_text(const char *s) { return s ? std::string(s) : std::string(); }
+inline std::string arg_text(double v) { return number(v, 'g', 6); }
+inline std::string arg_text(float v) { return number(static_cast<double>(v), 'g', 6); }
+template <typename T,
+          typename std::enable_if<std::is_integral<T>::value && std::is_signed<T>::value, int>::type = 0>
+std::string arg_text(T v)
+{
+    return int_to_string(static_cast<int64_t>(v));
+}
+template <typename T,
+          typename std::enable_if<std::is_integral<T>::value && !std::is_signed<T>::value, int>::type = 0>
+std::string arg_text(T v)
+{
+    return uint_to_string(static_cast<uint64_t>(v));
+}
+} // namespace detail
+
+// QString(tmpl).arg(a).arg(b)... in one call: arg("%1: %2", name, 5).
+template <typename... A>
+std::string arg(const std::string &tmpl, const A &...a)
+{
+    return substitute(tmpl, std::vector<std::string>{detail::arg_text(a)...});
+}
 
 } // namespace util
 } // namespace pv

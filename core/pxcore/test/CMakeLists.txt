@@ -61,6 +61,7 @@ target_sources(pxcore_unit_tests PRIVATE
     test_json_golden.cpp
     test_timeutil.cpp
     test_paths.cpp
+    test_settings.cpp
 )
 target_compile_definitions(pxcore_unit_tests PRIVATE
     PXCORE_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/golden")

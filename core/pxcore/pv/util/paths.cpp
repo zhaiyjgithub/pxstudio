@@ -153,6 +153,25 @@ bool write_file(const std::string &path, const std::string &data)
     return static_cast<bool>(out);
 }
 
+std::string absolute_path(const std::string &path)
+{
+    std::error_code ec;
+    fs::path p = fs::absolute(path_from_utf8(path), ec);
+    if (ec)
+        p = path_from_utf8(path);
+    std::string s = path_to_utf8(p.lexically_normal());
+    while (s.size() > 1 && (s.back() == '/' || s.back() == '\\'))
+        s.pop_back();
+    return s;
+}
+
+uint64_t file_size(const std::string &path)
+{
+    std::error_code ec;
+    const auto size = fs::file_size(path_from_utf8(path), ec);
+    return ec ? 0 : static_cast<uint64_t>(size);
+}
+
 bool file_exists(const std::string &path)
 {
     std::error_code ec;

@@ -224,6 +224,64 @@ std::string dump_indented(const Json &j)
     return out;
 }
 
+namespace {
+const Json &null_json()
+{
+    static const Json v;
+    return v;
+}
+} // namespace
+
+const Json &json_member(const Json &obj, const std::string &key)
+{
+    if (!obj.is_object())
+        return null_json();
+    const auto it = obj.find(key);
+    return it == obj.end() ? null_json() : *it;
+}
+
+bool json_contains(const Json &obj, const std::string &key)
+{
+    return obj.is_object() && obj.find(key) != obj.end();
+}
+
+std::string json_string(const Json &v)
+{
+    return v.is_string() ? v.get<std::string>() : std::string();
+}
+
+int json_int(const Json &v, int def)
+{
+    if (!v.is_number())
+        return def;
+    const double d = v.get<double>();
+    if (d >= -2147483648.0 && d <= 2147483647.0 && static_cast<double>(static_cast<int>(d)) == d)
+        return static_cast<int>(d);
+    return def;
+}
+
+double json_double(const Json &v, double def)
+{
+    return v.is_number() ? v.get<double>() : def;
+}
+
+bool json_bool(const Json &v, bool def)
+{
+    return v.is_boolean() ? v.get<bool>() : def;
+}
+
+const Json &json_array(const Json &v)
+{
+    static const Json empty = Json::array();
+    return v.is_array() ? v : empty;
+}
+
+const Json &json_object(const Json &v)
+{
+    static const Json empty = Json::object();
+    return v.is_object() ? v : empty;
+}
+
 bool parse(const std::string &text, Json &out, std::string *error)
 {
     auto fail = [&](const char *why) {

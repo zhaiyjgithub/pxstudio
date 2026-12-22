@@ -248,6 +248,16 @@ bool ends_with(const std::string &s, const std::string &suffix)
         && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
 }
 
+bool contains(const std::string &s, const std::string &sub)
+{
+    return s.find(sub) != std::string::npos;
+}
+
+bool icontains(const std::string &s, const std::string &sub)
+{
+    return to_lower(s).find(to_lower(sub)) != std::string::npos;
+}
+
 std::string replace_all(std::string s, const std::string &from, const std::string &to)
 {
     if (from.empty())
@@ -493,6 +503,76 @@ size_t utf8_length(const std::string &s)
         if ((c & 0xC0) != 0x80)
             n++;
     return n;
+}
+
+std::string from_hex(const std::string &hex)
+{
+    std::string out;
+    int high = -1;
+    for (char c : hex) {
+        int v;
+        if (c >= '0' && c <= '9')
+            v = c - '0';
+        else if (c >= 'a' && c <= 'f')
+            v = c - 'a' + 10;
+        else if (c >= 'A' && c <= 'F')
+            v = c - 'A' + 10;
+        else
+            continue;
+        if (high < 0) {
+            high = v;
+        } else {
+            out += static_cast<char>((high << 4) | v);
+            high = -1;
+        }
+    }
+    return out;
+}
+
+std::string substitute(const std::string &tmpl, const std::vector<std::string> &args)
+{
+    // First pass: which marker numbers occur, in ascending order.
+    std::vector<int> numbers;
+    auto marker_at = [&](size_t i, int &n, size_t &len) -> bool {
+        if (tmpl[i] != '%' || i + 1 >= tmpl.size() || tmpl[i + 1] < '0' || tmpl[i + 1] > '9')
+            return false;
+        n = tmpl[i + 1] - '0';
+        len = 2;
+        if (i + 2 < tmpl.size() && tmpl[i + 2] >= '0' && tmpl[i + 2] <= '9') {
+            n = n * 10 + (tmpl[i + 2] - '0');
+            len = 3;
+        }
+        return true;
+    };
+    for (size_t i = 0; i < tmpl.size(); i++) {
+        int n;
+        size_t len;
+        if (marker_at(i, n, len)) {
+            bool seen = false;
+            for (int x : numbers)
+                seen = seen || x == n;
+            if (!seen)
+                numbers.push_back(n);
+            i += len - 1;
+        }
+    }
+    std::sort(numbers.begin(), numbers.end());
+    std::string out;
+    for (size_t i = 0; i < tmpl.size(); i++) {
+        int n;
+        size_t len;
+        if (marker_at(i, n, len)) {
+            const size_t at = static_cast<size_t>(std::find(numbers.begin(), numbers.end(), n) - numbers.begin());
+            if (at < args.size())
+                out += args[at];
+            else
+                out += tmpl.substr(i, len);
+            i += len - 1;
+        } else {
+            out += tmpl[i];
+        }
+    }
+    return out;
 }
 
 } // namespace util

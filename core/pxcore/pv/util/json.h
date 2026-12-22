@@ -60,6 +60,22 @@ std::string dump_compact(const Json &j);
 // Indented, with the trailing newline of QJsonDocument::Indented.
 std::string dump_indented(const Json &j);
 
+// QJsonObject::operator[] / QJsonArray::at and QJsonValue::toX(): a missing member, an
+// element of the wrong type or a value of another type read as "undefined", which
+// converts to "", 0, false, an empty array or an empty object. Conversions do not cross
+// types (a string "5" is not 5). Measured on the Qt build: toInt gives the number only
+// when it is an integral value inside the int range, else the default; toBool gives only
+// a boolean.
+const Json &json_member(const Json &obj, const std::string &key);
+bool json_contains(const Json &obj, const std::string &key);
+std::string json_string(const Json &v);
+int json_int(const Json &v, int def = 0);
+double json_double(const Json &v, double def = 0.0);
+bool json_bool(const Json &v, bool def = false);
+// The array (object) itself, or an empty one when `v` is something else.
+const Json &json_array(const Json &v);
+const Json &json_object(const Json &v);
+
 // Parses `text` (an object or an array). On failure returns false, leaves `out`
 // untouched and puts a short reason in `error` when given.
 bool parse(const std::string &text, Json &out, std::string *error = nullptr);

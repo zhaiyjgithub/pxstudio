@@ -70,6 +70,13 @@ std::string complete_base_name(const std::string &path);
 bool read_file(const std::string &path, std::string &out);
 // Writes (truncating) the whole file. Returns false on any failure.
 bool write_file(const std::string &path, const std::string &data);
+// QFileInfo::absoluteFilePath: relative paths are made absolute with the current
+// directory, then "." and ".." components are removed. No trailing separator.
+std::string absolute_path(const std::string &path);
+
+// QFileInfo::size: the size in bytes, 0 when the file does not exist.
+uint64_t file_size(const std::string &path);
+
 bool file_exists(const std::string &path);
 bool is_regular_file(const std::string &path);
 bool is_directory(const std::string &path);
