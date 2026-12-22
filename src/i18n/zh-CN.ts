@@ -67,6 +67,7 @@ export const zhCN: Record<keyof typeof en, string> = {
   "command.session.next": "下一个会话",
   "command.view.jumpZero": "跳到开头",
   "command.view.jumpTrigger": "跳到触发点",
+  "command.view.timeFromTrigger": "以触发点为时间零点",
   "command.view.pageLeft": "向左翻页",
   "command.view.pageRight": "向右翻页",
   "command.view.zoomIn": "放大",
@@ -197,6 +198,12 @@ export const zhCN: Record<keyof typeof en, string> = {
   "device.channelName": "通道 %{index} 的名称",
 
   // 测量
+  "measure.timeOrigin": "时间零点",
+  "measure.originStart": "采集起点",
+  "measure.originTrigger": "触发点",
+  "measure.originFromStart": "时间从采集起点算起。",
+  "measure.originFromTrigger": "时间从触发点算起（触发点之前为负）。",
+  "measure.originNoTrigger": "本次采集没有触发点，时间从采集起点算起。",
   "measure.cursors": "光标",
   "measure.addCursor": "添加光标",
   "measure.clearCursors": "清除所有光标",

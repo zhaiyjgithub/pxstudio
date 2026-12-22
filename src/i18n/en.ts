@@ -67,6 +67,7 @@ export const en = {
   "command.session.next": "Next Session",
   "command.view.jumpZero": "Jump to Start",
   "command.view.jumpTrigger": "Jump to Trigger",
+  "command.view.timeFromTrigger": "Time from Trigger",
   "command.view.pageLeft": "Page Left",
   "command.view.pageRight": "Page Right",
   "command.view.zoomIn": "Zoom In",
@@ -197,6 +198,12 @@ export const en = {
   "device.channelName": "Name of channel %{index}",
 
   // Measure
+  "measure.timeOrigin": "Time origin",
+  "measure.originStart": "Capture start",
+  "measure.originTrigger": "Trigger",
+  "measure.originFromStart": "Times count from the capture start.",
+  "measure.originFromTrigger": "Times count from the trigger (negative before it).",
+  "measure.originNoTrigger": "This capture has no trigger: times count from the capture start.",
   "measure.cursors": "Cursors",
   "measure.addCursor": "Add cursor",
   "measure.clearCursors": "Clear cursors",

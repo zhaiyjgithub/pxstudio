@@ -366,6 +366,42 @@ fn cursors_trigger_and_grid_lines() {
 }
 
 #[test]
+fn trigger_origin_shifts_the_ruler_and_flags_the_trigger() {
+    let g = gpu_or_skip!();
+    let src = fake(300.0, 1.0);
+    src.view.lock().unwrap().trigger = Some(250);
+    let mut r = renderer(&g, src, json!([]), 24.0);
+    // From the start: ticks at 0, 100, 200; no flag on the trigger line.
+    let img = render(&g, &mut r, 300, 120, 1.0);
+    assert_eq!(img.columns(100, GRID), vec![0, 100, 200]);
+    assert_ne!(img.at(244, 15), MAGENTA);
+    // From the trigger: the zero tick is under the trigger line, so ticks are at 50, 150 (and 250,
+    // covered by the trigger line), and the flag sits on the line in the ruler.
+    r.set_prop("timeOrigin", Some(&json!("trigger")));
+    let img = render(&g, &mut r, 300, 120, 1.0);
+    assert_eq!(img.columns(100, GRID), vec![50, 150]);
+    assert_eq!(img.columns(100, MAGENTA), vec![250]);
+    assert_eq!(img.at(244, 15), MAGENTA);
+    // Labels moved: the first tick's text (x 50..) differs from "0" at x 0; the left edge shows none.
+    let lit = |x0: u32, x1: u32| (x0..x1).filter(|&x| (2..14).any(|y| img.at(x, y) != BG && img.at(x, y) != GRID)).count();
+    assert!(lit(0, 40) == 0, "no label at the left edge from the trigger");
+    assert!(lit(52, 100) > 5, "the -200 µs label");
+    // Back to the start.
+    r.set_prop("timeOrigin", Some(&json!("start")));
+    let img = render(&g, &mut r, 300, 120, 1.0);
+    assert_eq!(img.columns(100, GRID), vec![0, 100, 200]);
+}
+
+#[test]
+fn trigger_origin_without_a_trigger_counts_from_the_start() {
+    let g = gpu_or_skip!();
+    let mut r = renderer(&g, fake(300.0, 1.0), json!([]), 24.0);
+    r.set_prop("timeOrigin", Some(&json!("trigger")));
+    let img = render(&g, &mut r, 300, 120, 1.0);
+    assert_eq!(img.columns(100, GRID), vec![0, 100, 200]);
+}
+
+#[test]
 fn scroll_y_moves_lanes_and_keeps_the_ruler_clear() {
     let g = gpu_or_skip!();
     let layout = json!([{ "kind": "logic", "y": 24, "height": 50, "channel": 0, "color": "#ff0000ff" }]);

@@ -38,6 +38,8 @@ export interface WaveContextMenu {
 
 /** What the renderer draws: the lanes on the time axis, the FFT spectrum or the XY plot. */
 export type WaveView = "time" | "spectrum" | "xy";
+/** Where the ruler's zero is: the capture start or the trigger (the start without one). */
+export type WaveTimeOrigin = "start" | "trigger";
 type RendererProps = {
   session: number;
   layout: WaveLane[];
@@ -51,10 +53,11 @@ type RendererProps = {
   traceColor: string | null;
   marker: number | null;
   outOfRange: string;
+  timeOrigin: WaveTimeOrigin;
 };
 
 const WaveRenderer = gpuView<RendererProps, { frame: WaveFrameStats }>("pxstudio/waveform", {
-  props: ["session", "layout", "palette", "hoverX", "ruler", "scrollY", "viewMix", "stats", "view", "traceColor", "marker", "outOfRange"],
+  props: ["session", "layout", "palette", "hoverX", "ruler", "scrollY", "viewMix", "stats", "view", "traceColor", "marker", "outOfRange", "timeOrigin"],
   events: ["frame"],
 });
 
@@ -68,6 +71,8 @@ export interface WaveformProps {
   traceColor?: string;
   /** The search hit to mark (a sample): a line and a ruler triangle; none when `null` or left out. */
   marker?: number | null;
+  /** Where the ruler counts from (`"start"` when left out). */
+  timeOrigin?: WaveTimeOrigin;
   /** The ruler's height in points (24 when left out). */
   ruler?: number;
   /** How far the lanes are scrolled up, in points (0 when left out). */
@@ -187,6 +192,7 @@ export function Waveform(props: WaveformProps) {
         traceColor={props.traceColor ?? null}
         marker={view() === "time" ? (props.marker ?? null) : null}
         outOfRange={t("wave.outOfRange")}
+        timeOrigin={props.timeOrigin ?? "start"}
         onFrame={(s) => props.onFrame?.(s)}
       />
     </View>

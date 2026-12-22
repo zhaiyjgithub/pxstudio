@@ -14,6 +14,11 @@ export function MeasureReadout(props: { core: Core }) {
   return (
     <If when={delta() || state.point()}>
       <View testID="measure-readout" accessibilityLabel={t("measure.readout")} class="flex-row items-center gap-3">
+        <If when={state.origin() > 0}>
+          <Text class="text-xs text-muted-foreground" testID="measure-readout:origin">
+            {t("measure.originFromTrigger")}
+          </Text>
+        </If>
         <If when={delta()}>
           {(d) => (
             <Text class="text-xs tabular-nums text-muted-foreground">

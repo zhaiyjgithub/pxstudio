@@ -14,6 +14,7 @@ import { labelsOf } from "../features/files/names";
 import { settingsOf } from "../features/settings/settings";
 import type { Appearance } from "../store/prefs";
 import { addAtCentre, cursorRegion, hasActiveCursor, jumpToStart, jumpToTrigger, navCursor, page, removeActive, zoomRegion } from "../features/measure/cursors";
+import { hasTrigger, setTimeOrigin, timeOriginOf } from "../features/measure/state";
 import { listenForLaunch } from "./launch";
 import { sidebarSpecs } from "./panels";
 /** The addresses PXTOOL's Help menu opens (logobar.cpp); the Manual and Update pages follow the language. */
@@ -313,6 +314,12 @@ export function createCommands(core: Core, shell: ShellActions): Record<string, 
       id: "view.jumpTrigger",
       enabled: () => core.viewState()?.triggerSample != null,
       run: () => jumpToTrigger(core),
+    },
+    {
+      id: "view.timeFromTrigger",
+      enabled: () => hasTrigger(core),
+      checked: () => timeOriginOf(core) === "trigger",
+      run: () => setTimeOrigin(timeOriginOf(core) === "trigger" ? "start" : "trigger"),
     },
     { id: "view.pageLeft", shortcut: "pageup", keymapOnly: true, enabled: ready, run: () => page(core, -1) },
     { id: "view.pageRight", shortcut: "pagedown", keymapOnly: true, enabled: ready, run: () => page(core, 1) },

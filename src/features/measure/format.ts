@@ -21,9 +21,14 @@ export function formatTime(seconds: number): string {
   }
   return `${Number((seconds / 1e-12).toPrecision(4))} ps`;
 }
-/** A time at `sample`, or the sample count when the capture has no rate. */
-export function formatAt(sample: number, rate: number): string {
-  return rate > 0 ? formatTime(sample / rate) : t("measure.samples", { count: Math.round(sample) });
+/**
+ * A time at `sample`, or the sample count when the capture has no rate. `origin` is the sample the
+ * time counts from (0: the capture start; the trigger's sample: before it reads negative, with "−").
+ */
+export function formatAt(sample: number, rate: number, origin = 0): string {
+  const rel = sample - origin;
+  if (rate <= 0) return t("measure.samples", { count: Math.round(rel) });
+  return formatTime(rel / rate).replace(/^-/, "−");
 }
 /** A measurement with its unit; "—" when it could not be measured. */
 export function formatMeasurement(m: Measurement): string {
@@ -110,15 +115,24 @@ const timeUnits: Record<string, number> = { s: 1, ms: 1e-3, us: 1e-6, "µs": 1e-
 /**
  * The sample a typed cursor time means: `40 µs`, `1.5ms`, `2e-5 s` or a bare number in the unit
  * `shown` (what the field showed, `"80 µs"`) with `rate` Hz; without a rate a whole number of
- * samples. `null` when the text is not a time, or negative. The result is rounded, not clamped.
+ * samples. With an `origin` (the trigger's sample) the text counts from it and may be negative
+ * ("-20 µs" or "−20 µs"); the result is the sample from the capture start. `null` when the text is
+ * not a time, or lands before the capture start. The result is rounded, not clamped at the end.
  */
-export function parseTime(text: string, rate: number, shown = ""): number | null {
-  const m = /^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*([a-zµμ]*)\s*$/i.exec(text);
+export function parseTime(text: string, rate: number, shown = "", origin = 0): number | null {
+  const m = /^\s*([+\-−]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*([a-zµμ]*)\s*$/i.exec(text);
   if (!m) return null;
-  const value = Number(m[1]);
-  if (!Number.isFinite(value) || value < 0) return null;
-  if (rate <= 0) return m[2] === "" || m[2].toLowerCase() === "samples" ? Math.round(value) : null;
+  const value = Number(m[1].replace("−", "-"));
+  if (!Number.isFinite(value)) return null;
   const unit = (m[2] || /[a-zµμ]+$/i.exec(shown.trim())?.[0] || "s").toLowerCase();
-  const scale = timeUnits[unit];
-  return scale === undefined ? null : Math.round(value * scale * rate);
+  let sample: number;
+  if (rate <= 0) {
+    if (m[2] !== "" && m[2].toLowerCase() !== "samples") return null;
+    sample = Math.round(value) + origin;
+  } else {
+    const scale = timeUnits[unit];
+    if (scale === undefined) return null;
+    sample = Math.round(value * scale * rate) + origin;
+  }
+  return sample < 0 ? null : sample;
 }

@@ -37,7 +37,9 @@ pub fn format_time(seconds: f64, step: f64) -> String {
         v *= 10.0;
         decimals += 1;
     }
-    format!("{:.*} {}", decimals, seconds / scale, unit)
+    // A real minus sign, so negative times (before the trigger) align with the app's numbers.
+    let text = format!("{:.*} {}", decimals, (seconds / scale).abs(), unit);
+    if seconds < 0.0 && !text.starts_with("0 ") { format!("−{text}") } else { text }
 }
 
 /// The major ticks of a view: `(time, x in points)` for every multiple of
@@ -74,6 +76,23 @@ mod tests {
         assert_eq!(format_time(2e-3, 1e-3), "2 ms");
         assert_eq!(format_time(2.5e-7, 5e-8), "250 ns");
         assert_eq!(format_time(3.0, 1.0), "3 s");
+    }
+
+    #[test]
+    fn negative_times_use_a_minus_sign() {
+        assert_eq!(format_time(-1.5e-3, 5e-4), "−1.5 ms");
+        assert_eq!(format_time(-2e-7, 5e-8), "−200 ns");
+    }
+
+    #[test]
+    fn ticks_relative_to_an_origin_keep_their_steps() {
+        // A view starting 250 µs after sample 0 with the origin at 250 µs: the left edge is 0.
+        let ticks = major_ticks(0.00025 - 0.00025, 1e-6, 300.0, 1e-4);
+        assert_eq!(ticks[0], (0.0, 0.0));
+        // A view starting before the origin reads negative times.
+        let ticks = major_ticks(-0.00015, 1e-6, 300.0, 1e-4);
+        assert!(ticks.iter().any(|t| (t.0 + 1e-4).abs() < 1e-12 && (t.1 - 50.0).abs() < 1e-6), "{ticks:?}");
+        assert!(ticks.iter().any(|t| t.0 == 0.0 && (t.1 - 150.0).abs() < 1e-6));
     }
 
     #[test]

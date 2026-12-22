@@ -20,17 +20,17 @@ import {
 } from "../../ui";
 import { activeCursor, addAtCentre, jumpTo } from "./cursors";
 import { cursorDeltas, deltaSamplesText, deltaText, formatAt, parseTime, pulseRows } from "./format";
-import { createMeasureState } from "./state";
+import { createMeasureState, hasTrigger, setTimeOrigin, timeOriginOf, type TimeOrigin } from "./state";
 /** A cursor's time as a field: typing a time and pressing Enter moves the cursor; leaving the field puts the time back. */
-function CursorTime(props: { core: Core; cursorKey: number; sample: number; rate: number; label: string }) {
+function CursorTime(props: { core: Core; cursorKey: number; sample: number; rate: number; origin: number; label: string }) {
   const draft = signal<string | null>(null);
-  const shown = () => formatAt(props.sample, props.rate);
+  const shown = () => formatAt(props.sample, props.rate, props.origin);
   const bad = () => {
     const d = draft();
-    return d !== null && parseTime(d, props.rate, shown()) === null;
+    return d !== null && parseTime(d, props.rate, shown(), props.origin) === null;
   };
   const commit = (text: string) => {
-    const at = parseTime(text, props.rate, shown());
+    const at = parseTime(text, props.rate, shown(), props.origin);
     if (at === null) return;
     // The last sample the capture has.
     const last = Math.max(0, (props.core.capture()?.samples ?? 1) - 1);
@@ -68,6 +68,30 @@ export function MeasurePanel(props: { core: Core }) {
     <ScrollArea class="flex-1">
       <View class="gap-4 p-3">
         <View class="gap-1">
+          <View class="h-7 flex-row items-center gap-2">
+            <Text class="flex-1 text-sm font-medium">{t("measure.timeOrigin")}</Text>
+            <Select
+              accessibilityLabel={t("measure.timeOrigin")}
+              testID="measure:origin"
+              class="w-36"
+              items={[
+                { value: "start", title: t("measure.originStart") },
+                { value: "trigger", title: t("measure.originTrigger") },
+              ]}
+              value={timeOriginOf(core)}
+              disabled={!hasTrigger(core)}
+              onValueChange={({ value }) => setTimeOrigin(value as TimeOrigin)}
+            />
+          </View>
+          <Text class="text-xs text-muted-foreground" testID="measure:origin-note">
+            {!hasTrigger(core)
+              ? t("measure.originNoTrigger")
+              : timeOriginOf(core) === "trigger"
+                ? t("measure.originFromTrigger")
+                : t("measure.originFromStart")}
+          </Text>
+        </View>
+        <View class="gap-1">
           <View class="h-7 flex-row items-center gap-1">
             <Text class="flex-1 text-sm font-medium">{t("measure.cursors")}</Text>
             <IconButton icon="plus" label={t("measure.addCursor")} testID="measure:add" disabled={!hasData()} onPress={() => addAtCentre(core)} />
@@ -93,6 +117,7 @@ export function MeasurePanel(props: { core: Core }) {
                     cursorKey={c().key}
                     sample={c().sample}
                     rate={state.rate()}
+                    origin={state.origin()}
                     label={t("measure.cursorTime", { n: i() + 1 })}
                   />
                   <IconButton
@@ -175,7 +200,7 @@ export function MeasurePanel(props: { core: Core }) {
               <Card testID="measure:card" accessibilityLabel={t("measure.pulseMeasurement")}>
                 <CardHeader>
                   <CardTitle title={nameOf(p().channel)} />
-                  <CardDescription description={t("measure.at", { time: formatAt(p().sample, state.rate()) })} />
+                  <CardDescription description={t("measure.at", { time: formatAt(p().sample, state.rate(), state.origin()) })} />
                 </CardHeader>
                 <CardContent>
                   <Each of={pulseRows(state.measurements())} key={(r) => r.kind}>

@@ -75,6 +75,7 @@ export function buildMenu(commands: Record<string, Command>, shell: ShellActions
         { type: "separator" },
         item(c["view.jumpZero"]),
         item(c["view.jumpTrigger"]),
+        item(c["view.timeFromTrigger"]),
         item(c["view.pageLeft"]),
         item(c["view.pageRight"]),
         { type: "separator" },

@@ -6,6 +6,7 @@ import { act } from "../../store/act";
 import type { Core } from "../../store/core";
 import { t } from "../../i18n";
 import { activeCursor, cursorRegion, zoomRegion } from "../measure/cursors";
+import { timeOriginOf } from "../measure/state";
 import { searchHit } from "../search/state";
 import { defaultLaneSizes, layoutLanes } from "../../waveform/lanes";
 import { channelHeights, rowHeights } from "../../waveform/rows";
@@ -76,6 +77,7 @@ export function WaveformPanel(props: { core: Core }) {
                 palette={wavePalette()}
                 scrollY={scrollY()}
                 marker={marker()}
+                timeOrigin={timeOriginOf(core)}
                 onScrollY={scrollBy}
                 onContextMenu={contextMenu}
                 onCursorPick={(key) => activeCursor.set(key)}

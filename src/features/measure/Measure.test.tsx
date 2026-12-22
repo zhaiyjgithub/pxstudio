@@ -232,3 +232,45 @@ test("a cursor added with the panel's button is the active one: F4 from it finds
   await session.clearCursors();
   await session.zoomFit(false);
 }, 180000);
+test("times count from the trigger: negative before it, typed times come back with the origin", () => {
+  // A trigger at sample 1000 of a 1 MHz capture.
+  expect(formatAt(1000, 1e6, 1000)).toBe("0 s");
+  expect(formatAt(500, 1e6, 1000)).toBe("−500 µs");
+  expect(formatAt(3000, 1e6, 1000)).toBe("2 ms");
+  expect(formatAt(500, 0, 1000)).toBe("-500 samples");
+  expect(formatAt(500, 1e6)).toBe("500 µs");
+  expect(parseTime("−500 µs", 1e6, "", 1000)).toBe(500);
+  expect(parseTime("-500us", 1e6, "", 1000)).toBe(500);
+  expect(parseTime("2 ms", 1e6, "", 1000)).toBe(3000);
+  expect(parseTime("-2 ms", 1e6, "", 1000)).toBeNull();
+  expect(parseTime("-1 µs", 1e6)).toBeNull();
+  // The distance between two cursors does not depend on the origin.
+  const [d] = cursorDeltas([{ key: 1, sample: 1000 }, { key: 2, sample: 3000 }] as never, 1e6);
+  expect(Math.abs(d.seconds! - 2e-3)).toBeLessThan(1e-12);
+});
+test("the time origin control follows the trigger: disabled and reading as the start without one", async () => {
+  const app = await shell();
+  const { session, capture, viewState } = await ready(app);
+  const rate = capture().sampleRate;
+  await app.waitFor("id:measure:origin");
+  const trigger = viewState().triggerSample;
+  if (trigger == null) {
+    expect(app.accessibility("id:measure:origin")?.disabled).toBe(true);
+    await app.waitFor("This capture has no trigger: times count from the capture start.");
+    // The times stay on the capture start.
+    const a = await session.addCursor(1000);
+    await app.waitUntil(() => app.value(`id:cursor-time:${a}`) === formatAt(1000, rate), { timeout: 5000 });
+    expect(app.count("id:measure-readout:origin")).toBe(0);
+    await session.clearCursors();
+  } else {
+    expect(app.accessibility("id:measure:origin")?.disabled).toBeFalsy();
+    const a = await session.addCursor(Math.round(trigger) + 1000);
+    await app.press("id:measure:origin");
+    await app.press("Trigger");
+    await app.waitUntil(() => app.value(`id:cursor-time:${a}`) === formatAt(trigger + 1000, rate, trigger), { timeout: 5000 });
+    await app.press("id:measure:origin");
+    await app.press("Capture start");
+    await app.waitUntil(() => app.value(`id:cursor-time:${a}`) === formatAt(trigger + 1000, rate), { timeout: 5000 });
+    await session.clearCursors();
+  }
+}, 180000);

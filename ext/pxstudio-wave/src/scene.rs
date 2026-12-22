@@ -84,6 +84,8 @@ pub struct Input<'a> {
     pub marker: Option<f64>,
     /// The text of an analog lane's out-of-range label (empty: none).
     pub out_of_range: &'a str,
+    /// The ruler counts from the trigger sample instead of sample 0 (needs a trigger).
+    pub from_trigger: bool,
 }
 
 /// A lane's last geometry, for frames when the core is busy.
@@ -145,7 +147,12 @@ pub fn build(input: &Input<'_>, source: &dyn Source, cache: &mut LaneCache) -> S
     if input.samplerate > 0.0 {
         let spt = spp / input.samplerate; // seconds per point
         let step = ruler::major_step(spt);
-        let offset_s = view.offset_samples / input.samplerate;
+        // The time of the ruler's origin: sample 0, or the trigger.
+        let origin_s = match (input.from_trigger, view.trigger) {
+            (true, Some(t)) => t as f64 / input.samplerate,
+            _ => 0.0,
+        };
+        let offset_s = view.offset_samples / input.samplerate - origin_s;
         let width_pt = (w / s) as f64;
         for (t, x_pt) in ruler::major_ticks(offset_s, spt, width_pt, step) {
             let x = (x_pt as f32 * s).round();
@@ -267,6 +274,22 @@ pub fn build(input: &Input<'_>, source: &dyn Source, cache: &mut LaneCache) -> S
     if let Some(t) = view.trigger {
         let x = x_of(t as f64);
         push(&mut scene.rects, x, ruler, line, h - ruler, p.trigger);
+        // The time origin's flag: "T" at the trigger line when the ruler counts from it.
+        if input.from_trigger && ruler > 0.0 && x >= -20.0 * s && x <= w + 20.0 * s {
+            let fw = (16.0 * s).round();
+            let fh = (14.0 * s).round();
+            push(&mut scene.rects, x - (fw / 2.0).floor(), ruler - fh, fw, fh, p.trigger);
+            scene.labels.push(Label {
+                text: "T".into(),
+                x: x + line / 2.0,
+                y: ruler - fh + (1.0 * s).round(),
+                align: Align::Center,
+                size: TEXT_POINTS * s,
+                color: p.bg,
+                clip_left: 0.0,
+                clip_right: w,
+            });
+        }
     }
     for (i, &(_, sample)) in view.cursors.iter().enumerate() {
         let x = x_of(sample as f64);
@@ -609,6 +632,7 @@ mod tests {
             trace_color: None,
             marker: None,
             out_of_range: "",
+            from_trigger: false,
         };
         build(&input, &High, &mut LaneCache::default()).rects
     }
