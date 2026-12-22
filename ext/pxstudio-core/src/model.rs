@@ -1151,6 +1151,23 @@ pub struct LogSettings {
     pub append: bool,
 }
 
+/// The display options the core acts on (PXTOOL's Display options).
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct DisplayOptions {
+    /// While logic data streams in (loop and stream captures), the view follows the newest data.
+    pub auto_scroll: bool,
+    /// The view centres on the trigger position when the trigger arrives.
+    pub trig_pos_middle: bool,
+    /// An aborted repeat capture's data replaces the last complete one.
+    pub used_abort_data: bool,
+}
+
+impl From<ffi::DisplayOptionsRaw> for DisplayOptions {
+    fn from(d: ffi::DisplayOptionsRaw) -> Self {
+        Self { auto_scroll: d.auto_scroll, trig_pos_middle: d.trig_pos_middle, used_abort_data: d.used_abort_data }
+    }
+}
+
 /// A decoder's input channel.
 #[derive(Debug, Clone, Default, PartialEq, JsObject)]
 pub struct DecoderChannel {

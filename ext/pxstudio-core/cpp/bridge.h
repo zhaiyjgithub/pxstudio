@@ -57,6 +57,7 @@ struct ViewRaw;
 struct MeasurementRaw;
 struct EdgeCountRaw;
 struct LogOptionsRaw;
+struct DisplayOptionsRaw;
 struct DecoderDescRaw;
 struct KeyValue;
 struct ChannelBinding;
@@ -163,6 +164,10 @@ EdgeCountRaw count_edges(int32_t channel, uint64_t start, uint64_t end);
 LogOptionsRaw log_options();
 void set_log_options(int32_t level, bool save_to_file, bool append);
 void clear_log_file();
+
+// ---- display options ----
+DisplayOptionsRaw display_options();
+void set_display_options(bool auto_scroll, bool trig_pos_middle, bool used_abort_data);
 
 // ---- decoders ----
 rust::Vec<DecoderDescRaw> available_decoders();

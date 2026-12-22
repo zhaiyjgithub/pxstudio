@@ -239,6 +239,16 @@ impl App {
     pub async fn open_log_file() -> Result<(), JsError> {
         Ok(api::open_log_file().await?)
     }
+    /// The display options the core acts on: auto scroll to the newest logic
+    /// data while it streams, centre the view on the trigger, and keep an
+    /// aborted repeat capture's data.
+    pub async fn display_options() -> Result<DisplayOptions, JsError> {
+        Ok(api::display_options().await?)
+    }
+    /// Sets the display options (all three; read them with `displayOptions`).
+    pub async fn set_display_options(options: DisplayOptions) -> Result<(), JsError> {
+        Ok(api::set_display_options(options).await?)
+    }
     /// The formats the session exports to.
     pub async fn export_formats() -> Result<Vec<ExportFormat>, JsError> {
         Ok(api::export_formats().await?)

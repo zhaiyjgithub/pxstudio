@@ -56,6 +56,7 @@
 
 #include "pv/ZipMaker.h"
 #include "pv/log.h"
+#include "pv/config/appconfig.h"
 #include "pv/sigsession.h"
 #include "pv/storesession.h"
 #include "pv/deviceagent.h"
@@ -670,6 +671,33 @@ double step_timebase(int dir)
 // Lifecycle
 // ===========================================================================
 
+namespace {
+/* The core reads a few of PXTOOL's application options (AppConfig, which
+ * PXTOOL loads from its settings file; PXStudio keeps its own and does not
+ * load that file). They start at PXTOOL's defaults, and the app sets the
+ * three it keeps with set_display_options. */
+void init_app_options()
+{
+    AppOptions &o = AppConfig::Instance().appOptions;
+    o = AppOptions();
+    o.version = APP_CONFIG_VERSION;
+    o.quickScroll = true;
+    o.warnofMultiTrig = true;
+    o.originalData = false;
+    o.ableSaveLog = false;
+    o.appendLogMode = false;
+    o.logLevel = 3;
+    o.transDecoderDlg = true;
+    o.trigPosDisplayInMid = true;
+    o.displayProfileInBar = false;
+    o.swapBackBufferAlways = false;
+    o.autoScrollLatestData = true;
+    o.fontSize = 9.0f;
+    o.triggersVisible = true;
+    o.signalHeightMultiple = 0;
+}
+} // namespace
+
 void init_core(const CoreOptions &options)
 {
     if (g_core)
@@ -679,6 +707,7 @@ void init_core(const CoreOptions &options)
     g_core_thread = std::this_thread::get_id();
     // The core's own log: no console receiver (the app has none); a file is
     // attached when the user turns "save to file" on (set_log_options).
+    init_app_options();
     dsv_log_init();
     if (xlog_context *log = dsv_log_context())
         xlog_remove_receiver_by_index(log, 0);
@@ -2234,6 +2263,32 @@ void set_log_options(int32_t level, bool save_to_file, bool append)
 void clear_log_file()
 {
     dsv_clear_log_file();
+}
+
+// ===========================================================================
+// Display options
+// ===========================================================================
+
+/* The three PXTOOL display options the core acts on (the Display options
+ * dialog, applicationpardlg.cpp): follow the newest logic data while it
+ * streams, centre the view on the trigger when it arrives, and keep the
+ * data of an aborted repeat capture. */
+DisplayOptionsRaw display_options()
+{
+    const AppOptions &o = AppConfig::Instance().appOptions;
+    DisplayOptionsRaw r;
+    r.auto_scroll = o.autoScrollLatestData;
+    r.trig_pos_middle = o.trigPosDisplayInMid;
+    r.used_abort_data = o.swapBackBufferAlways;
+    return r;
+}
+
+void set_display_options(bool auto_scroll, bool trig_pos_middle, bool used_abort_data)
+{
+    AppOptions &o = AppConfig::Instance().appOptions;
+    o.autoScrollLatestData = auto_scroll;
+    o.trigPosDisplayInMid = trig_pos_middle;
+    o.swapBackBufferAlways = used_abort_data;
 }
 
 // ===========================================================================

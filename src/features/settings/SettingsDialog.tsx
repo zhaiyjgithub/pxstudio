@@ -16,6 +16,7 @@ import {
   FieldLabel,
   IconButton,
   Input,
+  Switch,
   Tabs,
   TabsContent,
   TabsList,
@@ -128,6 +129,32 @@ function KeyboardTab(props: { settings: Settings; commands: Record<string, Comma
     </View>
   );
 }
+function DisplayRow(props: {
+  label: string;
+  help: string;
+  testID: string;
+  checked: boolean;
+  disabled: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <View class="gap-1 pt-2">
+      <View class="flex-row items-center justify-between gap-3">
+        <Text class="flex-1 text-sm">{props.label}</Text>
+        <Switch
+          size="sm"
+          accessibilityLabel={props.label}
+          testID={props.testID}
+          checked={props.checked}
+          disabled={props.disabled}
+          onCheckedChange={({ checked }) => props.onChange(checked)}
+        />
+      </View>
+      <FieldDescription label={props.help} />
+    </View>
+  );
+}
+
 export function SettingsDialog(props: {
   settings: Settings;
   commands: Record<string, Command>;
@@ -191,6 +218,33 @@ export function SettingsDialog(props: {
                 <Each of={languages}>{(l) => <ToggleGroupItem value={l().value} label={l().name} testID={`language:${l().value}`} />}</Each>
               </ToggleGroup>
               <FieldDescription label={t("language.help")} />
+            </Field>
+            <Field class="pt-4">
+              <FieldLabel label={t("display.title")} />
+              <DisplayRow
+                label={t("display.autoScroll")}
+                help={t("display.autoScrollHelp")}
+                testID="display:auto-scroll"
+                checked={settings.display()?.autoScroll ?? false}
+                disabled={!settings.display()}
+                onChange={(autoScroll) => settings.setDisplay({ autoScroll })}
+              />
+              <DisplayRow
+                label={t("display.trigMiddle")}
+                help={t("display.trigMiddleHelp")}
+                testID="display:trig-middle"
+                checked={settings.display()?.trigPosMiddle ?? false}
+                disabled={!settings.display()}
+                onChange={(trigPosMiddle) => settings.setDisplay({ trigPosMiddle })}
+              />
+              <DisplayRow
+                label={t("display.abortData")}
+                help={t("display.abortDataHelp")}
+                testID="display:abort-data"
+                checked={settings.display()?.usedAbortData ?? false}
+                disabled={!settings.display()}
+                onChange={(usedAbortData) => settings.setDisplay({ usedAbortData })}
+              />
             </Field>
           </TabsContent>
           <TabsContent value="keyboard" class="pt-3">

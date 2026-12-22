@@ -226,6 +226,14 @@ void ViewState::update_scale_offset()
         changed();
 }
 
+void ViewState::scroll_to_logic_last_data()
+{
+    if (_width <= 0 || _scale <= 0 || !_session->have_view_data())
+        return;
+    const double time = _session->get_logic_data_view_time();
+    set_scale_offset(_scale, (int64_t)ceil((time / _scale) - (_width * MaxViewRate)) + 10);
+}
+
 double ViewState::hori_res() const
 {
     return (double)_session->get_device()->get_time_base();

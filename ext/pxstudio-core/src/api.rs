@@ -432,6 +432,18 @@ fn open_with_system(path: &str) -> Result<(), PxError> {
         .map_err(|e| PxError::new(PxErrorCode::InvalidState, format!("the log file cannot be opened: {e}")))
 }
 
+// ---- display options ----
+
+/// The display options the core acts on.
+pub async fn display_options() -> Result<DisplayOptions, PxError> {
+    core::call(|| ffi::display_options().into()).await
+}
+
+/// Sets the display options; they apply from the next event they concern.
+pub async fn set_display_options(options: DisplayOptions) -> Result<(), PxError> {
+    core::call(move || ffi::set_display_options(options.auto_scroll, options.trig_pos_middle, options.used_abort_data)).await
+}
+
 // ---- decoders ----
 
 pub async fn available_decoders() -> Result<Vec<DecoderInfo>, PxError> {

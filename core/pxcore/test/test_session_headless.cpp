@@ -56,6 +56,7 @@
 #include "pv/data/decoderstack.h"
 #include "pv/data/decode/decoder.h"
 #include "pv/api/session_service.h"
+#include "pv/config/appconfig.h"
 
 static int g_failures = 0;
 static int g_checks = 0;
@@ -295,6 +296,26 @@ int main(int argc, char **argv)
     CHECK(vs->pixel2index(0) <= 1000.5);
     CHECK(vs->pixel2index(vs->width()) >= 1999.5);
 
+    // ---- display option: trigger position in the middle ----
+    {
+        AppOptions &o = AppConfig::Instance().appOptions;
+        vs->set_width(1000);
+        vs->set_scale_offset(fit_scale / 10, 0);
+        CHECK(vs->offset() == 0);
+        const uint64_t trig = session.cur_samplelimits() / 2;
+        o.trigPosDisplayInMid = false;
+        vs->set_trig_index((int64_t)trig);
+        CHECK(vs->trig_index() == (int64_t)trig);
+        CHECK(vs->offset() == 0);   // off: the view stays where it is
+        o.trigPosDisplayInMid = true;
+        vs->set_trig_index((int64_t)trig);
+        // On: the trigger is at the middle of the width.
+        const double mid = vs->index2pixel(trig);
+        CHECK(mid > 499 && mid < 501);
+        CHECK(vs->offset() > 0);
+        o.trigPosDisplayInMid = false;
+        vs->set_trig_index(-1);
+    }
     // ---- cursors through SessionService (the RPC layer) ----
     pv::api::SessionService service(&session, dev);
     CHECK(service.add_cursor(100).ok());

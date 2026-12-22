@@ -340,6 +340,14 @@ pub mod ffi {
         rising: u64,
         falling: u64,
     }
+    /// The display options the core acts on.
+    #[derive(Debug, Clone)]
+    struct DisplayOptionsRaw {
+        auto_scroll: bool,
+        trig_pos_middle: bool,
+        used_abort_data: bool,
+    }
+
     /// The core's log settings and the log file.
     #[derive(Debug, Clone)]
     struct LogOptionsRaw {
@@ -837,6 +845,8 @@ pub mod ffi {
         fn log_options() -> LogOptionsRaw;
         fn set_log_options(level: i32, save_to_file: bool, append: bool) -> Result<()>;
         fn clear_log_file();
+        fn display_options() -> DisplayOptionsRaw;
+        fn set_display_options(auto_scroll: bool, trig_pos_middle: bool, used_abort_data: bool);
 
         // ---- decoders ----
         fn available_decoders() -> Vec<DecoderDescRaw>;
