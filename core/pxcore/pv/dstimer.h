@@ -22,35 +22,35 @@
 #ifndef _DS_TIMER_H
 #define _DS_TIMER_H
 
-#include <QObject>
 #include <functional>
-#include <QTimer>
 #include <chrono>
+#include <memory>
+
+#include "util/eventloop.h"
 
 using std::chrono::high_resolution_clock;
 using std::chrono::milliseconds;
 
 typedef std::function<void()> CALLBACL_FUNC;
 
-
-class DsTimer : protected QObject
+/* A single-shot or repeating timer on the core thread's pv::util::EventLoop. */
+class DsTimer
 {
-     Q_OBJECT
-
 public:
     DsTimer();
+    ~DsTimer();
+    DsTimer(const DsTimer &) = delete;
+    DsTimer &operator=(const DsTimer &) = delete;
 
     void TimeOut(int millsec, CALLBACL_FUNC f);
-
     void TimeOut(int millsec);
 
     void SetCallback(CALLBACL_FUNC f);
 
     void Start(int millsec, CALLBACL_FUNC f);
-
     void Start(int millsec);
 
-    void Stop(); 
+    void Stop();
 
     inline bool IsActived(){
         return _isActived;
@@ -60,11 +60,13 @@ public:
 
     void ResetActiveTime();
 
-private slots:
+private:
     void on_timeout();
+    void start_timer(int millsec);
 
-private:    
-    QTimer          _timer;
+private:
+    std::shared_ptr<void> _alive; // single shots that fire after the timer is gone do nothing
+    pv::util::TimerId _timer_id;
     bool            _binded;
     bool            _isActived;
     high_resolution_clock::time_point _beginTime;

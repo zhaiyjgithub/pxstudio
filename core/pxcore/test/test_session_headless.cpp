@@ -22,7 +22,7 @@
 
 /*
  * Headless SigSession test on the demo device. No widgets, no view: the
- * session runs on a QCoreApplication event loop and is observed through
+ * session runs on a pv::util::EventLoop and is observed through
  * the model layer (ViewState, measure) and the session-file decoder JSON.
  */
 
@@ -34,7 +34,7 @@
 #include <string>
 #include <vector>
 
-#include <QCoreApplication>
+#include "pv/util/eventloop.h"
 
 #include <libsigrok.h>
 #include <libsigrokdecode.h>
@@ -163,14 +163,7 @@ static void finish()
 template <typename Pred>
 static bool spin_until(Pred pred, int timeout_ms)
 {
-    pv::util::Stopwatch t;
-    t.start();
-    while (!pred()) {
-        if (t.elapsed_ms() > timeout_ms)
-            return false;
-        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
-    }
-    return true;
+    return pv::util::EventLoop::instance()->run_until(pred, timeout_ms, 20);
 }
 
 /* Edges around `sample` found by scanning raw samples, for comparison
@@ -213,7 +206,8 @@ int main(int argc, char **argv)
         return 2;
     }
 
-    QCoreApplication app(argc, argv);
+    pv::util::EventLoop loop;
+    pv::util::EventLoop::set_instance(&loop);
 
     ds_set_user_data_dir(argv[1]);
     REQUIRE(srd_init(argv[2]) == SRD_OK);

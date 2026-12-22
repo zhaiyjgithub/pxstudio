@@ -34,7 +34,6 @@
   
 #include <fftw3.h>
 
-#include <QObject>
 
 namespace pv {
 
@@ -76,9 +75,8 @@ std::vector<SpectrumColumn> reduce_columns(const std::vector<double> &bins, doub
 
 class DsoSnapshot;
 
-class SpectrumStack : public QObject, public SignalData
+class SpectrumStack : public SignalData
 {
-    Q_OBJECT
 
 public:
     enum spectrum_state {

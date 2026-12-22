@@ -1881,9 +1881,9 @@ namespace pv
             sub_decoders.clear();
 
             // Redraw whenever the decoder produces annotations.
-            QObject::connect(decoder_stack, &data::DecoderStack::new_decode_data,
-                             decoder_stack, [this]() { data_updated(); },
-                             Qt::QueuedConnection);
+            decoder_stack->new_decode_data.connect(
+                [this]() { data_updated(); },
+                util::ConnectionType::Queued, decoder_stack->alive_guard());
 
             // The old flow opened a modal options dialog here. The core takes
             // the decoder as configured by the caller (options already set on
@@ -2159,17 +2159,17 @@ namespace pv
         // Remove any stale per-task connection before adding a new one.
         auto it = _decode_connections.find(ds);
         if (it != _decode_connections.end()) {
-            QObject::disconnect(it->second);
+            it->second.disconnect();
             _decode_connections.erase(it);
         }
 
-        // Connect the decoder's done signal to a lambda (using ds as the context
-        // object so Qt discards any queued event if ds is destroyed before delivery).
+        // Connect the decoder's done signal to a lambda (the decoder's alive guard stands
+        // for the context object, so a queued event is dropped if ds is destroyed before delivery).
         // The lambda owns the single counter decrement for this task.  Store the
         // handle so we can disconnect it precisely in remove/clear without disturbing
         // other slots connected to decode_done (e.g. DecodeTrace::on_decode_done).
-        _decode_connections[ds] = QObject::connect(ds, &pv::data::DecoderStack::decode_done,
-                ds, [this, ds]() {
+        _decode_connections[ds] = ds->decode_done.connect(
+                [this, ds]() {
                     if (ds->clear_task_active()) {
                         if (_running_decoder_count.fetch_sub(1) == 1) {
                             if (_view_data && _view_data->get_logic())
@@ -2177,7 +2177,7 @@ namespace pv
                             _callback->decode_done();
                         }
                     }
-                }, Qt::QueuedConnection);
+                }, util::ConnectionType::Queued, ds->alive_guard());
 
         ds->begin_decode_work();
     }
@@ -2190,14 +2190,14 @@ namespace pv
         // DecodeTrace::on_decode_done) intact.
         auto it = _decode_connections.find(ds);
         if (it != _decode_connections.end()) {
-            QObject::disconnect(it->second);
+            it->second.disconnect();
             _decode_connections.erase(it);
         }
 
         // The _task_active flag was already cleared above, so even if a
-        // decode_done QMetaCallEvent is already queued (posted before we
+        // decode_done event is already queued (posted before we
         // disconnected), the lambda body will be a no-op when it runs.
-        // ~QObject() / QCoreApplication::removePostedEvents handles any
+        // The connection's active flag and the decoder's alive guard drop any
         // residual events after the caller deletes the trace.
         ds->stop_decode_work();
 
@@ -2230,7 +2230,7 @@ namespace pv
             pv::data::DecoderStack *ds = trace->decoder();
             auto it = _decode_connections.find(ds);
             if (it != _decode_connections.end()) {
-                QObject::disconnect(it->second);
+                it->second.disconnect();
                 _decode_connections.erase(it);
             }
         }

@@ -240,8 +240,17 @@ bool EventLoop::process_events()
 
 bool EventLoop::run_until(const std::function<bool()> &pred, int64_t timeout_ms, int64_t poll_ms)
 {
-    if (!on_loop_thread())
-        return pred();
+    if (!on_loop_thread()) {
+        /* Another thread cannot dispatch the loop: poll. */
+        const Clock::time_point until = Clock::now() + std::chrono::milliseconds(timeout_ms);
+        for (;;) {
+            if (pred())
+                return true;
+            if (Clock::now() >= until)
+                return false;
+            std::this_thread::sleep_for(std::chrono::milliseconds(std::max<int64_t>(poll_ms, 1)));
+        }
+    }
     const Clock::time_point deadline = Clock::now() + std::chrono::milliseconds(timeout_ms);
     for (;;) {
         if (pred())
@@ -258,6 +267,15 @@ bool EventLoop::run_until(const std::function<bool()> &pred, int64_t timeout_ms,
             return false;
         wait_for_work(std::min<int64_t>(std::max<int64_t>(poll_ms, 1), left), false);
     }
+}
+
+void pump_events(int64_t ms)
+{
+    EventLoop *loop = EventLoop::instance();
+    if (loop && loop->on_loop_thread())
+        loop->run_until([]() { return false; }, ms, ms);
+    else
+        std::this_thread::sleep_for(std::chrono::milliseconds(ms));
 }
 
 } // namespace util

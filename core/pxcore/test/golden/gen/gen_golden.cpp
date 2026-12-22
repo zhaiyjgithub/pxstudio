@@ -382,6 +382,8 @@ int main(int argc, char **argv)
         return 2;
     }
     QCoreApplication app(argc, argv);
+    pv::util::EventLoop loop; // the session fixture waits on it
+    pv::util::EventLoop::set_instance(&loop);
     const QString out = QString::fromUtf8(argv[1]);
     bool ok = true;
     ok = write(out, "json_cases.txt", json_corpus()) && ok;

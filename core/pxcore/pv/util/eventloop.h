@@ -146,6 +146,35 @@ private:
     DispatchHook _hook;
 };
 
+/* Helpers for code that may run before the loop exists or off the loop thread. */
+
+/* Dispatches what is ready now (QCoreApplication::processEvents); no-op without a loop. */
+inline void process_events()
+{
+    if (EventLoop *loop = EventLoop::instance())
+        loop->process_events();
+}
+
+/* Runs f on the loop thread and returns its result; directly when there is no loop. */
+template <typename F>
+auto invoke_on_core(F &&f) -> typename std::invoke_result<F>::type
+{
+    if (EventLoop *loop = EventLoop::instance())
+        return loop->invoke_and_wait(std::forward<F>(f));
+    return f();
+}
+
+/* Runs fn on the next turn of the loop, after the tasks already queued (QTimer::singleShot(0)). */
+inline void defer(EventLoop::Task fn)
+{
+    if (EventLoop *loop = EventLoop::instance())
+        loop->post_after(0, std::move(fn));
+}
+
+/* Waits ms milliseconds, dispatching the loop's work meanwhile (a nested loop with a timer);
+ * sleeps when called off the loop thread or without a loop. */
+void pump_events(int64_t ms);
+
 } // namespace util
 } // namespace pv
 

@@ -51,11 +51,9 @@
 #include <libsigrok.h>
 #include <libsigrokdecode/libsigrokdecode.h>
 
-#include <QEventLoop>
-#include <QCoreApplication>
-#include <QThread>
-#include <QTimer>
-#include <QMetaObject>
+#include <chrono>
+#include <thread>
+#include "../util/eventloop.h"
 
 #include <algorithm>
 #include <cstring>
@@ -214,7 +212,7 @@ Result<void> SessionService::stop_capture() {
     for (int i = 0; i < 30; i++) {
         if (!_session->is_working() && !_session->is_running_status())
             break;
-        QThread::msleep(100);
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
 
     return Result<void>::Success();
@@ -281,38 +279,20 @@ Result<void> SessionService::wait_capture_complete(uint64_t timeout_ms) {
         return Result<void>::Fail(ErrorCode::InvalidState,
                                  "Unexpected capture state");
 
-    // Block using QEventLoop until capture stops or timeout
-    QEventLoop loop;
-    QTimer timeout_timer;
-    timeout_timer.setSingleShot(true);
-
+    // Wait in a nested loop until capture stops or timeout.
+    // The ISessionCallback / IMessageListener callbacks arrive on the
+    // core thread, so the nested loop dispatches them while it waits. The
+    // session state is polled at least every 100 ms.
     _wait_capture_stop_flag = false;
 
-    // Connect timeout
-    QObject::connect(&timeout_timer, &QTimer::timeout, &loop, [&]() {
-        _wait_capture_stop_flag = false;
-        loop.quit();
-    });
-
-    // Check capture state periodically via a repeating timer.
-    // The ISessionCallback / IMessageListener callbacks arrive on the
-    // main thread, so a QEventLoop here will process them. We use a
-    // short-interval check timer to poll the session state.
-    QTimer check_timer;
-    QObject::connect(&check_timer, &QTimer::timeout, &loop, [&]() {
-        if (!_session->is_working() && !_session->is_running_status()) {
-            _wait_capture_stop_flag = true;
-            loop.quit();
-        }
-    });
-
-    timeout_timer.start(static_cast<int>(timeout_ms));
-    check_timer.start(100); // check every 100 ms
-
-    loop.exec();
-
-    check_timer.stop();
-    timeout_timer.stop();
+    pv::util::EventLoop *loop = pv::util::EventLoop::instance();
+    auto stopped = [this]() {
+        return !_session->is_working() && !_session->is_running_status();
+    };
+    if (loop)
+        _wait_capture_stop_flag = loop->run_until(stopped, static_cast<int64_t>(timeout_ms), 100);
+    else
+        _wait_capture_stop_flag = stopped();
 
     if (_wait_capture_stop_flag)
         return Result<void>::Success();
@@ -398,14 +378,14 @@ Result<int> SessionService::configure_and_start(
                 // previously in DSO mode. Force a mode cycle to reinitialize.
                 dbg_log("  forcing mode cycle: LOGIC -> DSO -> LOGIC");
                 _device->set_config_int16(SR_CONF_DEVICE_MODE, DSO);
-                QCoreApplication::processEvents();
+                pv::util::process_events();
                 _device->set_config_int16(SR_CONF_DEVICE_MODE, LOGIC);
                 // Re-initialize signals after mode change
                 _session->init_signals();
             }
             // Let UI process the mode change events
-            QCoreApplication::processEvents();
-            QCoreApplication::processEvents();
+            pv::util::process_events();
+            pv::util::process_events();
 
             // Re-check channel count after mode switch
             channels = _device->get_channels();
@@ -566,7 +546,7 @@ Result<int> SessionService::configure_and_start(
     _session->init_signals();
 
     // Let the UI process the signals_changed event triggered by init_signals()
-    QCoreApplication::processEvents();
+    pv::util::process_events();
 
     dbg_log("configure_and_start: step 3 - set sample rate");
 
@@ -700,7 +680,7 @@ Result<int> SessionService::configure_and_start(
     }
 
     // Let the UI process any pending config change events before starting
-    QCoreApplication::processEvents();
+    pv::util::process_events();
 
     dbg_log("configure_and_start: step 8 - start capture");
 
@@ -2259,30 +2239,7 @@ Result<std::string> SessionService::add_decoder(
             return Result<std::string>::Success(instance_id);
         };
 
-        Result<std::string> result = Result<std::string>::Fail(
-            ErrorCode::InternalError, "Pending");
-
-        if (QThread::currentThread() == qApp->thread()) {
-            result = do_stack();
-        } else {
-            std::mutex result_mutex;
-            std::condition_variable result_cv;
-            bool done = false;
-
-            QMetaObject::invokeMethod(qApp, [&do_stack, &result, &result_mutex, &result_cv, &done]() {
-                result = do_stack();
-                {
-                    std::lock_guard<std::mutex> lock(result_mutex);
-                    done = true;
-                }
-                result_cv.notify_one();
-            }, Qt::BlockingQueuedConnection);
-
-            {
-                std::unique_lock<std::mutex> lock(result_mutex);
-                result_cv.wait(lock, [&done]() { return done; });
-            }
-        }
+        Result<std::string> result = pv::util::invoke_on_core(do_stack);
 
         if (!result.ok())
             return result;
@@ -2297,7 +2254,7 @@ Result<std::string> SessionService::add_decoder(
             if (decoder_stack && decoder_stack->options_changed() &&
                 _session->have_view_data() &&
                 !_session->is_copy_in_progress()) {
-                QTimer::singleShot(0, qApp, [this, decode_trace]() {
+                pv::util::defer([this, decode_trace]() {
                     if (decode_trace && !decode_trace->_delete_flag) {
                         _session->add_decode_task(decode_trace);
                     }
@@ -2309,8 +2266,8 @@ Result<std::string> SessionService::add_decoder(
 #endif
     }
 
-    // The add_decoder operation creates QObjects (DecodeTrace) and triggers
-    // Qt signals, so it MUST run on the main (Qt GUI) thread.
+    // The add_decoder operation creates DecodeTrace objects and triggers
+    // signals, so it MUST run on the main (Qt GUI) thread.
     // If already on the main thread, execute directly to avoid deadlock.
 
     auto do_add = [this, dec, &options, &channel_map, &label]() -> Result<std::string> {
@@ -2397,12 +2354,12 @@ Result<std::string> SessionService::add_decoder(
         // add_decode_task(), starting a decode thread that emits
         // new_decode_data() signals. The main thread is still inside do_add()
         // (e.g., in rebuild_decoder_pannel), causing a race in Qt's signal
-        // delivery mechanism (crash in Qt6Core.dll).
+        // delivery mechanism (a crash inside the signal dispatch).
         //
         // Instead, if copy is in progress, we just set up the decoder and
         // let DSV_MSG_COPY_TO_DOC_DONE start the decode task for us.
         // If copy is NOT in progress, we defer the decode start to after
-        // do_add() returns using QTimer::singleShot.
+        // do_add() returns using pv::util::defer.
 
         model::Trace *out_trace = nullptr;
         std::list<pv::data::decode::Decoder *> sub_decoders;
@@ -2450,7 +2407,7 @@ Result<std::string> SessionService::add_decoder(
             // new_decode_data() signals via queued connection, but the main
             // thread is still inside do_add() (e.g., in rebuild_decoder_pannel
             // or processEvents), leading to a race in Qt's signal delivery
-            // (crash in Qt6Core.dll at QMetaObject::activate).
+            // (a crash inside the signal dispatch).
             //
             // Three cases:
             // 1. No view data yet (added before capture): Just set
@@ -2462,7 +2419,7 @@ Result<std::string> SessionService::add_decoder(
             //    DSV_MSG_COPY_TO_DOC_DONE will start the decode for us.
             // 3. Data is ready (added after capture): Set capture_end_flag and
             //    frame_ended(), then defer add_decode_task() to after do_add()
-            //    returns via QTimer::singleShot.
+            //    returns via pv::util::defer.
             if (!_session->have_view_data()) {
                 // No data yet or copy in progress — the capture pipeline will
                 // start the decode for us when data is ready.
@@ -2484,32 +2441,7 @@ Result<std::string> SessionService::add_decoder(
         return Result<std::string>::Success(instance_id);
     };
 
-    Result<std::string> result = Result<std::string>::Fail(
-        ErrorCode::InternalError, "Pending");
-
-    if (QThread::currentThread() == qApp->thread()) {
-        // Already on the main thread, execute directly
-        result = do_add();
-    } else {
-        // Dispatch to the main thread and wait synchronously
-        std::mutex result_mutex;
-        std::condition_variable result_cv;
-        bool done = false;
-
-        QMetaObject::invokeMethod(qApp, [&do_add, &result, &result_mutex, &result_cv, &done]() {
-            result = do_add();
-            {
-                std::lock_guard<std::mutex> lock(result_mutex);
-                done = true;
-            }
-            result_cv.notify_one();
-        }, Qt::BlockingQueuedConnection);
-
-        {
-            std::unique_lock<std::mutex> lock(result_mutex);
-            result_cv.wait(lock, [&done]() { return done; });
-        }
-    }
+    Result<std::string> result = pv::util::invoke_on_core(do_add);
 
     if (!result.ok())
         return result;
@@ -2531,10 +2463,10 @@ Result<std::string> SessionService::add_decoder(
         if (decoder_stack && decoder_stack->options_changed() &&
             _session->have_view_data() &&
             true) {
-            // Use QTimer::singleShot(0, ...) to defer the decode start
+            // Use pv::util::defer(...) to defer the decode start
             // to the next event loop iteration, after all pending events
             // (including the DecoderAdded broadcast) have been processed.
-            QTimer::singleShot(0, qApp, [this, decode_trace]() {
+            pv::util::defer([this, decode_trace]() {
                 if (decode_trace)
                     decode_trace->frame_ended();
             });
@@ -2549,11 +2481,6 @@ Result<std::string> SessionService::add_decoder(
         auto *decoder_stack = decode_trace->decoder();
 
         if (decoder_stack) {
-            QEventLoop loop;
-            QTimer timer;
-            timer.setSingleShot(true);
-            QObject::connect(&timer, &QTimer::timeout, &loop, &QEventLoop::quit);
-
             // First, wait for copy_data_to_document to complete if it's
             // still in progress. The DSV_MSG_COPY_TO_DOC_DONE handler will
             // start the decode task for our new decoder.
@@ -2565,8 +2492,7 @@ Result<std::string> SessionService::add_decoder(
             // Wait for decode to start
             int wait_count = 0;
             while (!decoder_stack->IsRunning() && wait_count < 50) {
-                timer.start(100);
-                loop.exec();
+                pv::util::pump_events(100);
                 wait_count++;
                 if (decoder_stack->get_progress() >= 100)
                     break;
@@ -2574,12 +2500,11 @@ Result<std::string> SessionService::add_decoder(
 
             // Poll until decode completes
             while (decoder_stack->IsRunning()) {
-                timer.start(100);
-                loop.exec();
+                pv::util::pump_events(100);
 
                 if (!decoder_stack->error_message().empty()) {
                     // Remove decoder with error on main thread
-                    QMetaObject::invokeMethod(qApp, [this, decode_trace]() {
+                    pv::util::invoke_on_core([this, decode_trace]() {
                         auto &traces = _session->get_decode_signals();
                         for (size_t i = 0; i < traces.size(); i++) {
                             if (traces[i] == decode_trace) {
@@ -2587,7 +2512,7 @@ Result<std::string> SessionService::add_decoder(
                                 break;
                             }
                         }
-                    }, Qt::BlockingQueuedConnection);
+                    });
                     return Result<std::string>::Fail(
                         ErrorCode::DecoderError,
                         decoder_stack->error_message());
@@ -2596,7 +2521,7 @@ Result<std::string> SessionService::add_decoder(
 
             if (decoder_stack->get_progress() < 100) {
                 if (!decoder_stack->error_message().empty()) {
-                    QMetaObject::invokeMethod(qApp, [this, decode_trace]() {
+                    pv::util::invoke_on_core([this, decode_trace]() {
                         auto &traces = _session->get_decode_signals();
                         for (size_t i = 0; i < traces.size(); i++) {
                             if (traces[i] == decode_trace) {
@@ -2604,7 +2529,7 @@ Result<std::string> SessionService::add_decoder(
                                 break;
                             }
                         }
-                    }, Qt::BlockingQueuedConnection);
+                    });
                     return Result<std::string>::Fail(
                         ErrorCode::DecoderError,
                         decoder_stack->error_message());
@@ -2678,31 +2603,7 @@ Result<void> SessionService::remove_decoder(const std::string &instance_id) {
                                   "Decoder instance not found");
     };
 
-    if (QThread::currentThread() == qApp->thread()) {
-        return do_remove();
-    }
-
-    std::mutex result_mutex;
-    std::condition_variable result_cv;
-    bool done = false;
-    Result<void> result = Result<void>::Fail(
-        ErrorCode::InternalError, "Pending");
-
-    QMetaObject::invokeMethod(qApp, [&do_remove, &result, &result_mutex, &result_cv, &done]() {
-        result = do_remove();
-        {
-            std::lock_guard<std::mutex> lock(result_mutex);
-            done = true;
-        }
-        result_cv.notify_one();
-    }, Qt::BlockingQueuedConnection);
-
-    {
-        std::unique_lock<std::mutex> lock(result_mutex);
-        result_cv.wait(lock, [&done]() { return done; });
-    }
-
-    return result;
+    return pv::util::invoke_on_core(do_remove);
 }
 
 Result<void> SessionService::clear_all_decoders() {

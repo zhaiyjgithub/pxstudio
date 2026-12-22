@@ -34,7 +34,7 @@
 #include <atomic>
 #include <shared_mutex>
 #include <list>
-#include <QMetaObject>
+#include "util/signal.h"
 #include <memory>
 
 #include "model/mathtrace.h"
@@ -698,9 +698,9 @@ private:
     // add_decode_task call — either in the completion lambda or in remove_decode_task.
     std::atomic<int>        _running_decoder_count{0};
 
-    // Stores the QMetaObject::Connection handle for each decoder's decode_done lambda
+    // Stores the Connection handle for each decoder's decode_done lambda
     // so we can disconnect precisely without disturbing other slots (e.g. DecodeTrace).
-    std::unordered_map<pv::data::DecoderStack*, QMetaObject::Connection> _decode_connections;
+    std::unordered_map<pv::data::DecoderStack*, pv::util::Connection> _decode_connections;
 
 	std::vector<model::Signal*>      _signals; 
     struct DerivedLogic {

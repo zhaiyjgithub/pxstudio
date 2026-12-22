@@ -31,7 +31,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <string>
-#include <QCoreApplication>
+#include "pv/util/eventloop.h"
 #include <libsigrok.h>
 #include <libsigrokdecode.h>
 #include "pv/sigsession.h"
@@ -89,14 +89,7 @@ private:
 template <typename Pred>
 inline bool spin_until(Pred pred, int timeout_ms)
 {
-    pv::util::Stopwatch t;
-    t.start();
-    while (!pred()) {
-        if (t.elapsed_ms() > timeout_ms)
-            return false;
-        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
-    }
-    return true;
+    return pv::util::EventLoop::instance()->run_until(pred, timeout_ms, 20);
 }
 
 /*
@@ -137,7 +130,7 @@ inline bool store_to(pv::SigSession &session, const std::string &session_entry, 
 
 /*
  * Captures the fixture and saves it to `dsl_path`; `session_entry` becomes the file's
- * "session" entry. Needs a QCoreApplication. Returns false (and prints why) on failure.
+ * "session" entry. Needs a pv::util::EventLoop instance. Returns false (and prints why) on failure.
  */
 inline bool save_fixture(const std::string &resources_dir, const std::string &lib_dir,
                          const std::string &session_entry, const std::string &dsl_path)

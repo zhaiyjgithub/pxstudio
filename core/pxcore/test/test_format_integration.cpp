@@ -31,10 +31,11 @@
 #include <cstring>
 #include <vector>
 
-#include <QCoreApplication>
 
 
-#include <QThread>
+#include <chrono>
+#include <thread>
+#include "pv/util/eventloop.h"
 
 
 #include <zlib.h>
@@ -59,11 +60,13 @@ public:
         static int argc = 1;
         static char program_name[] = "DSView-format-integration-test";
         static char *argv[] = {program_name, nullptr};
-        application_ = std::make_unique<QCoreApplication>(argc, argv);
+        (void)argc;
+        (void)argv;
+        pv::util::EventLoop::set_instance(&loop_);
     }
 
 private:
-    std::unique_ptr<QCoreApplication> application_;
+    pv::util::EventLoop loop_;
 };
 
 HeadlessApplication headless_application;
@@ -225,8 +228,8 @@ ds_device_handle addMsoArchiveDevice(const std::string &path)
 void waitForCaptureEnd(HeadlessSessionCallback &callback)
 {
     for (int attempt = 0; attempt < 100 && callback.frame_ended_count == 0; ++attempt) {
-        QCoreApplication::processEvents();
-        QThread::msleep(10);
+        pv::util::process_events();
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     BOOST_REQUIRE_EQUAL(callback.frame_ended_count, 1U);
 }

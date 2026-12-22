@@ -191,6 +191,21 @@ BOOST_FIXTURE_TEST_CASE(run_until_times_out_and_succeeds_early, Fixture)
     BOOST_CHECK_LT(ms, 1000);
 }
 
+BOOST_FIXTURE_TEST_CASE(run_until_off_the_loop_thread_polls, Fixture)
+{
+    std::atomic<bool> flag{false};
+    bool ok = false, timed_out = false;
+    std::thread t([&]() {
+        ok = loop.run_until([&]() { return flag.load(); }, 2000, 5);
+        timed_out = !loop.run_until([]() { return false; }, 30, 5);
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    flag = true;
+    t.join();
+    BOOST_CHECK(ok);
+    BOOST_CHECK(timed_out);
+}
+
 BOOST_FIXTURE_TEST_CASE(run_until_dispatches_inside_a_task, Fixture)
 {
     bool inner = false;

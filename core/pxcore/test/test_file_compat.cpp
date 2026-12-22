@@ -39,7 +39,7 @@
 #include <regex>
 #include <string>
 #include <vector>
-#include <QCoreApplication>
+#include "pv/util/eventloop.h"
 #include <minizip/unzip.h>
 #include "golden/golden_fixture.h"
 #include "golden_io.h"
@@ -122,7 +122,8 @@ int main(int argc, char **argv)
         fprintf(stderr, "usage: %s <resources dir> <lib dir> save|load\n", argv[0]);
         return 2;
     }
-    QCoreApplication app(argc, argv);
+    pv::util::EventLoop loop;
+    pv::util::EventLoop::set_instance(&loop);
     const std::string resources = argv[1], lib = argv[2];
     // One mode per process: libsigrok cannot be initialised twice in a process.
     const std::string mode = argv[3];

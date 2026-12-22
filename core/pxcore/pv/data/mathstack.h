@@ -32,7 +32,6 @@
 #include <boost/optional.hpp> 
   
 
-#include <QObject>
 
 namespace pv {
 
@@ -47,9 +46,8 @@ namespace data {
 
 class DsoSnapshot;
 
-class MathStack : public QObject, public SignalData
+class MathStack : public SignalData
 {
-    Q_OBJECT
 
 public:
     enum math_state {
@@ -149,8 +147,6 @@ public:
         uint64_t stride = 1);
     void reallocate_envelope(Envelope &e);
     void append_to_envelope_level(bool header);
-
-signals:
 
 private:
     pv::SigSession  *_session;

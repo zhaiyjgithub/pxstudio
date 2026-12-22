@@ -24,44 +24,35 @@
 
 #include <string>
 #include <cstdint>
-#include <QObject>
+#include "util/signal.h"
 
-class EventObject : public QObject
+class EventObject
 {
-    Q_OBJECT
+public:
+    EventObject();
 
 public:
-    EventObject(); 
-
-
-signals:
-    void show_error(std::string error);
-    void capture_state_changed(int state);
-    void data_updated();
-
-    void session_error();
-    void signals_changed();
-    void receive_trigger(uint64_t trigger_pos);
-    void frame_ended();
-    void frame_began();
-
-    void decode_done();
-    void receive_data_len(uint64_t len);
-    void cur_snap_samplerate_changed();
-    void trigger_message(int msg);
+    pv::util::Signal<std::string> show_error;
+    pv::util::Signal<int> capture_state_changed;
+    pv::util::Signal<> data_updated;
+    pv::util::Signal<> session_error;
+    pv::util::Signal<> signals_changed;
+    pv::util::Signal<uint64_t> receive_trigger;
+    pv::util::Signal<> frame_ended;
+    pv::util::Signal<> frame_began;
+    pv::util::Signal<> decode_done;
+    pv::util::Signal<uint64_t> receive_data_len;
+    pv::util::Signal<> cur_snap_samplerate_changed;
+    pv::util::Signal<int> trigger_message;
 };
 
-
-class DeviceEventObject : public QObject
+class DeviceEventObject
 {
-    Q_OBJECT
+public:
+    DeviceEventObject();
 
 public:
-    DeviceEventObject(); 
-
-
-signals: 
-    void device_updated();
+    pv::util::Signal<> device_updated;
 };
 
 #endif

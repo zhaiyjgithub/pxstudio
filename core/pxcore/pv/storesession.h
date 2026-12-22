@@ -29,7 +29,9 @@
 #include <set>
 #include <string>
 #include <thread>
-#include <QObject>
+#include <list>
+#include <memory>
+#include "util/signal.h"
 #include <libsigrok.h>
 #include <fstream>
 
@@ -69,9 +71,8 @@ struct DecoderLoadResult
     std::string error;
 };
 
-class StoreSession : public QObject
+class StoreSession
 {
-	Q_OBJECT
   
 public:
     StoreSession(SigSession *session);
@@ -151,8 +152,9 @@ private:
     double get_integer(GVariant * var);
     void MakeChunkName(char *chunk_name, int chunk_num, int index, int type, int version);
 
-signals:
-	void progress_updated();
+public:
+	// Emitted by the writer thread; `progress_updated()` emits.
+	pv::util::Signal<> progress_updated;
 
 public:
    ISessionDataGetter   *_sessionDataGetter;

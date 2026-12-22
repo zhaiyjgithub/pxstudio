@@ -421,7 +421,7 @@ void DecoderStack::begin_decode_work()
         _decode_state = Stopped;
         bool was_cancelled = _stask_stauts && _stask_stauts->_bStop;
         if (!was_cancelled && !_session->is_closed()) {
-            emit decode_done();
+            decode_done.fire();
         }
     });
 }

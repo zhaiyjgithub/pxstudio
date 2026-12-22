@@ -19,14 +19,19 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301 USA
  */
 
-#include "dstimer.h" 
+#include "dstimer.h"
 #include <assert.h>
 
- 
 DsTimer::DsTimer()
+    : _alive(std::make_shared<int>(0)), _timer_id(0)
 {
     _binded = false;
     _isActived = false;
+}
+
+DsTimer::~DsTimer()
+{
+    Stop();
 }
 
 void DsTimer::on_timeout()
@@ -34,10 +39,20 @@ void DsTimer::on_timeout()
      _call(); //call back
 }
 
+void DsTimer::start_timer(int millsec)
+{
+    pv::util::EventLoop *loop = pv::util::EventLoop::instance();
+    if (!loop)
+        return;
+    if (_timer_id)
+        loop->cancel(_timer_id);
+    _timer_id = loop->post_every(millsec, [this]() { on_timeout(); });
+}
+
 void DsTimer::TimeOut(int millsec, CALLBACL_FUNC f)
 {
     _call = f;
-    QTimer::singleShot(millsec, this, SLOT(on_timeout()));
+    TimeOut(millsec);
 }
 
 void DsTimer::TimeOut(int millsec)
@@ -45,22 +60,24 @@ void DsTimer::TimeOut(int millsec)
     if (_call == NULL){
         assert(false);
     }
-    QTimer::singleShot(millsec, this, SLOT(on_timeout()));
+    pv::util::EventLoop *loop = pv::util::EventLoop::instance();
+    if (!loop)
+        return;
+    std::weak_ptr<void> alive = _alive;
+    loop->post_after(millsec, [this, alive]() {
+        if (!alive.expired())
+            on_timeout();
+    });
 }
 
 void DsTimer::Start(int millsec, CALLBACL_FUNC f)
- {  
+ {
      if (_isActived)
         return;
 
      _call = f;
-
-     if (!_binded){
-        _binded = true;
-        connect(&_timer, SIGNAL(timeout()), this, SLOT(on_timeout())); 
-     }
-     
-     _timer.start(millsec);
+     _binded = true;
+     start_timer(millsec);
      _isActived = true;
      _beginTime = high_resolution_clock::now();
 }
@@ -68,30 +85,29 @@ void DsTimer::Start(int millsec, CALLBACL_FUNC f)
 void DsTimer::SetCallback(CALLBACL_FUNC f)
  {
     _call = f;
-
-    if(!_binded){
-        _binded = true;
-        connect(&_timer, SIGNAL(timeout()), this, SLOT(on_timeout())); 
-    }  
+    _binded = true;
  }
 
  void DsTimer::Start(int millsec)
- {  
+ {
      //check if connect
      assert(_binded);
 
      if (_isActived)
         return;
-     
-    _timer.start(millsec);
+
+    start_timer(millsec);
     _isActived = true;
     _beginTime = high_resolution_clock::now();
  }
 
  void DsTimer::Stop()
  {
-     if (_isActived)
-        _timer.stop();
+     if (_isActived && _timer_id) {
+        if (pv::util::EventLoop *loop = pv::util::EventLoop::instance())
+            loop->cancel(_timer_id);
+        _timer_id = 0;
+     }
      _isActived = false;
  }
 

@@ -46,7 +46,7 @@ BOOST_FIXTURE_TEST_CASE(direct_slots_run_in_emit_in_connection_order, Fixture)
     std::vector<std::string> got;
     sig.connect([&](int a, std::string b) { got.push_back("a" + std::to_string(a) + b); });
     sig.connect([&](int a, std::string b) { got.push_back("b" + std::to_string(a) + b); });
-    sig.emit(1, "x");
+    sig.fire(1, "x");
     sig(2, "y");
     BOOST_CHECK((got == std::vector<std::string>{"a1x", "b1x", "a2y", "b2y"}));
 }
@@ -59,7 +59,7 @@ BOOST_FIXTURE_TEST_CASE(queued_slot_runs_on_the_loop_with_copied_arguments, Fixt
     sig.connect([&](std::string s) { got = s; where = std::this_thread::get_id(); },
                 ConnectionType::Queued);
     std::string text = "hello";
-    std::thread t([&]() { sig.emit(text); });
+    std::thread t([&]() { sig.fire(text); });
     t.join();
     text = "changed";
     BOOST_CHECK(got.empty());
@@ -74,7 +74,7 @@ BOOST_FIXTURE_TEST_CASE(queued_slot_dropped_after_guard_expires, Fixture)
     int calls = 0;
     auto alive = std::make_shared<int>(0);
     sig.connect([&]() { calls++; }, ConnectionType::Queued, alive);
-    sig.emit();
+    sig.fire();
     alive.reset(); /* the receiver is gone before the loop runs the event */
     loop.process_events();
     BOOST_CHECK_EQUAL(calls, 0);
@@ -86,7 +86,7 @@ BOOST_FIXTURE_TEST_CASE(queued_slot_runs_while_guard_lives, Fixture)
     int calls = 0;
     auto alive = std::make_shared<int>(0);
     sig.connect([&]() { calls++; }, ConnectionType::Queued, alive);
-    sig.emit();
+    sig.fire();
     loop.process_events();
     BOOST_CHECK_EQUAL(calls, 1);
 }
@@ -96,7 +96,7 @@ BOOST_FIXTURE_TEST_CASE(queued_slot_dropped_after_disconnect, Fixture)
     Signal<> sig;
     int calls = 0;
     Connection c = sig.connect([&]() { calls++; }, ConnectionType::Queued);
-    sig.emit();
+    sig.fire();
     sig.disconnect(c); /* the event is already queued */
     loop.process_events();
     BOOST_CHECK_EQUAL(calls, 0);
@@ -110,9 +110,9 @@ BOOST_FIXTURE_TEST_CASE(disconnect_leaves_the_other_slots, Fixture)
     int a = 0, b = 0;
     Connection ca = sig.connect([&]() { a++; });
     sig.connect([&]() { b++; });
-    sig.emit();
+    sig.fire();
     ca.disconnect();
-    sig.emit();
+    sig.fire();
     BOOST_CHECK_EQUAL(a, 1);
     BOOST_CHECK_EQUAL(b, 2);
 }
@@ -124,8 +124,8 @@ BOOST_FIXTURE_TEST_CASE(slot_may_disconnect_itself_and_connection_outlives_the_s
         Signal<> sig;
         int calls = 0;
         c = sig.connect([&]() { calls++; c.disconnect(); });
-        sig.emit();
-        sig.emit();
+        sig.fire();
+        sig.fire();
         BOOST_CHECK_EQUAL(calls, 1);
     }
     c.disconnect(); /* the signal is gone: no effect, no crash */
@@ -138,7 +138,7 @@ BOOST_FIXTURE_TEST_CASE(queued_without_a_loop_is_dropped, Fixture)
     Signal<> sig;
     int calls = 0;
     sig.connect([&]() { calls++; }, ConnectionType::Queued);
-    sig.emit();
+    sig.fire();
     BOOST_CHECK_EQUAL(calls, 0);
 }
 

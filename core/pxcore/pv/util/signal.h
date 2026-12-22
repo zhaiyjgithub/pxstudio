@@ -35,7 +35,7 @@ namespace pv {
 namespace util {
 
 enum class ConnectionType {
-    Direct, /* the slot runs in the emitting thread, inside emit() */
+    Direct, /* the slot runs in the emitting thread, inside fire() */
     Queued  /* the slot runs on the EventLoop (the core thread) later */
 };
 
@@ -74,7 +74,7 @@ private:
 /*
  * A signal with any number of slots, emitted from any thread.
  *
- * A Direct slot runs inside emit(), in the emitting thread. A Queued slot is posted to
+ * A Direct slot runs inside fire() (not named emit: Qt defines it as a macro), in the emitting thread. A Queued slot is posted to
  * EventLoop::instance() with a copy of the arguments, and is dropped when
  *   - the connection was disconnected before the loop ran it,
  *   - the guard passed to connect() has expired (the guard stands for the Qt context object:
@@ -131,7 +131,7 @@ public:
         return _impl->entries.size();
     }
 
-    void emit(Args... args)
+    void fire(Args... args)
     {
         std::vector<Entry> entries;
         {
@@ -163,7 +163,7 @@ public:
         }
     }
 
-    void operator()(Args... args) { emit(args...); }
+    void operator()(Args... args) { fire(args...); }
 
 private:
     struct Entry {

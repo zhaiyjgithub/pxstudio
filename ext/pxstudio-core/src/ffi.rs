@@ -3,7 +3,7 @@
 //! internals crosses it, only these plain structs.
 //!
 //! Threading: `init_core`, `exec_core` and every query or command run on
-//! the core thread (the one that owns the `QCoreApplication`). `wake_core`,
+//! the core thread (the one that owns the `pv::util::EventLoop`). `wake_core`,
 //! `store_wait` and the `render_*` queries may be called from any thread;
 //! the `render_*` ones answer "busy" rather than wait for the core thread
 //! (see `crate::render`). The C++ side calls

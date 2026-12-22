@@ -3,7 +3,7 @@
 #include <map>
 #include <cstdint>
 #include "rpc_dispatcher.h"
-#include <QCoreApplication>
+#include "../util/eventloop.h"
 #include <cstring>
 #include <fstream>
 #include "../util/paths.h"
@@ -836,8 +836,8 @@ JsonRpcResponse RpcDispatcher::on_start_capture(int id, const json& params) {
             // it triggered DSV_MSG_CURRENT_DEVICE_CHANGED which causes massive UI rebuilds.
             // We must let the UI process all pending events before continuing, otherwise
             // configure_and_start() will conflict with the ongoing UI rebuild.
-            QCoreApplication::processEvents();
-            QCoreApplication::processEvents(); // Second pass for cascading events
+            pv::util::process_events();
+            pv::util::process_events(); // Second pass for cascading events
         }
     }
 
@@ -1047,8 +1047,8 @@ JsonRpcResponse RpcDispatcher::on_add_analyzer(int id, const json& params) {
             }
             session = app_svc_->get_active_session();
             mcp_dbg_log("on_add_analyzer: session created, processing events");
-            QCoreApplication::processEvents();
-            QCoreApplication::processEvents();
+            pv::util::process_events();
+            pv::util::process_events();
         }
     }
 

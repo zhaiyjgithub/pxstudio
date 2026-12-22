@@ -41,10 +41,6 @@
 #include <utility>
 #include <vector>
 
-#include <QCoreApplication>
-#include <QMetaObject>
-#include <QThread>
-#include <QTimer>
 
 #include <glib.h>
 #include <libsigrok.h>
@@ -52,6 +48,7 @@
 
 #include "pv/ZipMaker.h"
 #include "pv/log.h"
+#include "pv/util/eventloop.h"
 #include "pv/util/json.h"
 #include "pv/util/paths.h"
 #include "pv/util/settings.h"
@@ -120,17 +117,13 @@ void push(EventKind kind, int64_t code = 0, uint64_t value = 0,
     core_push_event(std::move(e));
 }
 
-/* Runs f on the core thread: at once when already there (as the old Qt
- * AutoConnection did), else queued. */
+/* Runs f on the core thread: at once when already there, else queued. */
 void on_core(std::function<void()> f)
 {
-    QCoreApplication *app = QCoreApplication::instance();
-    if (!app)
+    pv::util::EventLoop *loop = pv::util::EventLoop::instance();
+    if (!loop)
         return;
-    if (QThread::currentThread() == app->thread())
-        f();
-    else
-        QMetaObject::invokeMethod(app, std::move(f), Qt::QueuedConnection);
+    loop->invoke(std::move(f));
 }
 
 /* The render lock (design 4.1): the core thread holds it exclusively while
@@ -146,27 +139,27 @@ std::thread::id g_core_thread;
 std::atomic<bool> g_ready{false};
 thread_local int t_dispatch_depth = 0;
 
-class CoreApp : public QCoreApplication
+/* The core loop's dispatch hook: every task and timer callback runs under the
+ * render lock. */
+void dispatch_under_render_lock(const pv::util::EventLoop::Task &fn)
 {
-public:
-    CoreApp(int &argc, char **argv) : QCoreApplication(argc, argv) {}
-
-    bool notify(QObject *receiver, QEvent *event) override
-    {
-        if (std::this_thread::get_id() != g_core_thread)
-            return QCoreApplication::notify(receiver, event);
-        // Nested event loops dispatch inside a dispatch: lock once.
-        if (t_dispatch_depth++ == 0)
-            g_render_lock.lock();
-        struct Unlock {
-            ~Unlock() {
-                if (--t_dispatch_depth == 0)
-                    g_render_lock.unlock();
-            }
-        } unlock;
-        return QCoreApplication::notify(receiver, event);
+    if (std::this_thread::get_id() != g_core_thread) {
+        fn();
+        return;
     }
-};
+
+    // Nested loops (process_events, run_until) dispatch inside a dispatch:
+    // lock once.
+    if (t_dispatch_depth++ == 0)
+        g_render_lock.lock();
+    struct Unlock {
+        ~Unlock() {
+            if (--t_dispatch_depth == 0)
+                g_render_lock.unlock();
+        }
+    } unlock;
+    fn();
+}
 
 class SessionCallback;
 struct Slot;
@@ -198,7 +191,7 @@ public:
 
 struct Core
 {
-    std::unique_ptr<QCoreApplication> app;
+    std::unique_ptr<pv::util::EventLoop> loop;
     std::vector<std::unique_ptr<Slot>> tabs;
     Slot *active = nullptr;
     int next_slot_id = 0;
@@ -214,9 +207,7 @@ struct Core
 Core *g_core = nullptr;
 // The firmware folder (`<resources>/res`): shipped default profiles are there.
 std::string g_firmware_dir;
-int g_argc = 1;
 char g_arg0[] = "pxstudio-core";
-char *g_argv[] = {g_arg0, nullptr};
 
 Core &core()
 {
@@ -517,7 +508,7 @@ std::string decoder_options_json(pv::data::decode::Decoder *root)
  * of the event loop, as SessionService::add_decoder does. */
 void schedule_decode(const std::string &instance_id)
 {
-    QTimer::singleShot(0, QCoreApplication::instance(), [instance_id]() {
+    pv::util::defer([instance_id]() {
         if (!g_core)
             return;
         pv::SigSession *s = g_core->session.get();
@@ -706,7 +697,7 @@ void init_core(const CoreOptions &options)
 
     auto *c = new Core();
     g_core_thread = std::this_thread::get_id();
-    // What QCoreApplication knew: the application name (the settings file, the
+    // What the old QCoreApplication knew: the application name (the settings file, the
     // user data folder) and the folder the app's own files are beside.
     pv::util::set_application_name(g_arg0);
     pv::util::set_executable_dir(std::string(options.resource_dir));
@@ -718,7 +709,9 @@ void init_core(const CoreOptions &options)
         xlog_remove_receiver_by_index(log, 0);
     if (const char *log_file = std::getenv("PXSTUDIO_LOG_FILE"))
         dsv_set_log_path(std::string(log_file));
-    c->app.reset(new CoreApp(g_argc, g_argv));
+    c->loop.reset(new pv::util::EventLoop());
+    c->loop->set_dispatch_hook(dispatch_under_render_lock);
+    pv::util::EventLoop::set_instance(c->loop.get());
 
     const std::string resource_dir(options.resource_dir);
     const std::string lib_dir(options.lib_dir);
@@ -751,15 +744,17 @@ void init_core(const CoreOptions &options)
 
 int32_t exec_core()
 {
-    return QCoreApplication::exec();
+    if (pv::util::EventLoop *loop = pv::util::EventLoop::instance())
+        loop->run();
+    return 0;
 }
 
 void wake_core()
 {
-    QCoreApplication *app = QCoreApplication::instance();
-    if (!app)
+    pv::util::EventLoop *loop = pv::util::EventLoop::instance();
+    if (!loop)
         return;
-    QMetaObject::invokeMethod(app, []() { core_drain_jobs(); }, Qt::QueuedConnection);
+    loop->post([]() { core_drain_jobs(); });
 }
 
 // ===========================================================================

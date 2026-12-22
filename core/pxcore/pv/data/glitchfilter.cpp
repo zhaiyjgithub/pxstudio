@@ -132,16 +132,35 @@ void GlitchFilter::undo(LogicSnapshot *snap,
 
 GlitchFilterWorker::GlitchFilterWorker(LogicSnapshot *snap,
                                        const GlitchFilterConfig &cfg,
-                                       int total_ch,
-                                       QObject *parent)
-    : QThread(parent), _snap(snap), _cfg(cfg), _total_ch(total_ch)
+                                       int total_ch)
+    : _snap(snap), _cfg(cfg), _total_ch(total_ch)
 {
+}
+
+GlitchFilterWorker::~GlitchFilterWorker()
+{
+    wait();
+}
+
+void GlitchFilterWorker::start()
+{
+    if (_thread.joinable() || _running.load())
+        return;
+    _running = true;
+    _thread = std::thread([this]() { run(); });
+}
+
+void GlitchFilterWorker::wait()
+{
+    if (_thread.joinable() && _thread.get_id() != std::this_thread::get_id())
+        _thread.join();
 }
 
 void GlitchFilterWorker::run()
 {
     _undo_log = GlitchFilter::apply(_snap, _cfg, _total_ch);
-    emit finished_ok();
+    _running = false;
+    finished_ok.fire();
 }
 
 } // namespace data

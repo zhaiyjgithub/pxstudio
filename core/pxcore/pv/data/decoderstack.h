@@ -31,7 +31,8 @@
 #include <list>
 #include <thread>
 #include <boost/optional.hpp>
-#include <QObject>
+#include <memory>
+#include "../util/signal.h"
 #include <mutex>
 #include <atomic>
 
@@ -71,9 +72,8 @@ struct decode_task_status
 };
 
  //a torotocol have a DecoderStack, destroy by DecodeTrace
-class DecoderStack : public QObject, public SignalData
+class DecoderStack : public SignalData
 {
-	Q_OBJECT
 
 private:
 	static const double DecodeMargin;
@@ -211,9 +211,14 @@ private:
     void do_decode_work();
     void join_own_thread();
   
-signals:
-	void new_decode_data();
-    void decode_done();
+public:
+	// Emitted from the decode thread. The guard stands for the receiver context: queued slots
+	// connected with it are dropped once the stack is gone.
+	pv::util::Signal<> new_decode_data;
+	pv::util::Signal<> decode_done;
+	std::weak_ptr<void> alive_guard() const { return _alive; }
+private:
+	std::shared_ptr<void> _alive = std::make_shared<int>(0);
   
 private: 
 	std::list<decode::Decoder*> _stack;

@@ -8,10 +8,11 @@
 #ifndef DSVIEW_PV_DATA_GLITCHFILTER_H
 #define DSVIEW_PV_DATA_GLITCHFILTER_H
 
-#include <QObject>
-#include <QThread>
+#include <atomic>
+#include <thread>
 #include <vector>
 #include <cstdint>
+#include "../util/signal.h"
 
 #define GLITCH_FILTER_MAX_CH 64
 
@@ -89,27 +90,34 @@ public:
                      const std::vector<FlippedRegion> &regions);
 };
 
-// QThread worker so the algorithm runs off the UI thread.
-// Lives in the UI thread (created/destroyed from the dock); only run() executes
-// on the worker thread. The `finished_ok` signal is auto-queued to receivers
-// in the UI thread.
-class GlitchFilterWorker : public QThread {
-    Q_OBJECT
+// Worker thread so the algorithm runs off the core thread.
+// Lives in the core thread (created/destroyed there); only run() executes on the
+// worker thread, started by start() and joined by wait() or the destructor.
+// `finished_ok` is emitted from the worker thread: connect it Queued to receive
+// it on the core thread.
+class GlitchFilterWorker {
 public:
     GlitchFilterWorker(LogicSnapshot *snap,
                        const GlitchFilterConfig &cfg,
-                       int total_ch,
-                       QObject *parent = nullptr);
+                       int total_ch);
+    ~GlitchFilterWorker();
+    GlitchFilterWorker(const GlitchFilterWorker &) = delete;
+    GlitchFilterWorker &operator=(const GlitchFilterWorker &) = delete;
 
+    void start();
+    void wait();
+    bool is_running() const { return _running.load(); }
+
+    // Valid after the worker finished.
     const std::vector<FlippedRegion>& undo_log() const { return _undo_log; }
 
-signals:
-    void finished_ok();
-
-protected:
-    void run() override;
+    util::Signal<> finished_ok;
 
 private:
+    void run();
+
+    std::thread                 _thread;
+    std::atomic<bool>           _running{false};
     LogicSnapshot              *_snap;
     GlitchFilterConfig          _cfg;
     int                         _total_ch;

@@ -23,9 +23,9 @@
  * adapter over pxcore's service layer (pv::api::SessionService) plus the
  * few session calls the service layer has no plain-data form for yet
  * (view state, paged annotations, save/export). Only cxx types and the
- * shared structs cross this header; pxcore and Qt stay in bridge.cpp.
+ * shared structs cross this header; pxcore stays in bridge.cpp.
  *
- * Every function runs on the core thread (the QCoreApplication's), except
+ * Every function runs on the core thread (the one that owns pv::util::EventLoop), except
  * wake_core(), store_wait() and the render_* queries, which any thread may
  * call (the render_* ones are for the GPU renderer's thread).
  */

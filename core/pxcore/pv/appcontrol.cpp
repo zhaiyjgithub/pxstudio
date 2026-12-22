@@ -23,7 +23,6 @@
 
 #include <libsigrok.h>
 #include <libsigrokdecode.h>
-#include <QCoreApplication>
 #include <string>
 #include <assert.h>
 #include "sigsession.h"
