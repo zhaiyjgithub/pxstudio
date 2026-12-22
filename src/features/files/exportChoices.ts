@@ -99,3 +99,22 @@ export function exportRequest(
   if (options.length > 0) request.options = options;
   return request;
 }
+
+// The core names each option in English (libsigrok's output modules). The ones
+// the formats have today are translated here; another option keeps the core's text.
+const optionTexts: Record<string, { name: () => string; help: () => string; choices?: Record<string, () => string> }> = {
+  width: { name: () => t("files.optWidth"), help: () => t("files.optWidthHelp") },
+  charset: { name: () => t("files.optCharset"), help: () => t("files.optCharsetHelp") },
+  scale: { name: () => t("files.optScale"), help: () => t("files.optScaleHelp") },
+  digits: {
+    name: () => t("files.optDigits"),
+    help: () => t("files.optDigitsHelp"),
+    choices: { all: () => t("files.optDigitsAll"), spec: () => t("files.optDigitsSpec") },
+  },
+};
+/** The option's name in the app's language. */
+export const optionName = (option: ExportOption): string => optionTexts[option.id]?.name() ?? option.name;
+/** The option's sentence in the app's language. */
+export const optionHelp = (option: ExportOption): string => optionTexts[option.id]?.help() ?? option.description;
+/** A choice of the option as the user reads it. */
+export const choiceTitle = (option: ExportOption, choice: string): string => optionTexts[option.id]?.choices?.[choice]?.() ?? choice;

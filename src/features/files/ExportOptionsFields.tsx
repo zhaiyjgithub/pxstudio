@@ -8,7 +8,7 @@ import { Checkbox, Field, FieldDescription, FieldError, FieldLabel, Input, Numbe
 import { t } from "../../i18n";
 import type { Core } from "../../store/core";
 import { formatSample } from "../decoder/spec";
-import { EDGE, currentValue, rangeError, channelsError } from "./exportChoices";
+import { EDGE, channelsError, choiceTitle, currentValue, optionHelp, optionName, rangeError } from "./exportChoices";
 import type { Files } from "./files";
 /** The range ends the Select lists: the capture's edge and each cursor. */
 export function rangeItems(core: Core, edge: string) {
@@ -28,10 +28,10 @@ function OptionField(props: { files: Files; option: ExportOption }) {
     <>
       <If when={o().kind === "bool"}>
         <View class="h-7 flex-row items-center gap-2">
-          <Text class="min-w-0 flex-1 text-sm">{o().name}</Text>
+          <Text class="min-w-0 flex-1 text-sm">{optionName(o())}</Text>
           <Switch
             size="sm"
-            accessibilityLabel={o().name}
+            accessibilityLabel={optionName(o())}
             testID={`files:option:${o().id}`}
             checked={value().bool}
             onCheckedChange={({ checked }) => props.files.setOption(o(), { bool: checked })}
@@ -40,9 +40,9 @@ function OptionField(props: { files: Files; option: ExportOption }) {
       </If>
       <If when={o().kind === "number"}>
         <Field>
-          <FieldLabel label={o().name} />
+          <FieldLabel label={optionName(o())} />
           <NumberInput
-            accessibilityLabel={o().name}
+            accessibilityLabel={optionName(o())}
             testID={`files:option:${o().id}`}
             class="w-full"
             step={1}
@@ -53,12 +53,12 @@ function OptionField(props: { files: Files; option: ExportOption }) {
       </If>
       <If when={o().kind === "choice"}>
         <Field>
-          <FieldLabel label={o().name} />
+          <FieldLabel label={optionName(o())} />
           <Select
-            accessibilityLabel={o().name}
+            accessibilityLabel={optionName(o())}
             testID={`files:option:${o().id}`}
             class="w-full"
-            items={o().choices.map((c) => ({ value: c, title: c }))}
+            items={o().choices.map((c) => ({ value: c, title: choiceTitle(o(), c) }))}
             value={value().text}
             onValueChange={({ value: v }) => v && props.files.setOption(o(), { text: v })}
           />
@@ -66,9 +66,9 @@ function OptionField(props: { files: Files; option: ExportOption }) {
       </If>
       <If when={o().kind === "text"}>
         <Field>
-          <FieldLabel label={o().name} />
+          <FieldLabel label={optionName(o())} />
           <Input
-            accessibilityLabel={o().name}
+            accessibilityLabel={optionName(o())}
             testID={`files:option:${o().id}`}
             class="w-full"
             value={value().text}
@@ -76,8 +76,8 @@ function OptionField(props: { files: Files; option: ExportOption }) {
           />
         </Field>
       </If>
-      <If when={o().description}>
-        <FieldDescription label={o().description} />
+      <If when={optionHelp(o())}>
+        <FieldDescription label={optionHelp(o())} />
       </If>
     </>
   );

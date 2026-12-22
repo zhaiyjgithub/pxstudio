@@ -341,6 +341,16 @@ export const zhCN: Record<keyof typeof en, string> = {
   "files.exportRows": "导出的行",
   "files.rowsChanges": "仅数据变化处",
   "files.rowsEvery": "每个采样点",
+  "files.optWidth": "宽度",
+  "files.optWidthHelp": "每行的采样点数",
+  "files.optCharset": "字符集",
+  "files.optCharsetHelp": "表示 0/1 位（以及下降沿/上升沿）的字符",
+  "files.optScale": "缩放",
+  "files.optScaleHelp": "按系数缩放数值",
+  "files.optDigits": "位数",
+  "files.optDigitsHelp": "显示的位数",
+  "files.optDigitsAll": "全部位数",
+  "files.optDigitsSpec": "按通道精度",
 
   // 日志
   "log.time": "时间",

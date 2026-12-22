@@ -341,6 +341,16 @@ export const en = {
   "files.exportRows": "Export rows",
   "files.rowsChanges": "Only where the data changes",
   "files.rowsEvery": "Every sample",
+  "files.optWidth": "Width",
+  "files.optWidthHelp": "Number of samples per line",
+  "files.optCharset": "Charset",
+  "files.optCharsetHelp": "Characters for 0/1 bits (and fall/rise edges)",
+  "files.optScale": "Scale",
+  "files.optScaleHelp": "Scale values by factor",
+  "files.optDigits": "Digits",
+  "files.optDigitsHelp": "Digits to show",
+  "files.optDigitsAll": "All digits",
+  "files.optDigitsSpec": "As the channel's precision",
 
   // Log
   "log.time": "Time",

@@ -489,6 +489,124 @@ test("the rows and a format's own option are set in the dialog", async () => {
   await app.press("role:button[Export]");
   await app.waitFor("Exported " + out.split("/").pop(), { timeout: 30000 });
 }, 240000);
+/** Shows the dialog on `format` (its description and extensions are the Select's item). */
+const pickFormat = async (app: App, format: { description: string; extensions: string[] }) => {
+  await app.press("label:Export format");
+  await app.press(`role:option[${format.description} (${format.extensions.join(", ")})]`);
+};
+test("each format shows its own options and the formats without any show none", async () => {
+  const { app } = await fixture();
+  await capture(app);
+  const formats = (await App.exportFormats()).filter((f) => f.logic);
+  const withOptions = formats.filter((f) => f.options.length > 0);
+  const without = formats.filter((f) => f.options.length === 0);
+  // The demo's formats have a number (width, scale) and a text (charset) option.
+  expect(withOptions.length).toBeGreaterThanOrEqual(3);
+  expect(without.length).toBeGreaterThan(0);
+  await app.press("label:Export Data…");
+  await app.waitFor("label:Export format");
+  for (const format of withOptions) {
+    await pickFormat(app, format);
+    await app.waitFor("id:files:format-options");
+    for (const option of format.options) {
+      await app.waitFor(`id:files:option:${option.id}`);
+      // The label is the option's name in the app's language (English here, the core's own words).
+      expect(app.count(`label:${option.name}`)).toBe(1);
+    }
+    expect(app.count("id:files:format-options")).toBe(1);
+  }
+  await pickFormat(app, without[0]);
+  await closed(app, "id:files:format-options");
+}, 240000);
+test("a text option is typed, kept and sent with the export", async () => {
+  const { app } = await fixture();
+  await capture(app);
+  const ascii = (await App.exportFormats()).find((f) => f.id === "ascii")!;
+  await app.press("label:Export Data…");
+  await app.waitFor("label:Export format");
+  await pickFormat(app, ascii);
+  await app.waitFor("id:files:option:charset");
+  await typeInto(app, "id:files:option:charset", "_-/\\");
+  await choices(app, `"charset"`);
+  // A value put back to the default is not sent.
+  await typeInto(app, "id:files:option:charset", ascii.options.find((o) => o.id === "charset")!.textDefault!);
+  await app.waitUntil(() => !app.texts().some((t) => t.startsWith("Choices: ") && t.includes(`"charset"`)), { timeout: 5000 });
+  await typeInto(app, "id:files:option:charset", "_-/\\");
+  await choices(app, `"charset"`);
+  const out = tmp("charset.txt");
+  await typeInto(app, "label:Destination path", out);
+  await app.press("role:button[Export]");
+  await app.waitFor("Exported " + out.split("/").pop(), { timeout: 30000 });
+}, 240000);
+test("a value the core refuses fails the export with the core's error and writes nothing", async () => {
+  const { app } = await fixture();
+  await capture(app);
+  const ascii = (await App.exportFormats()).find((f) => f.id === "ascii")!;
+  await app.press("label:Export Data…");
+  await app.waitFor("label:Export format");
+  await pickFormat(app, ascii);
+  await app.waitFor("id:files:option:width");
+  // A width is a whole number of samples.
+  await typeInto(app, "id:files:option:width", "1.5");
+  await choices(app, `"width"`);
+  const out = tmp("badwidth.txt");
+  await typeInto(app, "label:Destination path", out);
+  await app.press("role:button[Export]");
+  await app.waitFor("Could not export " + out.split("/").pop(), { timeout: 30000 });
+  expect(app.texts().some((t) => t.startsWith("Exported "))).toBe(false);
+}, 240000);
+test("a choice option lists the core's choices and sends the one picked", async () => {
+  const { app } = await fixture();
+  const session = await ready(app);
+  const analog = (await App.exportFormats()).find((f) => f.analog && f.options.some((o) => o.kind === "choice"));
+  expect(analog).toBeDefined();
+  const digits = analog!.options.find((o) => o.kind === "choice")!;
+  const status = await session.capture();
+  try {
+    await session.setWorkMode("analog");
+    await app.waitUntil(() => app.accessibility("label:Instant Capture")?.disabled === false, { timeout: 20000 });
+    await app.press("label:Instant Capture");
+    await app.waitFor("Unsaved: yes", { timeout: 20000 });
+    // An analog capture runs until it is stopped.
+    await session.stop();
+    await app.waitUntil(() => status().haveData && status().state === "stopped", { timeout: 30000 });
+    await app.waitUntil(() => app.accessibility("label:Export Data…")?.disabled === false, { timeout: 10000 });
+    await app.press("label:Export Data…");
+    await app.waitFor("label:Export format", { timeout: 20000 });
+    await pickFormat(app, analog!);
+    await app.waitFor(`id:files:option:${digits.id}`, { timeout: 20000 });
+    // The core's default, then another choice.
+    const other = digits.choices.find((c) => c !== digits.textDefault)!;
+    await app.press(`id:files:option:${digits.id}`);
+    await app.press(`role:option[${other === "spec" ? "As the channel's precision" : other}]`);
+    await choices(app, `"textValue":"${other}"`);
+  } finally {
+    if (status().state !== "stopped") {
+      await session.stop().catch(() => undefined);
+      await app.waitUntil(() => status().state === "stopped", { timeout: 30000 });
+    }
+    await session.setWorkMode("logic");
+  }
+}, 240000);
+test("the option labels and help follow the app's language", async () => {
+  const { app } = await fixture({ storage: { "pxstudio.language.v1": "zh-CN" } });
+  await app.waitFor("Unsaved: no", { timeout: 150000 });
+  const status = await (await App.session()).capture();
+  await app.waitUntil(() => app.accessibility("label:立即采集")?.disabled === false, { timeout: 20000 });
+  await app.press("label:立即采集");
+  await app.waitFor("Unsaved: yes", { timeout: 10000 });
+  await app.waitUntil(() => status().haveData && status().state === "stopped", { timeout: 30000 });
+  await app.waitUntil(() => app.accessibility("label:导出数据…")?.disabled === false, { timeout: 5000 });
+  const ascii = (await App.exportFormats()).find((f) => f.id === "ascii")!;
+  await app.press("label:导出数据…");
+  await app.waitFor("label:导出格式");
+  await app.press("label:导出格式");
+  await app.press(`role:option[${ascii.description} (${ascii.extensions.join(", ")})]`);
+  await app.waitFor("label:宽度");
+  await app.waitFor("label:字符集");
+  await app.waitFor("每行的采样点数");
+  await app.waitFor("表示 0/1 位（以及下降沿/上升沿）的字符");
+}, 240000);
 test("cursors give the range, and two at one sample are an error", async () => {
   const { app } = await fixture();
   const session = await capture(app);
