@@ -53,6 +53,8 @@ target_link_libraries(pxcore PUBLIC
     sigrokdecode
     common)
 
+# Opt-in generator of the golden test data from the Qt based code (P7); see test/golden/gen.
+option(PXCORE_GOLDEN_GEN "Build the golden data generator (needs Qt6::Core)" OFF)
 if(PXCORE_BUILD_TESTS AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/test/CMakeLists.txt)
     add_subdirectory(test)
 endif()

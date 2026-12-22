@@ -54,7 +54,34 @@ add_test(NAME pxcore_session
     COMMAND pxcore_session_test ${PROJECT_SOURCE_DIR}/resources ${PXCORE_OUTPUT_DIR})
 set_tests_properties(pxcore_session PROPERTIES TIMEOUT 120)
 
+# Golden data of the base (Qt) build: JSON, string and time formatting, and the files the
+# session writes. See golden/gen for how it was produced.
+target_sources(pxcore_unit_tests PRIVATE
+    test_strutil.cpp
+    test_json_golden.cpp
+    test_timeutil.cpp
+    test_paths.cpp
+)
+target_compile_definitions(pxcore_unit_tests PRIVATE
+    PXCORE_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/golden")
+add_executable(pxcore_file_compat_test test_file_compat.cpp)
+target_link_libraries(pxcore_file_compat_test PRIVATE pxcore)
+target_compile_definitions(pxcore_file_compat_test PRIVATE
+    PXCORE_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/golden")
+add_dependencies(pxcore_file_compat_test c_decoders)
+set_target_properties(pxcore_file_compat_test PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/tests
+    BUILD_RPATH ${PXCORE_OUTPUT_DIR})
+foreach(mode save load)
+    add_test(NAME pxcore_file_compat_${mode}
+        COMMAND pxcore_file_compat_test ${PROJECT_SOURCE_DIR}/resources ${PXCORE_OUTPUT_DIR} ${mode})
+    set_tests_properties(pxcore_file_compat_${mode} PROPERTIES TIMEOUT 120)
+endforeach()
 # pxcore must not pull in Qt GUI modules or libpython.
 add_test(NAME pxcore_qt_core_only
     COMMAND ${CMAKE_COMMAND} -DBINARIES=$<TARGET_FILE:pxcore_unit_tests>$<SEMICOLON>$<TARGET_FILE:pxcore_session_test>
         -P ${CMAKE_CURRENT_SOURCE_DIR}/check_qt_core_only.cmake)
+# The golden data generator: Qt based, opt-in, removed with Qt.
+if(PXCORE_GOLDEN_GEN)
+    add_subdirectory(golden/gen)
+endif()
