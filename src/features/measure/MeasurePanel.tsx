@@ -2,7 +2,7 @@
 // neighbours, jump, remove, clear) and the pulse at the measure point as
 // numbers with units. Cursors and the measure point are the session's;
 // this panel only calls its methods.
-import { signal, Text, View } from "nsh";
+import { resource, signal, Text, untracked, View } from "nsh";
 import { t } from "../../i18n";
 import { act } from "../../store/act";
 import type { Core } from "../../store/core";
@@ -18,8 +18,8 @@ import {
   ScrollArea,
   Select,
 } from "../../ui";
-import { activeCursor, addAtCentre, jumpTo } from "./cursors";
-import { cursorDeltas, deltaSamplesText, deltaText, formatAt, parseTime, pulseRows } from "./format";
+import { activeCursor, addAtCentre, cursorRegion, jumpTo } from "./cursors";
+import { cursorDeltas, deltaSamplesText, deltaText, edgeRows, formatAt, none, parseTime, pulseRows } from "./format";
 import { createMeasureState, hasTrigger, setTimeOrigin, timeOriginOf, type TimeOrigin } from "./state";
 /** A cursor's time as a field: typing a time and pressing Enter moves the cursor; leaving the field puts the time back. */
 function CursorTime(props: { core: Core; cursorKey: number; sample: number; rate: number; origin: number; label: string }) {
@@ -62,6 +62,25 @@ export function MeasurePanel(props: { core: Core }) {
     return list.find((t) => String(t.index) === chosen())?.index ?? list[0]?.index ?? null;
   };
   const nameOf = (index: number) => core.traces().find((t) => t.index === index)?.name ?? t("measure.channel", { index });
+  // The Edges card: its own channel, counted between the cursor pair the region helper picks.
+  const edgeChosen = signal<string | null>(null);
+  const edgeChannel = () => {
+    const list = channels();
+    return list.find((t) => String(t.index) === edgeChosen())?.index ?? list[0]?.index ?? null;
+  };
+  const region = () => cursorRegion(core);
+  // Counted again when the channel, the cursors or the capture change; not while a capture runs.
+  const edgeKey = () => {
+    const r = region();
+    const ch = edgeChannel();
+    const c = core.capture();
+    return r && ch !== null && core.session() && c?.state === "stopped" ? `${ch}:${r.start}:${r.end}:${c.samples}` : null;
+  };
+  const edges = resource(edgeKey, () => {
+    const r = region();
+    const ch = edgeChannel();
+    return r && ch !== null ? untracked(() => core.session())?.countEdges(ch, r.start, r.end).catch(() => null) ?? null : null;
+  });
   const deltas = () => cursorDeltas(state.cursors(), state.rate());
   const hasData = () => (core.capture()?.samples ?? 0) > 0;
   return (
@@ -208,6 +227,47 @@ export function MeasurePanel(props: { core: Core }) {
                       <View class="h-7 flex-row items-center" testID={`measure:${r().kind}`}>
                         <Text class="flex-1 text-sm text-muted-foreground">{r().label}</Text>
                         <Text class="text-sm tabular-nums">{r().text}</Text>
+                      </View>
+                    )}
+                  </Each>
+                </CardContent>
+              </Card>
+            )}
+          </If>
+        </View>
+        <View class="gap-2">
+          <Text class="h-7 text-sm font-medium">{t("measure.edges")}</Text>
+          <Select
+            accessibilityLabel={t("measure.edgesChannel")}
+            testID="measure:edges-channel"
+            class="w-full"
+            placeholder={t("measure.noLogicChannel")}
+            items={channels().map((t) => ({ value: String(t.index), title: t.name }))}
+            value={edgeChannel() === null ? null : String(edgeChannel())}
+            disabled={channels().length === 0}
+            onValueChange={({ value }) => edgeChosen.set(value)}
+          />
+          <If
+            when={region()}
+            else={<Text class="text-xs text-muted-foreground">{t("measure.edgesHelp")}</Text>}
+          >
+            {(r) => (
+              <Card testID="measure:edges-card" accessibilityLabel={t("measure.edgesCount")}>
+                <CardHeader>
+                  <CardTitle title={edgeChannel() === null ? none : nameOf(edgeChannel()!)} />
+                  <CardDescription
+                    description={t("measure.edgesBetween", {
+                      from: formatAt(r().start, state.rate(), state.origin()),
+                      to: formatAt(r().end, state.rate(), state.origin()),
+                    })}
+                  />
+                </CardHeader>
+                <CardContent>
+                  <Each of={edgeRows(edges() ?? null)} key={(row) => row.kind}>
+                    {(row) => (
+                      <View class="h-7 flex-row items-center" testID={`measure:edges-${row().kind}`}>
+                        <Text class="flex-1 text-sm text-muted-foreground">{row().label}</Text>
+                        <Text class="text-sm tabular-nums">{row().text}</Text>
                       </View>
                     )}
                   </Each>

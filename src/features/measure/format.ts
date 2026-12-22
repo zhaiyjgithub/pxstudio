@@ -66,6 +66,17 @@ export function pulseRows(ms: readonly Measurement[]): { kind: MeasurementKind; 
     return { kind, label: measurementLabel[kind]!, text: m ? formatMeasurement(m) : none };
   });
 }
+/** The edge counts the Edges card shows: rising, falling and their total; "—" when not counted. */
+export function edgeRows(
+  e: { valid: boolean; rising: number; falling: number; total: number } | null,
+): { kind: "rising" | "falling" | "total"; label: string; text: string }[] {
+  const text = (n: number) => (e && e.valid ? String(n) : none);
+  return [
+    { kind: "rising", label: t("measure.edgesRising"), text: text(e?.rising ?? 0) },
+    { kind: "falling", label: t("measure.edgesFalling"), text: text(e?.falling ?? 0) },
+    { kind: "total", label: t("measure.edgesTotal"), text: text(e?.total ?? 0) },
+  ];
+}
 export interface CursorDelta {
   /** The earlier cursor's key and its label number. */
   from: number;

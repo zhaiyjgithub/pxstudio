@@ -55,6 +55,7 @@ struct MathStateRaw;
 struct FunctionStateRaw;
 struct ViewRaw;
 struct MeasurementRaw;
+struct EdgeCountRaw;
 struct DecoderDescRaw;
 struct KeyValue;
 struct ChannelBinding;
@@ -155,6 +156,7 @@ void clear_cursors();
 void set_measure_point(int32_t channel, uint64_t sample);
 void clear_measure_point();
 rust::Vec<MeasurementRaw> measurements();
+EdgeCountRaw count_edges(int32_t channel, uint64_t start, uint64_t end);
 
 // ---- decoders ----
 rust::Vec<DecoderDescRaw> available_decoders();

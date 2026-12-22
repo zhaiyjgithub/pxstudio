@@ -43,3 +43,42 @@ without a transition.
   (switching to Trigger) is covered by the pure formatting tests and the renderer pixel test; the
   Measure test exercises the switch when the capture has a trigger. A hardware capture with a
   trigger is needed to see it end to end.
+
+## Edges card (item 2, parity row 59)
+
+### Motion inventory
+
+None. The card's numbers change with the cursors and are not animated (tabular numerals).
+
+### Behaviour
+
+- The Measure panel has an Edges section: a logic-channel Select (its own, apart from the pulse
+  channel) and a card with rising, falling and total edge counts between the cursor pair
+  `cursorRegion` picks (the active cursor and the next one; the previous one for the last).
+- Counted by `Session.countEdges(channel, start, end)`, which calls `pv::model::count_edges`
+  (PXTOOL `LogicSignal::edges`, `get_nxt_edge` loop). Either order of the two samples gives the same
+  result. An edge is counted at the sample where the new level starts, after the earlier sample and up
+  to the later one. `valid` is false when the range goes past the last sample or the channel has no
+  data; the card shows "—".
+- Counted again when the channel, either cursor or the capture changes. Not counted while a capture
+  runs (the core refuses; the card shows "—").
+- The card's description gives the two times with the chosen time origin.
+
+### PXTOOL UI | Redesign | Reason
+
+| PXTOOL UI | Redesign | Reason |
+| --- | --- | --- |
+| Edge rows with two cursor buttons each, a channel combo and a `r/f/total` text (`measuredock.cpp`) | One Edges card on the active cursor pair with labelled Rising, Falling and Total rows | No cursor-picking popups: the pair is the one the waveform already highlights; labels replace the slash-separated text |
+
+### Parity
+
+| Row | State |
+| --- | --- |
+| 59 Edges between cursors on a channel | Done on logic captures. One card for the active pair; PXTOOL's several rows (up to its limit) are not kept |
+
+### Open points
+
+- Several edge rows at once (PXTOOL allows a list) is not built; the card follows the active pair.
+- Tests: `ext/pxstudio-core/tests/edges.rs` checks counts against the pattern search's rising and
+  falling hits; the ctest `pxcore_session` compares `count_edges` with a raw sample scan. No
+  hardware needed.

@@ -78,6 +78,7 @@
 #include "pv/model/spectrumtrace.h"
 #include "pv/model/signal.h"
 #include "pv/model/viewstate.h"
+#include "pv/model/measure.h"
 
 namespace pxbridge {
 
@@ -2153,6 +2154,24 @@ rust::Vec<MeasurementRaw> measurements()
     return out;
 }
 
+/* The edges of logic channel `channel` between two samples, in either order
+ * (PXTOOL's LogicSignal::edges, the Measure dock's edge rows). An edge is
+ * counted at the sample where the new level starts, after the earlier
+ * sample and up to the later one. */
+EdgeCountRaw count_edges(int32_t channel, uint64_t start, uint64_t end)
+{
+    require_idle();
+    pv::model::Signal *s = find_signal(channel);
+    if (!s || s->signal_type() != SR_CHANNEL_LOGIC)
+        fail(ErrorCode::ChannelNotFound, "no enabled logic channel has the index " + std::to_string(channel));
+    pv::data::LogicSnapshot *logic = core().session->get_view_logic_snapshot();
+    const pv::model::EdgeCount c = pv::model::count_edges(logic, channel, start, end);
+    EdgeCountRaw r;
+    r.valid = c.valid;
+    r.rising = c.rising;
+    r.falling = c.falling;
+    return r;
+}
 // ===========================================================================
 // Decoders
 // ===========================================================================

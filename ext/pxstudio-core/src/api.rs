@@ -322,6 +322,10 @@ pub async fn measurements() -> Result<Vec<Measurement>, PxError> {
     core::call(|| ffi::measurements().into_iter().map(Into::into).collect()).await
 }
 
+/// Rising and falling edges of logic channel `channel` between two samples (either order).
+pub async fn count_edges(channel: i32, start: u64, end: u64) -> Result<EdgeCount, PxError> {
+    core::try_call(move || cxx(ffi::count_edges(channel, start, end)).map(Into::into)).await
+}
 // ---- decoders ----
 
 pub async fn available_decoders() -> Result<Vec<DecoderInfo>, PxError> {

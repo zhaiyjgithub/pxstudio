@@ -1077,6 +1077,21 @@ impl From<ffi::MeasurementRaw> for Measurement {
     }
 }
 
+/// The edges of a logic channel between two samples.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct EdgeCount {
+    /// Whether the channel has data for the whole range; the counts are 0 when not.
+    pub valid: bool,
+    pub rising: f64,
+    pub falling: f64,
+    /// `rising + falling`.
+    pub total: f64,
+}
+impl From<ffi::EdgeCountRaw> for EdgeCount {
+    fn from(e: ffi::EdgeCountRaw) -> Self {
+        Self { valid: e.valid, rising: e.rising as f64, falling: e.falling as f64, total: (e.rising + e.falling) as f64 }
+    }
+}
 /// A decoder's input channel.
 #[derive(Debug, Clone, Default, PartialEq, JsObject)]
 pub struct DecoderChannel {

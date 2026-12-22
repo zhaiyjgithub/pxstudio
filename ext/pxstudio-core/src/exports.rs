@@ -782,6 +782,13 @@ impl Session {
         Ok(api::measurements().await?)
     }
 
+    /// The rising and falling edges of logic channel `channel` between two
+    /// samples, in either order (the Measure panel's Edges). `valid` is false
+    /// when the channel has no data up to the later sample.
+    pub async fn count_edges(this: Instance<Self>, channel: i32, start: f64, end: f64) -> Result<crate::model::EdgeCount, JsError> {
+        let _ = this;
+        Ok(api::count_edges(channel, sample_arg(start, "start")?, sample_arg(end, "end")?).await?)
+    }
     // ---- decoders ----
 
     /// Adds a decoder; its instance id. It decodes the current data and

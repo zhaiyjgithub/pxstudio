@@ -335,6 +335,12 @@ pub mod ffi {
     }
 
     #[derive(Debug, Clone)]
+    struct EdgeCountRaw {
+        valid: bool,
+        rising: u64,
+        falling: u64,
+    }
+    #[derive(Debug, Clone)]
     struct MeasurementRaw {
         kind: i32,
         value: f64,
@@ -817,6 +823,7 @@ pub mod ffi {
         fn set_measure_point(channel: i32, sample: u64) -> Result<()>;
         fn clear_measure_point();
         fn measurements() -> Vec<MeasurementRaw>;
+        fn count_edges(channel: i32, start: u64, end: u64) -> Result<EdgeCountRaw>;
 
         // ---- decoders ----
         fn available_decoders() -> Vec<DecoderDescRaw>;
