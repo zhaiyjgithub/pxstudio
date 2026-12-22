@@ -20,6 +20,7 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301 USA
  */
 
+#include <string>
 #include "signal.h"
 
 #include <glib.h>
@@ -28,7 +29,7 @@ namespace pv {
 namespace model {
 
 Signal::Signal(SigSession *s, sr_channel *probe)
-    : Trace(QString::fromUtf8(probe->name), probe->index, probe->type), _probe(probe), session(s)
+    : Trace(std::string(probe->name), probe->index, probe->type), _probe(probe), session(s)
 {
 }
 
@@ -42,11 +43,11 @@ bool Signal::enabled()
     return _probe->enabled;
 }
 
-void Signal::set_name(QString name)
+void Signal::set_name(std::string name)
 {
     Trace::set_name(name);
     g_free(_probe->name);
-    _probe->name = g_strdup(name.toUtf8().data());
+    _probe->name = g_strdup(name.c_str());
 }
 
 } // namespace model

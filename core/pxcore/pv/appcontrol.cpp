@@ -23,7 +23,6 @@
 
 #include <libsigrok.h>
 #include <libsigrokdecode.h>
-#include <QDir>
 #include <QCoreApplication>
 #include <string>
 #include <assert.h>
@@ -69,7 +68,7 @@ bool AppControl::Init()
 {  
     pv::encoding::init();
 
-    QString qs;
+    std::string qs;
     std::string cs;
 
     qs = GetAppDataDir();
@@ -97,8 +96,8 @@ bool AppControl::Init()
 
     // Decoder search path; C decoder plugins live in its c_decoders/ subdirectory.
     char path[256] = {0};
-    QString dir = GetDecodeScriptDir();   
-    strcpy(path, dir.toUtf8().data());
+    std::string dir = GetDecodeScriptDir();   
+    strcpy(path, dir.c_str());
 
     // Initialise libsigrokdecode
     if (srd_init(path) != SRD_OK)

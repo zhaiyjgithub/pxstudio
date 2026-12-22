@@ -22,6 +22,7 @@
 #ifndef DSVIEW_PV_DATA_DECODE_ROW_H
 #define DSVIEW_PV_DATA_DECODE_ROW_H
 
+#include <string>
 #include <vector>
 
 #include "annotation.h"
@@ -57,9 +58,9 @@ public:
 		return _row;
 	}
 
-    QString title() const;
+    std::string title() const;
 
-	QString title_id() const;
+	std::string title_id() const;
 
     bool operator<(const Row &other)const;
 

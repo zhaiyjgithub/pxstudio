@@ -10,14 +10,21 @@
  * (at your option) any later version.
  */
 
+#include <string>
+#include "../pv/util/strutil.h"
+#include "../pv/util/paths.h"
+#include "../pv/util/value.h"
+#include "../pv/util/tempdir.h"
+#include <vector>
+#include <cstdint>
 #include <boost/test/unit_test.hpp>
 
 #include <cstring>
 #include <initializer_list>
 
-#include <QByteArray>
-#include <QDir>
-#include <QTemporaryFile>
+
+
+
 #include <glib.h>
 
 extern "C" {
@@ -32,7 +39,7 @@ struct sr_dev_inst *make_test_sdi_with_samplerate(uint64_t samplerate);
 
 namespace {
 
-QByteArray export_logic_fixture(const char *format,
+std::string export_logic_fixture(const char *format,
                                 std::initializer_list<unsigned char> samples,
                                 const sr_dev_inst *sdi = make_test_sdi())
 {
@@ -53,14 +60,14 @@ QByteArray export_logic_fixture(const char *format,
     GString *chunk = nullptr;
     BOOST_REQUIRE_EQUAL(sr_output_send(output, &header_packet, &chunk), SR_OK);
 
-    QByteArray exported;
+    std::string exported;
     if (chunk) {
-        exported.append(chunk->str, static_cast<qsizetype>(chunk->len));
+        exported.append(chunk->str, static_cast<size_t>(chunk->len));
         g_string_free(chunk, TRUE);
     }
 
-    QByteArray source(reinterpret_cast<const char *>(samples.begin()),
-                      static_cast<qsizetype>(samples.size()));
+    std::string source(reinterpret_cast<const char *>(samples.begin()),
+                      static_cast<size_t>(samples.size()));
     sr_datafeed_logic logic{};
     logic.data = reinterpret_cast<uint8_t *>(source.data());
     logic.length = static_cast<uint64_t>(source.size());
@@ -75,7 +82,7 @@ QByteArray export_logic_fixture(const char *format,
     BOOST_REQUIRE_EQUAL(sr_output_send(output, &packet, &chunk), SR_OK);
 
     if (chunk) {
-        exported.append(chunk->str, static_cast<qsizetype>(chunk->len));
+        exported.append(chunk->str, static_cast<size_t>(chunk->len));
         g_string_free(chunk, TRUE);
     }
 
@@ -84,7 +91,7 @@ QByteArray export_logic_fixture(const char *format,
     end_packet.status = SR_PKT_OK;
     BOOST_REQUIRE_EQUAL(sr_output_send(output, &end_packet, &chunk), SR_OK);
     if (chunk) {
-        exported.append(chunk->str, static_cast<qsizetype>(chunk->len));
+        exported.append(chunk->str, static_cast<size_t>(chunk->len));
         g_string_free(chunk, TRUE);
     }
 
@@ -92,15 +99,15 @@ QByteArray export_logic_fixture(const char *format,
     return exported;
 }
 
-QByteArray send_output_packet(const sr_output *output,
+std::string send_output_packet(const sr_output *output,
                               const sr_datafeed_packet &packet)
 {
     GString *chunk = nullptr;
     BOOST_REQUIRE_EQUAL(sr_output_send(output, &packet, &chunk), SR_OK);
 
-    QByteArray exported;
+    std::string exported;
     if (chunk) {
-        exported.append(chunk->str, static_cast<qsizetype>(chunk->len));
+        exported.append(chunk->str, static_cast<size_t>(chunk->len));
         g_string_free(chunk, TRUE);
     }
 
@@ -126,7 +133,7 @@ void send_samplerate_meta(const sr_output *output, uint64_t samplerate)
     g_variant_unref(config.data);
 }
 
-QByteArray export_analog_fixture(const char *format)
+std::string export_analog_fixture(const char *format)
 {
     sr_channel channel0{};
     channel0.index = 0;
@@ -161,7 +168,7 @@ QByteArray export_analog_fixture(const char *format)
     const sr_output *output = sr_output_new(module, nullptr, &sdi);
     BOOST_REQUIRE(output != nullptr);
 
-    QByteArray exported;
+    std::string exported;
     sr_datafeed_packet packet{};
     packet.status = SR_PKT_OK;
 
@@ -193,33 +200,33 @@ QByteArray export_analog_fixture(const char *format)
     return exported;
 }
 
-quint16 read_le16(const QByteArray &bytes, int offset)
+uint16_t read_le16(const std::string &bytes, int offset)
 {
     BOOST_REQUIRE_GE(bytes.size(), offset + 2);
-    return static_cast<quint16>(
+    return static_cast<uint16_t>(
         static_cast<unsigned char>(bytes.at(offset)) |
         (static_cast<unsigned char>(bytes.at(offset + 1)) << 8));
 }
 
-quint32 read_le32(const QByteArray &bytes, int offset)
+uint32_t read_le32(const std::string &bytes, int offset)
 {
     BOOST_REQUIRE_GE(bytes.size(), offset + 4);
-    return static_cast<quint32>(
+    return static_cast<uint32_t>(
         static_cast<unsigned char>(bytes.at(offset)) |
         (static_cast<unsigned char>(bytes.at(offset + 1)) << 8) |
         (static_cast<unsigned char>(bytes.at(offset + 2)) << 16) |
         (static_cast<unsigned char>(bytes.at(offset + 3)) << 24));
 }
 
-float read_le_float(const QByteArray &bytes, int offset)
+float read_le_float(const std::string &bytes, int offset)
 {
-    const quint32 bits = read_le32(bytes, offset);
+    const uint32_t bits = read_le32(bytes, offset);
     float value = 0.0F;
     std::memcpy(&value, &bits, sizeof(value));
     return value;
 }
 
-void verify_wav_fixture(const QByteArray &wav)
+void verify_wav_fixture(const std::string &wav)
 {
     const int headerSize = 46;
     const int channelCount = 2;
@@ -227,10 +234,10 @@ void verify_wav_fixture(const QByteArray &wav)
     const int samplesPerChannel = 12;
 
     BOOST_REQUIRE_GE(wav.size(), headerSize);
-    BOOST_CHECK(wav.startsWith("RIFF"));
+    BOOST_CHECK(pv::util::starts_with(wav, "RIFF"));
     BOOST_CHECK_EQUAL(read_le32(wav, 4), 0xffffffffU);
-    BOOST_CHECK_EQUAL(wav.mid(8, 4).toStdString(), "WAVE");
-    BOOST_CHECK_EQUAL(wav.mid(12, 4).toStdString(), "fmt ");
+    BOOST_CHECK_EQUAL(wav.substr(8, 4), "WAVE");
+    BOOST_CHECK_EQUAL(wav.substr(12, 4), "fmt ");
     BOOST_CHECK_EQUAL(read_le32(wav, 16), 0x12U);
     BOOST_CHECK_EQUAL(read_le16(wav, 20), 0x0003U);
     BOOST_CHECK_EQUAL(read_le16(wav, 22), channelCount);
@@ -239,7 +246,7 @@ void verify_wav_fixture(const QByteArray &wav)
     BOOST_CHECK_EQUAL(read_le16(wav, 32), channelCount * 4);
     BOOST_CHECK_EQUAL(read_le16(wav, 34), 32);
     BOOST_CHECK_EQUAL(read_le16(wav, 36), 0);
-    BOOST_CHECK_EQUAL(wav.mid(38, 4).toStdString(), "data");
+    BOOST_CHECK_EQUAL(wav.substr(38, 4), "data");
     BOOST_CHECK_EQUAL(read_le32(wav, 42), 0xffffffffU);
     BOOST_REQUIRE_EQUAL(wav.size(),
                         headerSize + samplesPerChannel * channelCount * 4);
@@ -259,7 +266,7 @@ BOOST_AUTO_TEST_SUITE(io_migration_output_fixtures)
 
 BOOST_AUTO_TEST_CASE(binary_output_preserves_nul_bytes)
 {
-    const QByteArray bytes = export_logic_fixture(
+    const std::string bytes = export_logic_fixture(
         "binary", {0x00, 0x7f, 0x80, 0xff});
     BOOST_REQUIRE_EQUAL(bytes.size(), 4);
     BOOST_CHECK_EQUAL(static_cast<unsigned char>(bytes.at(0)), 0x00);
@@ -268,14 +275,14 @@ BOOST_AUTO_TEST_CASE(binary_output_preserves_nul_bytes)
 
 BOOST_AUTO_TEST_CASE(chronovu_output_writes_fixed_size_la8_container)
 {
-    const QByteArray source("\x00\x7f\x80\xff", 4);
-    const QByteArray exported = export_logic_fixture(
+    const std::string source("\x00\x7f\x80\xff", 4);
+    const std::string exported = export_logic_fixture(
         "chronovu-la8", {0x00, 0x7f, 0x80, 0xff},
         make_test_sdi_with_samplerate(50000000));
 
     const int data_size = 8 * 1024 * 1024;
     BOOST_REQUIRE_EQUAL(exported.size(), data_size + 5);
-    BOOST_CHECK(exported.startsWith(source));
+    BOOST_CHECK(pv::util::starts_with(exported, source));
     BOOST_CHECK_EQUAL(static_cast<unsigned char>(exported.at(source.size())), 0x00);
     BOOST_CHECK_EQUAL(static_cast<unsigned char>(exported.at(data_size)), 0x01);
     BOOST_CHECK_EQUAL(read_le32(exported, data_size + 1), 0U);
@@ -285,19 +292,19 @@ BOOST_AUTO_TEST_CASE(exports_logic_formats)
 {
     struct LogicOutputExpectation {
         const char *id;
-        QByteArray prefix;
-        QString suffix;
+        std::string prefix;
+        std::string suffix;
     };
 
     const LogicOutputExpectation expectations[] = {
-        {"ascii", QByteArray(""), "txt"},
-        {"binary", QByteArray("\x00\x01\x03", 3), ""},
-        {"bits", QByteArray(""), "txt"},
-        {"chronovu-la8", QByteArray(), "kdt"},
-        {"hex", QByteArray(""), "txt"},
-        {"ols", QByteArray(), "ols"},
-        {"vcd", QByteArray("$date"), "vcd"},
-        {"wavedrom", QByteArray("{"), "wavedrom"},
+        {"ascii", std::string(""), "txt"},
+        {"binary", std::string("\x00\x01\x03", 3), ""},
+        {"bits", std::string(""), "txt"},
+        {"chronovu-la8", std::string(), "kdt"},
+        {"hex", std::string(""), "txt"},
+        {"ols", std::string(), "ols"},
+        {"vcd", std::string("$date"), "vcd"},
+        {"wavedrom", std::string("{"), "wavedrom"},
     };
 
     for (const LogicOutputExpectation &expectation : expectations) {
@@ -307,36 +314,37 @@ BOOST_AUTO_TEST_CASE(exports_logic_formats)
             "Missing output module: " << expectation.id);
 
         const char *const *extensions = sr_output_extensions_get(module);
-        if (expectation.suffix.isEmpty()) {
+        if (expectation.suffix.empty()) {
             BOOST_CHECK(extensions == nullptr);
         } else {
             BOOST_REQUIRE(extensions != nullptr);
             BOOST_REQUIRE(extensions[0] != nullptr);
-            BOOST_CHECK_EQUAL(QString::fromUtf8(extensions[0]).toStdString(),
-                              expectation.suffix.toStdString());
+            BOOST_CHECK_EQUAL(std::string(extensions[0]),
+                              expectation.suffix);
         }
 
-        const QByteArray exported = export_logic_fixture(
+        const std::string exported = export_logic_fixture(
             expectation.id, {0x00, 0x01, 0x03});
-        QString file_template = QDir::tempPath() + "/dsview-output-XXXXXX";
-        if (!expectation.suffix.isEmpty())
-            file_template += "." + expectation.suffix;
-        QTemporaryFile file(file_template);
-        BOOST_REQUIRE(file.open());
-        BOOST_REQUIRE_EQUAL(file.write(exported), exported.size());
-        file.flush();
-        BOOST_CHECK(file.exists());
-        if (!expectation.suffix.isEmpty())
-            BOOST_CHECK(file.fileName().endsWith("." + expectation.suffix));
+                pv::util::TempDir directory("pxcore-output-fixtures");
+        BOOST_REQUIRE(directory.is_valid());
+        std::string file_name = "dsview-output";
+        if (!expectation.suffix.empty())
+            file_name += "." + expectation.suffix;
+        const std::string file_path = directory.file_path(file_name);
+        BOOST_REQUIRE(pv::util::write_file(file_path, exported));
+        BOOST_CHECK(pv::util::file_exists(file_path));
+        BOOST_CHECK_EQUAL(pv::util::file_size(file_path), exported.size());
+        if (!expectation.suffix.empty())
+            BOOST_CHECK(pv::util::ends_with(file_path, "." + expectation.suffix));
 
-        if (!expectation.prefix.isEmpty())
-            BOOST_CHECK(exported.startsWith(expectation.prefix));
+        if (!expectation.prefix.empty())
+            BOOST_CHECK(pv::util::starts_with(exported, expectation.prefix));
     }
 }
 
 BOOST_AUTO_TEST_CASE(null_output_writes_no_payload)
 {
-    BOOST_CHECK(export_logic_fixture("null", {0x00, 0x01}).isEmpty());
+    BOOST_CHECK(export_logic_fixture("null", {0x00, 0x01}).empty());
 }
 
 BOOST_AUTO_TEST_CASE(vcd_output_writes_final_timestamp_on_end)
@@ -364,9 +372,9 @@ BOOST_AUTO_TEST_CASE(vcd_output_writes_final_timestamp_on_end)
     sr_datafeed_packet end_packet{};
     end_packet.type = SR_DF_END;
     end_packet.status = SR_PKT_OK;
-    const QByteArray end = send_output_packet(output, end_packet);
+    const std::string end = send_output_packet(output, end_packet);
 
-    BOOST_CHECK_EQUAL(end.toStdString(), "#1\n");
+    BOOST_CHECK_EQUAL(end, "#1\n");
     BOOST_CHECK_EQUAL(sr_output_free(output), SR_OK);
 }
 
@@ -378,7 +386,7 @@ BOOST_AUTO_TEST_CASE(csv_selected_range_uses_requested_start_sample_index)
     const sr_option **definitions = sr_output_options_get(module);
     pv::data::IoOptions options(definitions);
     options.set("type",
-        QVariant::fromValue(static_cast<qint16>(SR_CHANNEL_LOGIC)));
+        pv::util::Value(static_cast<int16_t>(SR_CHANNEL_LOGIC)));
     GHashTable *values = options.toGHashTable();
     sr_output_options_free(definitions);
 
@@ -399,9 +407,9 @@ BOOST_AUTO_TEST_CASE(csv_selected_range_uses_requested_start_sample_index)
     packet.type = SR_DF_LOGIC;
     packet.status = SR_PKT_OK;
     packet.payload = &logic;
-    const QByteArray csv = send_output_packet(output, packet);
+    const std::string csv = send_output_packet(output, packet);
 
-    BOOST_CHECK(csv.contains("5e-06,1\n"));
+    BOOST_CHECK(pv::util::contains(csv, "5e-06,1\n"));
     BOOST_CHECK_EQUAL(sr_output_free(output), SR_OK);
 }
 
@@ -425,7 +433,7 @@ BOOST_AUTO_TEST_CASE(srzip_output_accepts_io_options_filename)
 
     const sr_option **definitions = sr_output_options_get(module);
     pv::data::IoOptions options(definitions);
-    options.set("filename", QStringLiteral("/tmp/dsview-output-fixture.sr"));
+    options.set("filename", std::string("/tmp/dsview-output-fixture.sr"));
     GHashTable *values = options.toGHashTable();
     sr_output_options_free(definitions);
 
@@ -461,22 +469,20 @@ BOOST_AUTO_TEST_CASE(analog_outputs_accept_standard_packets)
     sr_output_options_free(analog_options);
     sr_output_options_free(wav_options);
 
-    const QByteArray analog = export_analog_fixture("analog");
-    const QByteArray wav = export_analog_fixture("wav");
-    BOOST_CHECK(analog.startsWith("FRAME-BEGIN"));
-    BOOST_CHECK(analog.contains("META samplerate: 48000"));
+    const std::string analog = export_analog_fixture("analog");
+    const std::string wav = export_analog_fixture("wav");
+    BOOST_CHECK(pv::util::starts_with(analog, "FRAME-BEGIN"));
+    BOOST_CHECK(pv::util::contains(analog, "META samplerate: 48000"));
     verify_wav_fixture(wav);
 
-    QTemporaryFile analog_file(
-        QDir::tempPath() + "/dsview-analog-output-XXXXXX");
-    QTemporaryFile wav_file(
-        QDir::tempPath() + "/dsview-analog-output-XXXXXX.wav");
-    BOOST_REQUIRE(analog_file.open());
-    BOOST_REQUIRE(wav_file.open());
-    BOOST_REQUIRE_EQUAL(analog_file.write(analog), analog.size());
-    BOOST_REQUIRE_EQUAL(wav_file.write(wav), wav.size());
-    BOOST_CHECK(!analog_file.fileName().endsWith(".analog"));
-    BOOST_CHECK(wav_file.fileName().endsWith(".wav"));
+        pv::util::TempDir directory("pxcore-analog-output");
+    BOOST_REQUIRE(directory.is_valid());
+    const std::string analog_file = directory.file_path("dsview-analog-output");
+    const std::string wav_file = directory.file_path("dsview-analog-output.wav");
+    BOOST_REQUIRE(pv::util::write_file(analog_file, analog));
+    BOOST_REQUIRE(pv::util::write_file(wav_file, wav));
+    BOOST_CHECK(!pv::util::ends_with(analog_file, ".analog"));
+    BOOST_CHECK(pv::util::ends_with(wav_file, ".wav"));
 }
 
 BOOST_AUTO_TEST_CASE(wav_output_recreates_options_after_cleanup)
@@ -497,7 +503,7 @@ BOOST_AUTO_TEST_CASE(wav_output_recreates_options_after_cleanup)
     BOOST_CHECK_CLOSE(g_variant_get_double(options[0]->def), 1.0, 0.001);
     sr_output_options_free(options);
 
-    const QByteArray wav = export_analog_fixture("wav");
+    const std::string wav = export_analog_fixture("wav");
     verify_wav_fixture(wav);
 }
 

@@ -20,6 +20,8 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301 USA
  */
 
+#include <string>
+#include "../../util/strutil.h"
 #include <libsigrokdecode.h>
 
 #include <vector>
@@ -80,7 +82,7 @@ Annotation::Annotation(const srd_proto_data *const pdata, DecoderStatus *status)
         char **annotations = pda->ann_text;
     	while(annotations && *annotations) {
 			if ((*annotations)[0] != '\n'){
-				resItem->src_lines.push_back(QString::fromUtf8(*annotations));
+				resItem->src_lines.push_back(std::string(*annotations));
 			}
 			annotations++;  
 		}
@@ -114,7 +116,7 @@ Annotation::~Annotation()
 {     
 }
   
-const std::vector<QString>& Annotation::annotations() const
+const std::vector<std::string>& Annotation::annotations() const
 {  
 	 AnnotationSourceItem *pobj = _status->m_resTable.GetItem(_resIndex);	 
 	 assert(pobj);
@@ -141,13 +143,13 @@ const std::vector<QString>& Annotation::annotations() const
 			 char  *text_format_buf = NULL;
 
 			 //have custom string
-			 for (QString &rd_src : resItem.src_lines)
+			 for (std::string &rd_src : resItem.src_lines)
 			 {			
-				 QString src = rd_src.replace("{$}", "%s");
+				 rd_src = pv::util::replace_all(rd_src, "{$}", "%s");
+				 std::string src = rd_src;
 
 				 const char *num_str = _status->m_resTable.format_numberic(resItem.str_number_hex, resItem.cur_display_format);
-				 QByteArray byteArray = src.toUtf8();
-				 const char *src_str = byteArray.data();
+				 const char *src_str = src.c_str();
 				
 				 int textlen = strlen(src_str) + strlen(num_str);
 				 assert(textlen > 0);
@@ -163,7 +165,7 @@ const std::vector<QString>& Annotation::annotations() const
 				 }
 				 
 				 sprintf(text_format_buf, src_str, num_str);
-				 resItem.cvt_lines.push_back(QString(text_format_buf));
+				 resItem.cvt_lines.push_back(std::string(text_format_buf));
 			 }
 
 			 if (text_format_buf)
@@ -172,7 +174,7 @@ const std::vector<QString>& Annotation::annotations() const
 		 else{
 			 //have only numberic value
 			 const char *num_str = _status->m_resTable.format_numberic(resItem.str_number_hex, resItem.cur_display_format);
-			 resItem.cvt_lines.push_back(QString(num_str));
+			 resItem.cvt_lines.push_back(std::string(num_str));
 		 }
 	 }
 

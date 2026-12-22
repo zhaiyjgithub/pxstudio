@@ -22,6 +22,8 @@
 #ifndef _EVENT_OBJECT_H
 #define _EVENT_OBJECT_H
 
+#include <string>
+#include <cstdint>
 #include <QObject>
 
 class EventObject : public QObject
@@ -33,18 +35,18 @@ public:
 
 
 signals:
-    void show_error(QString error);
+    void show_error(std::string error);
     void capture_state_changed(int state);
     void data_updated();
 
     void session_error();
     void signals_changed();
-    void receive_trigger(quint64 trigger_pos);
+    void receive_trigger(uint64_t trigger_pos);
     void frame_ended();
     void frame_began();
 
     void decode_done();
-    void receive_data_len(quint64 len);
+    void receive_data_len(uint64_t len);
     void cur_snap_samplerate_changed();
     void trigger_message(int msg);
 };

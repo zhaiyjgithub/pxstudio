@@ -20,6 +20,8 @@
  */
 
 
+#include <vector>
+#include <cstdint>
 #include <boost/test/unit_test.hpp>
 
 #include <set>
@@ -73,17 +75,17 @@ BOOST_AUTO_TEST_CASE(dial_steps_and_formats_volts_per_div)
 
     BOOST_CHECK(dial.set_value(500));
     BOOST_CHECK_EQUAL(dial.get_sel(), 5u);
-    BOOST_CHECK_EQUAL(dial.display_text().toStdString(), "500mV/div");
+    BOOST_CHECK_EQUAL(dial.display_text(), "500mV/div");
 
     BOOST_CHECK(!dial.set_value(300));
     BOOST_CHECK_EQUAL(dial.get_value(), 500u);
 
     dial.set_sel(7);
     BOOST_CHECK(dial.isMax());
-    BOOST_CHECK_EQUAL(dial.display_text().toStdString(), "2V/div");
+    BOOST_CHECK_EQUAL(dial.display_text(), "2V/div");
 
     dial.set_factor(1000);
-    BOOST_CHECK_EQUAL(dial.display_text().toStdString(), "2kV/div");
+    BOOST_CHECK_EQUAL(dial.display_text(), "2kV/div");
 }
 
 BOOST_AUTO_TEST_SUITE_END()
@@ -94,28 +96,28 @@ BOOST_AUTO_TEST_SUITE(ModelMeasureFormatTest)
 // model functions replace.
 BOOST_AUTO_TEST_CASE(real_time_matches_ruler_format)
 {
-    BOOST_CHECK_EQUAL(format_real_time(1, 1000000).toStdString(), "+1\xCE\xBCs");
-    BOOST_CHECK_EQUAL(format_real_time(1500, 1000000).toStdString(), "+1.5ms");
-    BOOST_CHECK_EQUAL(format_real_time(250, 1000000).toStdString(), "+250\xCE\xBCs");
-    BOOST_CHECK_EQUAL(format_real_time(3, 1000000000).toStdString(), "+3ns");
-    BOOST_CHECK_EQUAL(format_real_time(0, 1000000).toStdString(), "0");
-    BOOST_CHECK_EQUAL(format_real_time(5, 0).toStdString(), UnknownStr);
+    BOOST_CHECK_EQUAL(format_real_time(1, 1000000), "+1\xCE\xBCs");
+    BOOST_CHECK_EQUAL(format_real_time(1500, 1000000), "+1.5ms");
+    BOOST_CHECK_EQUAL(format_real_time(250, 1000000), "+250\xCE\xBCs");
+    BOOST_CHECK_EQUAL(format_real_time(3, 1000000000), "+3ns");
+    BOOST_CHECK_EQUAL(format_real_time(0, 1000000), "0");
+    BOOST_CHECK_EQUAL(format_real_time(5, 0), UnknownStr);
 }
 
 BOOST_AUTO_TEST_CASE(time_uses_si_prefix_and_precision)
 {
-    BOOST_CHECK_EQUAL(format_time(0.0025, 4, 2).toStdString(), "+2.50ms");
-    BOOST_CHECK_EQUAL(format_time(-0.0025, 4, 1).toStdString(), "-2.5ms");
-    BOOST_CHECK_EQUAL(format_time(2.0, 5, 0).toStdString(), "+2s");
+    BOOST_CHECK_EQUAL(format_time(0.0025, 4, 2), "+2.50ms");
+    BOOST_CHECK_EQUAL(format_time(-0.0025, 4, 1), "-2.5ms");
+    BOOST_CHECK_EQUAL(format_time(2.0, 5, 0), "+2s");
 }
 
 BOOST_AUTO_TEST_CASE(freq_matches_ruler_format)
 {
-    BOOST_CHECK_EQUAL(format_freq(0.001).toStdString(), "1.00KHz");
-    BOOST_CHECK_EQUAL(format_freq(0.5).toStdString(), "2.00Hz");
-    BOOST_CHECK_EQUAL(format_real_freq(4, 1000000).toStdString(), "250.00KHz");
-    BOOST_CHECK_EQUAL(format_freq(0).toStdString(), UnknownStr);
-    BOOST_CHECK_EQUAL(format_freq(-1).toStdString(), UnknownStr);
+    BOOST_CHECK_EQUAL(format_freq(0.001), "1.00KHz");
+    BOOST_CHECK_EQUAL(format_freq(0.5), "2.00Hz");
+    BOOST_CHECK_EQUAL(format_real_freq(4, 1000000), "250.00KHz");
+    BOOST_CHECK_EQUAL(format_freq(0), UnknownStr);
+    BOOST_CHECK_EQUAL(format_freq(-1), UnknownStr);
 }
 
 BOOST_AUTO_TEST_CASE(pulse_values_and_text)
@@ -135,18 +137,18 @@ BOOST_AUTO_TEST_CASE(pulse_values_and_text)
     BOOST_CHECK_CLOSE(p.frequency_hz(), 10000.0, 1e-9);
     BOOST_CHECK_CLOSE(p.duty_percent(), 30.0, 1e-9);
 
-    BOOST_CHECK_EQUAL(pulse_measure_text(p, "width").toStdString(), "+30\xCE\xBCs");
-    BOOST_CHECK_EQUAL(pulse_measure_text(p, "period").toStdString(), "+100\xCE\xBCs");
-    BOOST_CHECK_EQUAL(pulse_measure_text(p, "frequency").toStdString(), "10.00KHz");
-    BOOST_CHECK_EQUAL(pulse_measure_text(p, "duty").toStdString(), "30.00%");
+    BOOST_CHECK_EQUAL(pulse_measure_text(p, "width"), "+30\xCE\xBCs");
+    BOOST_CHECK_EQUAL(pulse_measure_text(p, "period"), "+100\xCE\xBCs");
+    BOOST_CHECK_EQUAL(pulse_measure_text(p, "frequency"), "10.00KHz");
+    BOOST_CHECK_EQUAL(pulse_measure_text(p, "duty"), "30.00%");
 
     p.period_valid = false;
     BOOST_CHECK_EQUAL(p.frequency_hz(), 0.0);
-    BOOST_CHECK_EQUAL(pulse_measure_text(p, "period").toStdString(), UnknownStr);
-    BOOST_CHECK_EQUAL(pulse_measure_text(p, "width").toStdString(), "+30\xCE\xBCs");
+    BOOST_CHECK_EQUAL(pulse_measure_text(p, "period"), UnknownStr);
+    BOOST_CHECK_EQUAL(pulse_measure_text(p, "width"), "+30\xCE\xBCs");
 
     p.valid = false;
-    BOOST_CHECK_EQUAL(pulse_measure_text(p, "width").toStdString(), UnknownStr);
+    BOOST_CHECK_EQUAL(pulse_measure_text(p, "width"), UnknownStr);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -24,9 +24,10 @@
 #ifndef DSVIEW_PV_DATA_LOGICSNAPSHOT_H
 #define DSVIEW_PV_DATA_LOGICSNAPSHOT_H
 
+#include <string>
+#include <cstdint>
 #include <libsigrok.h> 
 #include "snapshot.h"
-#include <QString>
 #include <utility>
 #include <vector>
 #include <map>
@@ -138,13 +139,13 @@ public:
     uint8_t *get_block_buf(int block_index, int sig_index, bool &sample);
  
     bool pattern_search(int64_t start, int64_t end, int64_t& index,
-                        std::map<uint16_t, QString> &pattern, bool isNext);
+                        std::map<uint16_t, std::string> &pattern, bool isNext);
 
     // Collect every matching sample position in [start, end] for the given pattern.
     // Results are appended (in order) to `out`; the caller is responsible for
     // capping the number of results via `max_results` (0 = unlimited).
     void pattern_search_all(int64_t start, int64_t end,
-                            std::map<uint16_t, QString> &pattern,
+                            std::map<uint16_t, std::string> &pattern,
                             std::vector<int64_t> &out,
                             int max_results = 10000);
 
@@ -189,7 +190,7 @@ private:
                       double min_length, int sig_index);
 
     bool pattern_search_self(int64_t start, int64_t end, int64_t& index,
-                        std::map<uint16_t, QString> &pattern, bool isNext);
+                        std::map<uint16_t, std::string> &pattern, bool isNext);
 
     int get_ch_order(int sig_index);
 

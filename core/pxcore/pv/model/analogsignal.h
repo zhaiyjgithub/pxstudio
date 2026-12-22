@@ -23,6 +23,8 @@
 #ifndef PXCORE_PV_MODEL_ANALOGSIGNAL_H
 #define PXCORE_PV_MODEL_ANALOGSIGNAL_H
 
+#include <string>
+#include <cstdint>
 #include "signal.h"
 
 namespace pv {
@@ -71,7 +73,7 @@ public:
     uint64_t get_vdiv();
     uint8_t get_acCoupling();
     bool get_mapDefault();
-    QString get_mapUnit();
+    std::string get_mapUnit();
     double get_mapMin();
     double get_mapMax();
     uint64_t get_factor();
@@ -86,7 +88,7 @@ public:
     double value2ratio(int value);
 
     /** Formats `ratio` of the full height as a voltage in the mapped unit. */
-    QString get_voltage(double ratio, int p);
+    std::string get_voltage(double ratio, int p);
 
 private:
     data::AnalogSnapshot *_data;

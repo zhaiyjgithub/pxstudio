@@ -22,17 +22,18 @@
 #ifndef DSVIEW_PV_DATA_INPUTIMPORTER_H
 #define DSVIEW_PV_DATA_INPUTIMPORTER_H
 
+#include <string>
+#include "../util/value.h"
+#include <vector>
+#include <cstdint>
 #include <stdint.h>
 
 #include <limits>
 #include <stdexcept>
-
-#include <QFile>
-#include <QIODevice>
-#include <QString>
-#include <QVariant>
-
+#include <fstream>
 #include "iooptions.h"
+#include "../util/paths.h"
+#include "../util/strutil.h"
 
 namespace pv {
 
@@ -42,7 +43,7 @@ namespace data {
 
 struct ImportResult {
     bool ok = false;
-    QString error;
+    std::string error;
     uint64_t sampleRate = 0;
     uint64_t sampleLimit = 0;
 };
@@ -53,22 +54,22 @@ struct CsvImportPlan {
     uint64_t logicChannelCount = 0;
 };
 
-inline bool estimateDsViewCsvImportPlan(const QString &fileName,
+inline bool estimateDsViewCsvImportPlan(const std::string &fileName,
                                         CsvImportPlan &plan)
 {
-    QFile file(fileName);
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+    std::ifstream file(pv::util::path_from_utf8(fileName), std::ios::binary);
+    if (!file)
         return false;
 
-    auto parse_natural_value = [](const QString &text, uint64_t &value) -> bool {
-        const QString trimmed = text.trimmed();
-        if (trimmed.isEmpty())
+    auto parse_natural_value = [](const std::string &text, uint64_t &value) -> bool {
+        const std::string trimmed = pv::util::trim(text);
+        if (trimmed.empty())
             return false;
 
-        int pos = 0;
+        size_t pos = 0;
         while (pos < trimmed.size()) {
-            const QChar ch = trimmed.at(pos);
-            if (ch.isDigit() || ch == QLatin1Char('.')) {
+            const char ch = trimmed[pos];
+            if ((ch >= '0' && ch <= '9') || ch == '.') {
                 ++pos;
                 continue;
             }
@@ -77,20 +78,20 @@ inline bool estimateDsViewCsvImportPlan(const QString &fileName,
         if (pos == 0)
             return false;
 
-        bool ok = false;
-        const double number = trimmed.left(pos).toDouble(&ok);
+        double number = 0.0;
+        const bool ok = pv::util::to_double(trimmed.substr(0, pos), number);
         if (!ok || number < 0.0)
             return false;
 
-        const QString unit = trimmed.mid(pos).trimmed();
+        const std::string unit = pv::util::trim(trimmed.substr(pos));
         double scale = 1.0;
-        if (!unit.isEmpty()) {
-            const QChar prefix = unit.at(0);
-            if (prefix == QLatin1Char('G'))
+        if (!unit.empty()) {
+            const char prefix = unit[0];
+            if (prefix == 'G')
                 scale = 1e9;
-            else if (prefix == QLatin1Char('M'))
+            else if (prefix == 'M')
                 scale = 1e6;
-            else if (prefix == QLatin1Char('K') || prefix == QLatin1Char('k'))
+            else if (prefix == 'K' || prefix == 'k')
                 scale = 1e3;
         }
 
@@ -103,25 +104,25 @@ inline bool estimateDsViewCsvImportPlan(const QString &fileName,
 
     bool saw_header = false;
     bool saw_samplerate = false;
-    while (!file.atEnd()) {
-        const QString line = QString::fromUtf8(file.readLine()).trimmed();
-        if (line.isEmpty())
+        std::string raw_line;
+    while (std::getline(file, raw_line)) {
+        const std::string line = pv::util::trim(raw_line);
+        if (line.empty())
             continue;
-
-        if (line.startsWith(QLatin1Char(';'))) {
-            const QString body = line.mid(1).trimmed();
-            if (body.startsWith(QStringLiteral("Sample rate:"), Qt::CaseInsensitive)) {
+        if (line[0] == ';') {
+            const std::string body = pv::util::trim(line.substr(1));
+            const std::string lower_body = pv::util::to_lower(body);
+            if (pv::util::starts_with(lower_body, "sample rate:")) {
                 saw_samplerate = parse_natural_value(
-                    body.mid(QStringLiteral("Sample rate:").size()), plan.sampleRate);
-            } else if (body.startsWith(QStringLiteral("Sample count:"), Qt::CaseInsensitive)) {
+                    body.substr(std::string("Sample rate:").size()), plan.sampleRate);
+            } else if (pv::util::starts_with(lower_body, "sample count:")) {
                 (void)parse_natural_value(
-                    body.mid(QStringLiteral("Sample count:").size()), plan.sampleLimit);
+                    body.substr(std::string("Sample count:").size()), plan.sampleLimit);
             }
             continue;
         }
-
-        if (line.startsWith(QStringLiteral("Time(s)"), Qt::CaseInsensitive)) {
-            const QStringList columns = line.split(QLatin1Char(','));
+        if (pv::util::starts_with(pv::util::to_lower(line), "time(s)")) {
+            const std::vector<std::string> columns = pv::util::split(line, ',');
             if (columns.size() > 1)
                 plan.logicChannelCount = static_cast<uint64_t>(columns.size() - 1);
             saw_header = true;
@@ -136,36 +137,33 @@ inline void applyDsViewCsvImportPlan(IoOptions &options,
                                      const CsvImportPlan &plan)
 {
     if (plan.sampleRate > 0)
-        options.set(QStringLiteral("samplerate"),
-                    QVariant::fromValue(static_cast<guint64>(plan.sampleRate)));
+        options.set(std::string("samplerate"),
+                    pv::util::Value(static_cast<uint64_t>(plan.sampleRate)));
 
     if (plan.logicChannelCount > 0) {
-        if (plan.logicChannelCount > (std::numeric_limits<guint32>::max)())
+        if (plan.logicChannelCount > (std::numeric_limits<uint32_t>::max)())
             throw std::invalid_argument("Invalid CSV logic channel count");
 
-        options.set(QStringLiteral("first_column"),
-                    QVariant::fromValue(static_cast<guint32>(2)));
-        options.set(QStringLiteral("logic_channels"),
-                    QVariant::fromValue(static_cast<guint32>(plan.logicChannelCount)));
-        options.set(QStringLiteral("dsview_cross_data"), QVariant(true));
+        options.set(std::string("first_column"),
+                    pv::util::Value(static_cast<uint32_t>(2)));
+        options.set(std::string("logic_channels"),
+                    pv::util::Value(static_cast<uint32_t>(plan.logicChannelCount)));
+        options.set(std::string("dsview_cross_data"), pv::util::Value(true));
     }
 }
 
-inline bool parseVcdTimestampLine(const QString &line, uint64_t &timestamp)
+inline bool parseVcdTimestampLine(const std::string &line, uint64_t &timestamp)
 {
-    const QString trimmed = line.trimmed();
-    if (!trimmed.startsWith(QLatin1Char('#')))
+        const std::string trimmed = pv::util::trim(line);
+    if (trimmed.empty() || trimmed[0] != '#')
         return false;
-
-    int pos = 1;
-    while (pos < trimmed.size() && trimmed.at(pos).isDigit())
+    size_t pos = 1;
+    while (pos < trimmed.size() && trimmed[pos] >= '0' && trimmed[pos] <= '9')
         ++pos;
     if (pos == 1)
         return false;
-
-    bool ok = false;
-    const uint64_t parsed = trimmed.mid(1, pos - 1).toULongLong(&ok);
-    if (!ok)
+    uint64_t parsed = 0;
+    if (!pv::util::to_uint64(trimmed.substr(1, pos - 1), parsed))
         return false;
 
     timestamp = parsed;
@@ -175,8 +173,8 @@ inline bool parseVcdTimestampLine(const QString &line, uint64_t &timestamp)
 class InputImporter final {
 public:
     static ImportResult importFile(SigSession &session,
-                                   const QString &formatId,
-                                   const QString &fileName,
+                                   const std::string &formatId,
+                                   const std::string &fileName,
                                    const IoOptions &options);
 };
 

@@ -28,12 +28,10 @@
 #ifndef PXCORE_TEST_GOLDEN_FIXTURE_H
 #define PXCORE_TEST_GOLDEN_FIXTURE_H
 
+#include <cstdint>
 #include <cstdio>
 #include <string>
 #include <QCoreApplication>
-#include <QElapsedTimer>
-#include <QJsonArray>
-#include <QJsonDocument>
 #include <libsigrok.h>
 #include <libsigrokdecode.h>
 #include "pv/sigsession.h"
@@ -41,6 +39,8 @@
 #include "pv/data/logicsnapshot.h"
 #include "pv/interface/icallbacks.h"
 #include "pv/config/appconfig.h"
+#include "pv/util/json.h"
+#include "pv/util/timeutil.h"
 
 namespace golden {
 
@@ -53,23 +53,23 @@ public:
     void update_capture() override {}
     void cur_snap_samplerate_changed() override {}
     void signals_changed() override {}
-    void receive_trigger(quint64) override {}
+    void receive_trigger(uint64_t) override {}
     void frame_ended() override {}
     void frame_began() override {}
     void show_region(uint64_t, uint64_t, bool) override {}
     void show_wait_trigger() override {}
     void repeat_hold(int) override {}
     void decode_done() override {}
-    void receive_data_len(quint64) override {}
+    void receive_data_len(uint64_t) override {}
     void receive_header() override {}
     void trigger_message(int) override {}
-    void delay_prop_msg(QString) override {}
+    void delay_prop_msg(const std::string &) override {}
 };
 
 class FixtureSink : public IMessageSink
 {
 public:
-    void post_message(int, const QString &) override {}
+    void post_message(int, const std::string &) override {}
 };
 
 class FixtureDataGetter : public ISessionDataGetter
@@ -89,10 +89,10 @@ private:
 template <typename Pred>
 inline bool spin_until(Pred pred, int timeout_ms)
 {
-    QElapsedTimer t;
+    pv::util::Stopwatch t;
     t.start();
     while (!pred()) {
-        if (t.elapsed() > timeout_ms)
+        if (t.elapsed_ms() > timeout_ms)
             return false;
         QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
     }
@@ -122,14 +122,14 @@ inline bool store_to(pv::SigSession &session, const std::string &session_entry, 
     FixtureDataGetter getter(session_entry);
     pv::StoreSession saver(&session);
     saver._sessionDataGetter = &getter;
-    saver.setOutputFileName(QString::fromUtf8(path.c_str()));
+    saver.setOutputFileName(path);
     if (!saver.save_start()) {
-        fprintf(stderr, "fixture: save_start failed: %s\n", qPrintable(saver.error()));
+        fprintf(stderr, "fixture: save_start failed: %s\n", saver.error().c_str());
         return false;
     }
     saver.wait();
-    if (!saver.error().isEmpty()) {
-        fprintf(stderr, "fixture: save error: %s\n", qPrintable(saver.error()));
+    if (!saver.error().empty()) {
+        fprintf(stderr, "fixture: save error: %s\n", saver.error().c_str());
         return false;
     }
     return true;
@@ -183,8 +183,8 @@ inline bool save_fixture(const std::string &resources_dir, const std::string &li
                 {"id": "i2c_c", "channel": [{"scl": 1}, {"sda": 2}], "options": {},
                  "stacked decoders": [], "label": "I2C"}
             ])";
-            QJsonArray dec_array = QJsonDocument::fromJson(decoders).array();
-            if (!store.load_decoders(dec_array)) {
+            pv::util::Json dec_array;
+            if (!pv::util::parse(decoders, dec_array) || !store.load_decoders(dec_array)) {
                 fprintf(stderr, "fixture: decoders did not load\n");
                 break;
             }
@@ -218,7 +218,7 @@ inline bool resave_file(const std::string &resources_dir, const std::string &lib
             DeviceAgent *dev = session.get_device();
             for (GSList *l = dev->get_channels(); l; l = l->next)
                 dev->enable_probe(static_cast<sr_channel *>(l->data), true);
-            if (!session.set_file(QString::fromUtf8(in_path.c_str()))) {
+            if (!session.set_file(in_path)) {
                 fprintf(stderr, "fixture: set_file failed\n");
                 break;
             }

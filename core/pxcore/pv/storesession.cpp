@@ -23,7 +23,15 @@
 /* __STDC_FORMAT_MACROS is required for PRIu64 and friends (in C++). */
 #define __STDC_FORMAT_MACROS
 
+#include <string>
+#include <map>
+#include <cstdint>
 #include "storesession.h"
+#include "util/json.h"
+#include "util/paths.h"
+#include "util/strutil.h"
+#include "util/timeutil.h"
+#include "util/value.h"
 #include "sigsession.h"
 #include "libsigrok-internal.h"
 
@@ -44,11 +52,6 @@
 #include "model/dsosignal.h"
 #include "model/decodetrace.h"
  
-#include <QDir>
-#include <QJsonDocument>
-#include <QJsonObject>
-#include <QJsonArray>
-#include <QStandardPaths>
 #include <cmath>
 #include <limits>
 #include <math.h>
@@ -166,7 +169,7 @@ void StoreSession::get_progress(uint64_t *writed, uint64_t *total)
     *total = _unit_count;
 }
 
-const QString& StoreSession::error()
+const std::string& StoreSession::error()
 { 
 	return _error;
 }
@@ -182,10 +185,10 @@ void StoreSession::cancel()
     _canceled = true; 
 }
 
-void StoreSession::setSelectedOutputFormatId(const QString &format_id)
+void StoreSession::setSelectedOutputFormatId(const std::string &format_id)
 {
     _selectedOutputFormatId = format_id;
-    _selectedOutputFormatExplicit = !format_id.isEmpty();
+    _selectedOutputFormatExplicit = !format_id.empty();
 }
 
 void StoreSession::setSelectedOutputOptions(const data::IoOptions &options)
@@ -200,15 +203,15 @@ bool StoreSession::hasExplicitSelectedOutputFormat() const
     return _selectedOutputFormatExplicit;
 }
 
-bool StoreSession::append_output(QFile &file, GString *chunk)
+bool StoreSession::append_output(std::ofstream &file, GString *chunk)
 {
     if (!chunk)
         return true;
 
     const gsize length = chunk->len;
-    const qint64 written = file.write(chunk->str, static_cast<qint64>(length));
+    file.write(chunk->str, static_cast<std::streamsize>(length));
     g_string_free(chunk, TRUE);
-    return written == static_cast<qint64>(length);
+    return static_cast<bool>(file);
 }
 
 bool StoreSession::save_start()
@@ -228,16 +231,16 @@ bool StoreSession::save_start()
         type_set.size() == 2 &&
         type_set.count(SR_CHANNEL_LOGIC) && type_set.count(SR_CHANNEL_ANALOG);
     if (type_set.size() > 1 && !mixed_signal_session) {
-        _error = tr("DSView does not currently support\nfile saving for multiple data types.");
+        _error = "DSView does not currently support\nfile saving for multiple data types.";
         return false;
 
     } else if (type_set.size() == 0) {
-        _error = tr("No data to save.");
+        _error = "No data to save.";
         return false;
     }
 
     if (_file_name == ""){
-        _error = tr("No file name.");
+        _error = "No file name.";
         return false;
     }
 
@@ -246,13 +249,13 @@ bool StoreSession::save_start()
 	assert(snapshot);
     // Check we have data
     if (snapshot->empty()) {
-        _error = tr("No data to save.");
+        _error = "No data to save.";
         return false;
     }
     if (mixed_signal_session) {
         const auto analog_snapshot = _session->get_snapshot(SR_CHANNEL_ANALOG);
         if (!analog_snapshot || analog_snapshot->empty()) {
-            _error = tr("No data to save.");
+            _error = "No data to save.";
             return false;
         }
     }
@@ -266,18 +269,18 @@ bool StoreSession::save_start()
     _sessionDataGetter->genSessionData(session_data);
 
     if (meta_data.empty()) {
-        _error = tr("Generate temp file data failed.");
-        QFile::remove(_file_name);
+        _error = "Generate temp file data failed.";
+        util::remove_file(_file_name);
         return false;
     }
     if (decoder_data.empty()){
-        _error = tr("Generate decoder file data failed.");
-        QFile::remove(_file_name);
+        _error = "Generate decoder file data failed.";
+        util::remove_file(_file_name);
         return false;
     }
     if (session_data.empty()){
-        _error = tr("Generate session file data failed.");
-        QFile::remove(_file_name);
+        _error = "Generate session file data failed.";
+        util::remove_file(_file_name);
         return false;
     }
    
@@ -301,24 +304,24 @@ bool StoreSession::save_start()
         }
     }
     else{
-         _error = tr("Generate zip file failed.");
+         _error = "Generate zip file failed.";
     }
 
     m_zipDoc.Release();
-    QFile::remove(_file_name);
+    util::remove_file(_file_name);
     return false;
 }
 
-void StoreSession::abort_save(const QString &error)
+void StoreSession::abort_save(const std::string &error)
 {
     if (!_has_error)
         _has_error = true;
-    if (!error.isEmpty())
+    if (!error.empty())
         _error = error;
     if (_canceled)
         _cancel_honoured = true;
     m_zipDoc.Release();
-    QFile::remove(_file_name);
+    util::remove_file(_file_name);
 }
 
 void StoreSession::save_logic(pv::data::LogicSnapshot *logic_snapshot, bool finalize)
@@ -417,7 +420,7 @@ void StoreSession::save_logic(pv::data::LogicSnapshot *logic_snapshot, bool fina
                     buf = (uint8_t *)malloc(size);
                     if (buf == NULL) {
                         _has_error = true;
-                        _error = tr("Failed to create zip file. Malloc error.");
+                        _error = "Failed to create zip file. Malloc error.";
                     } else {
                         memset(buf, sample ? 0xff : 0x0, size);
                     }
@@ -429,11 +432,11 @@ void StoreSession::save_logic(pv::data::LogicSnapshot *logic_snapshot, bool fina
                 if (ret != SR_OK) {
                     if (!_has_error) {
                         _has_error = true;
-                        _error = tr("Failed to create zip file. Please check write permission of this path.");
+                        _error = "Failed to create zip file. Please check write permission of this path.";
                     }
                     progress_updated();
                     if (_has_error)
-                        QFile::remove(_file_name);
+                        util::remove_file(_file_name);
                     return;
                 }
                 _units_stored += size;
@@ -457,7 +460,7 @@ void StoreSession::save_logic(pv::data::LogicSnapshot *logic_snapshot, bool fina
     if (_canceled || num == 0){
         if (_canceled)
             _cancel_honoured = true;
-        QFile::remove(_file_name);
+        util::remove_file(_file_name);
     }
     else if (finalize) {
         bool bret = m_zipDoc.Close();
@@ -500,7 +503,7 @@ void StoreSession::save_analog(pv::data::AnalogSnapshot *analog_snapshot, bool f
                 uint8_t *tmp = (uint8_t *)malloc(size);
                 if (tmp == NULL) {
                     _has_error = true;
-                    _error = tr("Failed to create zip file. Malloc error.");
+                    _error = "Failed to create zip file. Malloc error.";
                 } else {
                     memcpy(tmp, buf, buf_end-buf);
                     memcpy(tmp+(buf_end-buf), buf_start, buf+size-buf_end);
@@ -523,11 +526,11 @@ void StoreSession::save_analog(pv::data::AnalogSnapshot *analog_snapshot, bool f
             if (ret != SR_OK) {
                 if (!_has_error) {
                     _has_error = true;
-                    _error = tr("Failed to create zip file. Please check write permission of this path.");
+                    _error = "Failed to create zip file. Please check write permission of this path.";
                 }
                 progress_updated();
                 if (_has_error)
-                    QFile::remove(_file_name);
+                    util::remove_file(_file_name);
                 return;
             }
             _units_stored += size;
@@ -540,7 +543,7 @@ void StoreSession::save_analog(pv::data::AnalogSnapshot *analog_snapshot, bool f
     if (_canceled || num == 0){
         if (_canceled)
             _cancel_honoured = true;
-        QFile::remove(_file_name);
+        util::remove_file(_file_name);
     }
     else if (finalize) {
         bool bret = m_zipDoc.Close();
@@ -581,11 +584,11 @@ void StoreSession::save_dso(pv::data::DsoSnapshot *dso_snapshot)
             if (ret != SR_OK) {
                 if (!_has_error) {
                     _has_error = true;
-                    _error = tr("Failed to create zip file. Please check write permission of this path.");
+                    _error = "Failed to create zip file. Please check write permission of this path.";
                 }
                 progress_updated();
                 if (_has_error)
-                    QFile::remove(_file_name);
+                    util::remove_file(_file_name);
                 return;
             }
 
@@ -599,7 +602,7 @@ void StoreSession::save_dso(pv::data::DsoSnapshot *dso_snapshot)
     if (_canceled || size == 0 || ch_num == 0){
         if (_canceled)
             _cancel_honoured = true;
-        QFile::remove(_file_name);
+        util::remove_file(_file_name);
     }
     else {
         bool bret = m_zipDoc.Close();
@@ -632,7 +635,7 @@ void StoreSession::save_proc(data::Snapshot *snapshot)
         if (logic_snapshot && analog_snapshot)
             save_mso(logic_snapshot, analog_snapshot);
         else
-            abort_save(tr("Failed to save mixed signal data."));
+            abort_save("Failed to save mixed signal data.");
     }
     else if ((logic_snapshot = dynamic_cast<data::LogicSnapshot*>(snapshot))) {
         save_logic(logic_snapshot);
@@ -648,7 +651,7 @@ void StoreSession::save_proc(data::Snapshot *snapshot)
 
     std::this_thread::sleep_for(std::chrono::milliseconds(300));
     if (_canceled && !_cancel_honoured && !_has_error) {
-        QFile::remove(_file_name);
+        util::remove_file(_file_name);
         _cancel_honoured = true;
     }
     _is_busy = false;   
@@ -674,7 +677,7 @@ void StoreSession::save_mso(data::LogicSnapshot *logic_snapshot,
     }
     m_zipDoc.Release();
     if (_has_error)
-        QFile::remove(_file_name);
+        util::remove_file(_file_name);
 }
 
 bool StoreSession::meta_gen(data::Snapshot *snapshot, std::string &str)
@@ -693,7 +696,7 @@ bool StoreSession::meta_gen(data::Snapshot *snapshot, std::string &str)
     int mode = _session->get_device()->get_work_mode();
 
     if (true) {
-        sprintf(meta, "driver = %s\n", _session->get_device()->driver_name().toLocal8Bit().data()); str += meta;
+        sprintf(meta, "driver = %s\n", _session->get_device()->driver_name().c_str()); str += meta;
         sprintf(meta, "device mode = %d\n", mode); str += meta;
     }
  
@@ -822,7 +825,7 @@ bool StoreSession::meta_gen(data::Snapshot *snapshot, std::string &str)
         }
     }
     else if (mode == LOGIC) {
-        sprintf(meta, "trigger time = %lld\n", _session->get_session_time().toMSecsSinceEpoch()); str += meta;
+        sprintf(meta, "trigger time = %lld\n", (long long)_session->get_session_time_ms()); str += meta;
     }
     else if (mode == ANALOG) {
         data::AnalogSnapshot *analog_snapshot = NULL;
@@ -992,31 +995,31 @@ bool StoreSession::validateExportFormat()
         type_set.insert(signal->get_type());
 
     if (type_set.size() > 1) {
-        _error = tr("DSView does not currently support\nfile export for multiple data types.");
+        _error = "DSView does not currently support\nfile export for multiple data types.";
         return false;
     }
     if (type_set.empty()) {
-        _error = tr("No data to save.");
+        _error = "No data to save.";
         return false;
     }
 
     const auto snapshot = _session->get_snapshot(*type_set.begin());
     if (!snapshot) {
-        _error = tr("No data to save.");
+        _error = "No data to save.";
         return false;
     }
 
-    const QVector<data::FormatCapability> formats = data::exportFormats();
+    const std::vector<data::FormatCapability> formats = data::exportFormats();
     const data::FormatCapability *format = data::resolveExportFormatSelection(
-        formats, _selectedOutputFormatId, QString(), _suffix);
+        formats, _selectedOutputFormatId, std::string(), _suffix);
     if (!format) {
-        _error = tr("Invalid export format.");
+        _error = "Invalid export format.";
         return false;
     }
 
-    _outModule = sr_output_find(format->id.toUtf8().data());
+    _outModule = sr_output_find(const_cast<char *>(format->id.c_str()));
     if (_outModule == NULL) {
-        _error = tr("Invalid export format.");
+        _error = "Invalid export format.";
         return false;
     }
 
@@ -1028,34 +1031,34 @@ bool StoreSession::validateExportFormat()
     else if (dynamic_cast<data::DsoSnapshot *>(snapshot))
         data_type = data::ExportDataType::Dso;
     else {
-        _error = tr("The active data type is not supported for export.");
+        _error = "The active data type is not supported for export.";
         return false;
     }
 
     _error = data::exportCompatibilityError(*format, data_type);
-    if (!_error.isEmpty())
+    if (!_error.empty())
         return false;
 
     if (!format_requires_standard_analog(_outModule))
         return true;
 
     auto *analog_snapshot = dynamic_cast<data::AnalogSnapshot *>(snapshot);
-    QString reason;
+    std::string reason;
     uint32_t ref_min = 0;
     uint32_t ref_max = 0;
     int enabled_channels = 0;
 
     if (!analog_snapshot) {
-        reason = tr("the active capture is not analog data");
+        reason = "the active capture is not analog data";
     } else if (!analog_snapshot->is_float() && analog_snapshot->get_unit_bytes() != 1) {
-        reason = tr("only 8-bit analog snapshots can be converted safely");
+        reason = "only 8-bit analog snapshots can be converted safely";
     } else if (_session->cur_snap_samplerate() == 0) {
-        reason = tr("the sample rate is unavailable");
+        reason = "the sample rate is unavailable";
     } else if (!_session->get_device()->get_config_uint32(
                    SR_CONF_REF_MIN, ref_min) ||
                !_session->get_device()->get_config_uint32(
                    SR_CONF_REF_MAX, ref_max) || ref_max <= ref_min) {
-        reason = tr("the capture reference range is unavailable");
+        reason = "the capture reference range is unavailable";
     } else {
         for (const GSList *item = _session->get_device()->get_channels();
              item; item = item->next) {
@@ -1072,26 +1075,25 @@ bool StoreSession::validateExportFormat()
                 !std::isfinite(channel->map_min) ||
                 !std::isfinite(channel->map_max) ||
                 channel->map_max <= channel->map_min) {
-                reason = tr("an enabled channel lacks a valid voltage mapping");
+                reason = "an enabled channel lacks a valid voltage mapping";
                 break;
             }
         }
-        if (reason.isEmpty() && enabled_channels == 0)
-            reason = tr("no enabled analog channels are available");
-        if (reason.isEmpty() && !strcmp(_outModule->id, "wav")) {
+        if (reason.empty() && enabled_channels == 0)
+            reason = "no enabled analog channels are available";
+        if (reason.empty() && !strcmp(_outModule->id, "wav")) {
             const uint64_t bytes_per_frame =
                 static_cast<uint64_t>(enabled_channels) * sizeof(float);
             if (bytes_per_frame > (std::numeric_limits<uint16_t>::max)() ||
                 _session->cur_snap_samplerate() >
                     (std::numeric_limits<uint32_t>::max)() / bytes_per_frame) {
-                reason = tr("the sample rate or channel count exceeds the WAV format limits");
+                reason = "the sample rate or channel count exceeds the WAV format limits";
             }
         }
     }
 
-    if (!reason.isEmpty()) {
-        _error = tr("%1 requires standard analog samples: %2.")
-            .arg(format->description, reason);
+    if (!reason.empty()) {
+        _error = util::arg("%1 requires standard analog samples: %2.", format->description, reason);
         return false;
     }
 
@@ -1111,12 +1113,12 @@ bool StoreSession::export_start()
     const auto snapshot = _session->get_snapshot(*type_set.begin());
     assert(snapshot);
     if (snapshot->empty()) {
-        _error = tr("No data to save.");
+        _error = "No data to save.";
         return false;
     }
 
-    if (_file_name.isEmpty()) {
-        _error = tr("No set file name.");
+    if (_file_name.empty()) {
+        _error = "No set file name.";
         return false;
     }
 
@@ -1138,7 +1140,7 @@ void StoreSession::export_proc(data::Snapshot *snapshot)
     std::this_thread::sleep_for(std::chrono::milliseconds(300));
     // Cancel pressed while the work was ending: the file is taken back too.
     if (_canceled && !_cancel_honoured && !_has_error) {
-        QFile::remove(_file_name);
+        util::remove_file(_file_name);
         _cancel_honoured = true;
     }
     
@@ -1166,7 +1168,7 @@ void StoreSession::export_exec(data::Snapshot *snapshot)
         channel_type = SR_CHANNEL_ANALOG;
     } else {
         _has_error = true;
-        _error = tr("data type don't support.");
+        _error = "data type don't support.";
         return;
     }
 
@@ -1216,7 +1218,7 @@ void StoreSession::export_exec(data::Snapshot *snapshot)
         sr_output_options_free(module_options);
 
     if (_hasSelectedOutputOptions &&
-        _selectedOptionsFormatId == QString::fromUtf8(_outModule->id)) {
+        _selectedOptionsFormatId == std::string(_outModule->id)) {
         output_options = _selectedOutputOptions;
     }
     _selectedOutputOptions = data::IoOptions(nullptr);
@@ -1225,7 +1227,7 @@ void StoreSession::export_exec(data::Snapshot *snapshot)
 
     if (!strcmp(_outModule->id, "csv"))
         output_options.set("type",
-            QVariant::fromValue(static_cast<qint16>(channel_type)));
+            util::Value(static_cast<int16_t>(channel_type)));
     else if (!strcmp(_outModule->id, "srzip"))
         output_options.set("filename", _file_name);
 
@@ -1239,27 +1241,29 @@ void StoreSession::export_exec(data::Snapshot *snapshot)
 
     if (!output.get()) {
         _has_error = true;
-        _error = tr("Failed to initialize export module.");
+        _error = "Failed to initialize export module.";
         return;
     }
 
     const bool module_writes_file = !strcmp(_outModule->id, "srzip");
-    QFile file(_file_name);
-    if (!module_writes_file &&
-        !file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+    std::ofstream file;
+    if (!module_writes_file)
+        file.open(util::path_from_utf8(_file_name), std::ios::binary | std::ios::trunc);
+    if (!module_writes_file && !file.is_open()) {
         _has_error = true;
-        _error = tr("Failed to open export file for writing.");
-        QFile::remove(_file_name);
+        _error = "Failed to open export file for writing.";
+        util::remove_file(_file_name);
         return;
     }
 
     const auto cleanup_partial_export = [&file, module_writes_file, this] {
-        file.close();
+        if (file.is_open())
+            file.close();
         if (!module_writes_file)
-            QFile::remove(_file_name);
+            util::remove_file(_file_name);
     };
 
-    const auto fail_export = [this, &cleanup_partial_export](const QString &error) {
+    const auto fail_export = [this, &cleanup_partial_export](const std::string &error) {
         _has_error = true;
         _error = error;
         cleanup_partial_export();
@@ -1271,7 +1275,7 @@ void StoreSession::export_exec(data::Snapshot *snapshot)
         if (sr_output_send(output.get(), &packet, &chunk) != SR_OK) {
             if (chunk)
                 g_string_free(chunk, TRUE);
-            fail_export(QObject::tr("Failed to export data."));
+            fail_export(std::string("Failed to export data."));
             return false;
         }
 
@@ -1282,7 +1286,7 @@ void StoreSession::export_exec(data::Snapshot *snapshot)
         }
 
         if (!append_output(file, chunk)) {
-            fail_export(QObject::tr("Failed to write export file."));
+            fail_export(std::string("Failed to write export file."));
             return false;
         }
 
@@ -1380,7 +1384,7 @@ void StoreSession::export_exec(data::Snapshot *snapshot)
         if (start_index > logic_snapshot->get_ring_sample_count()){
             dsv_err("ERROR:the start curosr is invalid!");
             _units_stored = -1;
-            fail_export(tr("Invalid export data range."));
+            fail_export("Invalid export data range.");
             progress_updated();
             return;
         }
@@ -1453,7 +1457,7 @@ void StoreSession::export_exec(data::Snapshot *snapshot)
                 size = (hi - i < usize) ? (unsigned int)(hi - i) : usize;
                 uint8_t *xbuf = (uint8_t *)malloc(size * unitsize);
                 if (xbuf == NULL) {
-                    fail_export(tr("Failed to allocate export buffer."));
+                    fail_export("Failed to allocate export buffer.");
                     return;
                 }                
                 memset(xbuf, 0, size * unitsize);
@@ -1496,7 +1500,7 @@ void StoreSession::export_exec(data::Snapshot *snapshot)
         uint8_t *ch_data_buffer = (uint8_t*)malloc(usize * dso_snapshot->get_channel_num() + 1);
         if (ch_data_buffer == NULL){
             dsv_err("StoreSession::export_proc, malloc failed.");
-            fail_export(tr("Failed to allocate export buffer."));
+            fail_export("Failed to allocate export buffer.");
             return;
         }
 
@@ -1555,8 +1559,8 @@ void StoreSession::export_exec(data::Snapshot *snapshot)
         void* data_buffer = analog_snapshot->get_data();
         unsigned int usize = 8192;
 
-        QVector<data::AnalogChannelRef> analog_channels;
-        QVector<data::Unsigned8AnalogConversion> conversions;
+        std::vector<data::AnalogChannelRef> analog_channels;
+        std::vector<data::Unsigned8AnalogConversion> conversions;
         uint32_t ref_min = 0;
         uint32_t ref_max = 0;
         if (standard_analog_output) {
@@ -1564,7 +1568,7 @@ void StoreSession::export_exec(data::Snapshot *snapshot)
                     SR_CONF_REF_MIN, ref_min) ||
                 !_session->get_device()->get_config_uint32(
                     SR_CONF_REF_MAX, ref_max) || ref_max <= ref_min) {
-                fail_export(tr("The analog reference range became unavailable."));
+                fail_export("The analog reference range became unavailable.");
                 return;
             }
 
@@ -1580,8 +1584,8 @@ void StoreSession::export_exec(data::Snapshot *snapshot)
                 const double units_per_code =
                     (channel->map_max - channel->map_min) /
                     static_cast<double>(ref_max - ref_min);
-                analog_channels.append(data::AnalogChannelRef(channel));
-                conversions.append({
+                analog_channels.push_back(data::AnalogChannelRef(channel));
+                conversions.push_back({
                     static_cast<uint32_t>(source_index),
                     static_cast<double>(channel->hw_offset),
                     units_per_code,
@@ -1652,7 +1656,7 @@ void StoreSession::export_exec(data::Snapshot *snapshot)
                     } catch (const std::exception &error) {
                         dsv_err("Failed to create standard analog packet: %s",
                                 error.what());
-                        fail_export(tr("Failed to convert analog samples."));
+                        fail_export("Failed to convert analog samples.");
                         return;
                     }
                 } else {
@@ -1695,42 +1699,41 @@ void StoreSession::export_exec(data::Snapshot *snapshot)
  
 bool StoreSession::decoders_gen(std::string &str)
 {  
-    QJsonArray dec_array;
+        util::Json dec_array = util::Json::array();
     if (!gen_decoders_json(dec_array))
         return false;
-    QJsonDocument sessionDoc(dec_array);
-    QString data = QString::fromUtf8(sessionDoc.toJson()); 
-    str = std::string(data.toLocal8Bit().data());
+    // QJsonDocument::toJson() (indented)
+    std::string data = util::dump_indented(dec_array);
+    str = std::string(data.c_str());
     return true;
 }
 
-bool StoreSession::gen_decoders_json(QJsonArray &array)
+bool StoreSession::gen_decoders_json(util::Json &array)
 {  
     for(auto s : _session->get_decode_signals()) {
-        QJsonObject dec_obj;
-        QJsonArray stack_array;
-        QJsonObject show_obj;
+        util::Json dec_obj = util::Json::object();
+        util::Json stack_array = util::Json::array();
+        util::Json show_obj = util::Json::object();
         const auto &stack = s->decoder();
         const auto &decoderList = stack->stack();
 
         for(auto dec : decoderList) 
         {
-            QJsonArray ch_array;
+            util::Json ch_array = util::Json::array();
             const srd_decoder *const d = dec->decoder();;
             const bool have_probes = (d->channels || d->opt_channels) != 0;
 
             if (have_probes) {
                 auto binded_probes = dec->binded_probe_list();
                 for(auto probe : binded_probes) {
-                    QJsonObject ch_obj;
+                    util::Json ch_obj = util::Json::object();
                     int binded_index = dec->binded_probe_index(probe);
-                    ch_obj[probe->id] = QJsonValue::fromVariant(binded_index);
+                    ch_obj[probe->id] = binded_index;
                     ch_array.push_back(ch_obj);
                 }
             }
 
-            QJsonObject options_obj;
-
+                        util::Json options_obj = util::Json::object();
             for (GSList *l = d->options; l; l = l->next)
             {
                 const srd_decoder_option *const opt =
@@ -1739,20 +1742,20 @@ bool StoreSession::gen_decoders_json(QJsonArray &array)
                 if (g_variant_is_of_type(opt->def, G_VARIANT_TYPE("d"))) {
                     GVariant *const var = dec->get_option(opt->id);
                     if (var != NULL) {
-                        options_obj[opt->id] = QJsonValue::fromVariant(g_variant_get_double(var));
+                        options_obj[opt->id] = g_variant_get_double(var);
                         g_variant_unref(var);
                     }
                 } else if (g_variant_is_of_type(opt->def, G_VARIANT_TYPE("x"))) {
                     GVariant *const var = dec->get_option(opt->id);
                     if (var != NULL) {
-                        options_obj[opt->id] = QJsonValue::fromVariant(get_integer(var));
+                        options_obj[opt->id] = get_integer(var);
                         g_variant_unref(var);
                     }
                 } else if (g_variant_is_of_type(opt->def, G_VARIANT_TYPE("s"))) {
                     GVariant *const var = dec->get_option(opt->id);
                     if (var != NULL) {
                         const char *sz = g_variant_get_string(var, NULL);
-                        options_obj[opt->id] = QJsonValue::fromVariant(QString(sz));
+                        options_obj[opt->id] = std::string(sz);
                         g_variant_unref(var);
                     }
                 }else {
@@ -1761,28 +1764,28 @@ bool StoreSession::gen_decoders_json(QJsonArray &array)
             }
 
             if (have_probes) {
-                dec_obj["id"] = QJsonValue::fromVariant(QString(d->id));
+                dec_obj["id"] = std::string(d->id);
                 dec_obj["channel"] = ch_array;
                 dec_obj["options"] = options_obj;
             } else {
-                QJsonObject stack_obj;
-                stack_obj["id"] = QJsonValue::fromVariant(QString(d->id));
+                util::Json stack_obj = util::Json::object();
+                stack_obj["id"] = std::string(d->id);
                 stack_obj["options"] = options_obj;
                 stack_array.push_back(stack_obj);
             }
-            show_obj[d->id] = QJsonValue::fromVariant(dec->shown());
+            show_obj[d->id] = dec->shown();
         }
         
         dec_obj["version"] = DEOCDER_CONFIG_VERSION;
-        dec_obj["label"] = QString(s->get_name().toUtf8().data());
+        dec_obj["label"] = std::string(s->get_name().c_str());
         dec_obj["stacked decoders"] = stack_array;
         dec_obj["view_index"] = s->get_view_index();
 
         auto rows = stack->get_rows_gshow();
         for (auto i = rows.begin(); i != rows.end(); i++) {
             pv::data::decode::Row _row = (*i).first;
-            QString kn = _row.title_id();
-            show_obj[kn] = QJsonValue::fromVariant((*i).second);
+            std::string kn = _row.title_id();
+            show_obj[kn] = (*i).second;
         }
         dec_obj["show"] = show_obj;
 
@@ -1792,44 +1795,44 @@ bool StoreSession::gen_decoders_json(QJsonArray &array)
     return true;
 }
 
-bool StoreSession::add_saved_decoder(const QString &saved_id,
+bool StoreSession::add_saved_decoder(const std::string &saved_id,
                                      std::list<pv::data::decode::Decoder*> &sub_decoders,
                                      DecoderLoadResult &result)
 {
     // Core part of the former ProtocolDock::add_protocol_by_id(); the dock
     // row is now built by the UI from SigSession::get_decode_signals().
     srd_decoder *const decoder =
-        data::decode::find_decoder_by_saved_id(saved_id.toStdString());
+        data::decode::find_decoder_by_saved_id(saved_id);
     if (decoder == NULL) {
-        dsv_err("Protocol not exists! id:%s", saved_id.toUtf8().data());
-        result.error = QString("Unknown decoder: %1").arg(saved_id);
+        dsv_err("Protocol not exists! id:%s", saved_id.c_str());
+        result.error = util::arg("Unknown decoder: %1", saved_id);
         return false;
     }
-    result.resolved_id = QString(decoder->id);
+    result.resolved_id = std::string(decoder->id);
 
     DecoderStatus *dstatus = new DecoderStatus();
     dstatus->m_format = (int)DecoderDataFormat::hex;
 
-    QString protocolId(decoder->id);
+    std::string protocolId(decoder->id);
     if (sub_decoders.size()) {
         auto it = sub_decoders.end();
         it--;
-        protocolId = QString((*it)->decoder()->id);
+        protocolId = std::string((*it)->decoder()->id);
     }
 
-    std::string fmt = AppConfig::Instance().GetProtocolFormat(protocolId.toStdString());
+    std::string fmt = AppConfig::Instance().GetProtocolFormat(protocolId);
     if (fmt != "")
         dstatus->m_format = DecoderDataFormat::Parse(fmt.c_str());
 
     model::Trace *trace = NULL;
     if (!_session->add_decoder(decoder, true, dstatus, sub_decoders, trace)) {
-        result.error = QString("Failed to add decoder: %1").arg(saved_id);
+        result.error = util::arg("Failed to add decoder: %1", saved_id);
         return false;
     }
     return true;
 }
 
-bool StoreSession::load_decoders(QJsonArray &dec_array,
+bool StoreSession::load_decoders(const util::Json &dec_array,
                                  std::vector<DecoderLoadResult> *results)
 {
     if (_session->get_device()->get_work_mode() != LOGIC)
@@ -1838,7 +1841,7 @@ bool StoreSession::load_decoders(QJsonArray &dec_array,
         return false;
     }
 
-    if (dec_array.isEmpty()){
+    if (dec_array.empty()){
         dsv_info("StoreSession::load_decoders(), json object array is empty.");
         return false;
     }
@@ -1846,16 +1849,16 @@ bool StoreSession::load_decoders(QJsonArray &dec_array,
     // Index of the last decoder created: positional, after the session's own.
     int dec_index = static_cast<int>(_session->get_decode_signals().size()) - 1;
     
-    for (const QJsonValue &dec_value : dec_array)
+    for (const util::Json &dec_value : util::json_array(dec_array))
     {
-        QJsonObject dec_obj = dec_value.toObject(); 
+        const util::Json &dec_obj = util::json_object(dec_value);
         std::vector<model::DecodeTrace*> &pre_dsigs = _session->get_decode_signals();
         std::list<pv::data::decode::Decoder*> sub_decoders;
 
         //get sub decoders
-        if (dec_obj.contains("stacked decoders")) {
-                for(const QJsonValue &value : dec_obj["stacked decoders"].toArray()) {
-                    QJsonObject stacked_obj = value.toObject();
+        if (util::json_contains(dec_obj, "stacked decoders")) {
+                for(const util::Json &value : util::json_array(util::json_member(dec_obj, "stacked decoders"))) {
+                    const util::Json &stacked_obj = util::json_object(value);
 
                     GSList *dl = g_slist_copy((GSList*)srd_decoder_list());
                     for(; dl; dl = dl->next) {
@@ -1863,7 +1866,7 @@ bool StoreSession::load_decoders(QJsonArray &dec_array,
                         assert(d);
 
                         const std::string stacked_id = data::decode::resolve_decoder_id(
-                            stacked_obj["id"].toString().toStdString());
+                            util::json_string(util::json_member(stacked_obj, "id")));
                         if (stacked_id == d->id) {
                             sub_decoders.push_back(new data::decode::Decoder(d));
                             break;
@@ -1875,7 +1878,7 @@ bool StoreSession::load_decoders(QJsonArray &dec_array,
 
         //create protocol
         DecoderLoadResult load_result;
-        load_result.saved_id = dec_obj["id"].toString();
+        load_result.saved_id = util::json_string(util::json_member(dec_obj, "id"));
         bool ret = add_saved_decoder(load_result.saved_id, sub_decoders, load_result);
         if (!ret)
         {
@@ -1902,15 +1905,15 @@ bool StoreSession::load_decoders(QJsonArray &dec_array,
         if (dec_trace == NULL){
             dsv_err("StoreSession::load_decoders(): decoder %d (id \"%s\") is not in "
                     "session@%p; skipping label/view_index.",
-                    dec_index, dec_obj["id"].toString().toUtf8().data(), (void*)_session);
+                    dec_index, util::json_string(util::json_member(dec_obj, "id")).c_str(), (void*)_session);
         }
         else {
-            if (dec_obj.contains("label")){
-                _session->set_decoder_row_label(dec_index, dec_obj["label"].toString());
+            if (util::json_contains(dec_obj, "label")){
+                _session->set_decoder_row_label(dec_index, util::json_string(util::json_member(dec_obj, "label")));
             }
 
-            if (dec_obj.contains("view_index")){
-                dec_trace->set_view_index(dec_obj["view_index"].toInt());
+            if (util::json_contains(dec_obj, "view_index")){
+                dec_trace->set_view_index(util::json_int(util::json_member(dec_obj, "view_index")));
             }
         }
 
@@ -1929,18 +1932,17 @@ bool StoreSession::load_decoders(QJsonArray &dec_array,
             for(auto dec : decoder_list) 
             {
                 const srd_decoder *const d = dec->decoder();
-                QJsonObject options_obj;
-
+                                util::Json options_obj = util::Json::object();
                 if (dec == decoder_list.front()) {
                     std::map<const srd_channel*, int> probe_map;
                     // Load the mandatory channels
                     for(l = d->channels; l; l = l->next) {
                         const struct srd_channel *const pdch = (struct srd_channel *)l->data;
 
-                        for (const QJsonValue &value : dec_obj["channel"].toArray()) {
-                            QJsonObject ch_obj = value.toObject();
-                            if (ch_obj.contains(pdch->id)) {
-                                int bind_chan = ch_obj[pdch->id].toInt();
+                        for (const util::Json &value : util::json_array(util::json_member(dec_obj, "channel"))) {
+                            const util::Json &ch_obj = util::json_object(value);
+                            if (util::json_contains(ch_obj, pdch->id)) {
+                                int bind_chan = util::json_int(util::json_member(ch_obj, pdch->id));
                                 probe_map[pdch] = bind_chan;
 
                                 auto fd_it = find(bind_indexs.begin(), bind_indexs.end(), bind_chan);
@@ -1955,10 +1957,10 @@ bool StoreSession::load_decoders(QJsonArray &dec_array,
                     for(l = d->opt_channels; l; l = l->next) {
                         const struct srd_channel *const pdch = (struct srd_channel *)l->data;
 
-                        for (const QJsonValue &value : dec_obj["channel"].toArray()) {
-                            QJsonObject ch_obj = value.toObject();
-                            if (ch_obj.contains(pdch->id)) {
-                                int bind_chan = ch_obj[pdch->id].toInt();
+                        for (const util::Json &value : util::json_array(util::json_member(dec_obj, "channel"))) {
+                            const util::Json &ch_obj = util::json_object(value);
+                            if (util::json_contains(ch_obj, pdch->id)) {
+                                int bind_chan = util::json_int(util::json_member(ch_obj, pdch->id));
                                 probe_map[pdch] = bind_chan;
 
                                 auto fd_it = find(bind_indexs.begin(), bind_indexs.end(), bind_chan);
@@ -1969,14 +1971,14 @@ bool StoreSession::load_decoders(QJsonArray &dec_array,
                         }
                     }
                     dec->set_probes(probe_map);
-                    options_obj = dec_obj["options"].toObject();
+                    options_obj = util::json_object(util::json_member(dec_obj, "options"));
                 }
                 else {
-                    for(const QJsonValue &value : dec_obj["stacked decoders"].toArray()) {
-                        QJsonObject stacked_obj = value.toObject();
+                    for(const util::Json &value : util::json_array(util::json_member(dec_obj, "stacked decoders"))) {
+                        const util::Json &stacked_obj = util::json_object(value);
                         if (data::decode::resolve_decoder_id(
-                                stacked_obj["id"].toString().toStdString()) == d->id) {
-                            options_obj = stacked_obj["options"].toObject();
+                                util::json_string(util::json_member(stacked_obj, "id"))) == d->id) {
+                            options_obj = util::json_object(util::json_member(stacked_obj, "options"));
                             break;
                         }
                     }
@@ -1985,60 +1987,61 @@ bool StoreSession::load_decoders(QJsonArray &dec_array,
                 for (l = d->options; l; l = l->next) {
                     const srd_decoder_option *const opt = (srd_decoder_option*)l->data;
 
-                    if (options_obj.contains(opt->id)) 
+                    if (util::json_contains(options_obj, opt->id))
                     {
                         GVariant *new_value = NULL;
                         // When the numberic value is a string, it got zero always,
                         // so must convert from string.
-                        QString vs = options_obj[opt->id].toString();
+                        const util::Json &opt_value = util::json_member(options_obj, opt->id);
+                        std::string vs = util::json_string(opt_value);
 
                         if (g_variant_is_of_type(opt->def, G_VARIANT_TYPE("d"))) 
                         {
-                            double vi = options_obj[opt->id].toDouble();
-                            if (vs != "") vi = vs.toDouble();
+                            double vi = util::json_double(opt_value);
+                            if (vs != "") { double parsed = 0; vi = util::to_double(vs, parsed) ? parsed : 0.0; }
                             new_value = g_variant_new_double(vi);
                         }
                         else if (g_variant_is_of_type(opt->def, G_VARIANT_TYPE("x"))) {
                             const GVariantType *const type = g_variant_get_type(opt->def);
 
                             if (g_variant_type_equal(type, G_VARIANT_TYPE_BYTE)){
-                                int vi = options_obj[opt->id].toInt();                               
-                                if (vs != "") vi = vs.toInt();
+                                int vi = util::json_int(opt_value);
+                                if (vs != "") { int parsed = 0; vi = util::to_int(vs, parsed) ? parsed : 0; }
                                 new_value = g_variant_new_byte(vi);
                             }
                             else if (g_variant_type_equal(type, G_VARIANT_TYPE_INT16)){
-                                int vi = options_obj[opt->id].toInt();                               
-                                if (vs != "") vi = vs.toInt();
+                                int vi = util::json_int(opt_value);
+                                if (vs != "") { int parsed = 0; vi = util::to_int(vs, parsed) ? parsed : 0; }
                                 new_value = g_variant_new_int16(vi);
                             }
                             else if (g_variant_type_equal(type, G_VARIANT_TYPE_UINT16)){
-                                int vi = options_obj[opt->id].toInt();                               
-                                if (vs != "") vi = vs.toInt();
+                                int vi = util::json_int(opt_value);
+                                if (vs != "") { int parsed = 0; vi = util::to_int(vs, parsed) ? parsed : 0; }
                                 new_value = g_variant_new_uint16(vi);
                             }
                             else if (g_variant_type_equal(type, G_VARIANT_TYPE_INT32)){
-                                int vi = options_obj[opt->id].toInt();                               
-                                if (vs != "") vi = vs.toInt();
+                                int vi = util::json_int(opt_value);
+                                if (vs != "") { int parsed = 0; vi = util::to_int(vs, parsed) ? parsed : 0; }
                                 new_value = g_variant_new_int32(vi);
                             }
                             else if (g_variant_type_equal(type, G_VARIANT_TYPE_UINT32)){
-                                int vi = options_obj[opt->id].toInt();                               
-                                if (vs != "") vi = vs.toInt();
+                                int vi = util::json_int(opt_value);
+                                if (vs != "") { int parsed = 0; vi = util::to_int(vs, parsed) ? parsed : 0; }
                                 new_value = g_variant_new_uint32(vi);
                             }
                             else if (g_variant_type_equal(type, G_VARIANT_TYPE_INT64)){
-                                int vi = options_obj[opt->id].toInt();                               
-                                if (vs != "") vi = vs.toInt();
+                                int vi = util::json_int(opt_value);
+                                if (vs != "") { int parsed = 0; vi = util::to_int(vs, parsed) ? parsed : 0; }
                                 new_value = g_variant_new_int64(vi);
                             }
                             else if (g_variant_type_equal(type, G_VARIANT_TYPE_UINT64)){
-                                int vi = options_obj[opt->id].toInt();                               
-                                if (vs != "") vi = vs.toInt();
+                                int vi = util::json_int(opt_value);
+                                if (vs != "") { int parsed = 0; vi = util::to_int(vs, parsed) ? parsed : 0; }
                                 new_value = g_variant_new_uint64(vi);
                             }
                         }
                         else if (g_variant_is_of_type(opt->def, G_VARIANT_TYPE("s"))) {
-                            new_value = g_variant_new_string(vs.toUtf8().data());
+                            new_value = g_variant_new_string(vs.c_str());
                         }
 
                         if (new_value != NULL){
@@ -2048,10 +2051,10 @@ bool StoreSession::load_decoders(QJsonArray &dec_array,
                 }
                 dec->commit();
 
-                if (dec_obj.contains("show")) {
-                    QJsonObject show_obj = dec_obj["show"].toObject();
-                    if (show_obj.contains(d->id)) {
-                        dec->show(show_obj[d->id].toBool());
+                if (util::json_contains(dec_obj, "show")) {
+                    const util::Json &show_obj = util::json_object(util::json_member(dec_obj, "show"));
+                    if (util::json_contains(show_obj, d->id)) {
+                        dec->show(util::json_bool(util::json_member(show_obj, d->id)));
                     }
                 }
             }
@@ -2065,24 +2068,24 @@ bool StoreSession::load_decoders(QJsonArray &dec_array,
 
             int decoder_cfg_version = -1;
 
-            if (dec_obj.contains("version")){
-                decoder_cfg_version = dec_obj["version"].toInt();
+            if (util::json_contains(dec_obj, "version")){
+                decoder_cfg_version = util::json_int(util::json_member(dec_obj, "version"));
             }
 
-            if (dec_obj.contains("show")) {
-                QJsonObject show_obj = dec_obj["show"].toObject();
+            if (util::json_contains(dec_obj, "show")) {
+                const util::Json &show_obj = util::json_object(util::json_member(dec_obj, "show"));
                 std::map<const pv::data::decode::Row, bool> rows = stack->get_rows_gshow();
 
                 for (auto i = rows.begin();i != rows.end(); i++) {
-                    QString key;
+                    std::string key;
 
                     if (decoder_cfg_version == -1)
                         key = (*i).first.title();
                     else
                         key = (*i).first.title_id();
 
-                    if (show_obj.contains(key)) {
-                        bool bShow = show_obj[key].toBool();
+                    if (util::json_contains(show_obj, key)) {
+                        bool bShow = util::json_bool(util::json_member(show_obj, key));
                         const pv::data::decode::Row r = (*i).first;
                         stack->set_rows_gshow(r, bShow);
                     }
@@ -2129,22 +2132,43 @@ double StoreSession::get_integer(GVariant *var)
     return val;
 }
 
+// "-yyMMdd-hhmmss" of the session time; nothing before a time was set.
+static std::string session_time_text(int64_t ms)
+{
+    return ms == 0 ? std::string() : util::format_time(ms, "-yyMMdd-hhmmss");
+}
+
+// The device name without outer white space, inner white space runs turned into '-'.
+static std::string dashed_device_name(const std::string &name)
+{
+    std::string out;
+    bool in_space = false;
+    for (char c : util::trim(name)) {
+        const bool space = c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f';
+        if (space) {
+            if (!in_space)
+                out += '-';
+        } else {
+            out += c;
+        }
+        in_space = space;
+    }
+    return out;
+}
+
 // Default file names only; picking the path (and remembering the folder in
 // AppConfig::userHistory) is up to the UI's native file dialog.
-QString StoreSession::MakeSaveFile()
+std::string StoreSession::MakeSaveFile()
 {
-    QString default_name;
-    QString device_name = _session->get_device()->name().trimmed();
-    device_name.replace(QRegularExpression("\\s+"), "-");
-
+    std::string default_name;
+        std::string device_name = dashed_device_name(_session->get_device()->name());
     AppConfig &app = AppConfig::Instance(); 
     if (app.userHistory.saveDir != "")
     {
         default_name = app.userHistory.saveDir + "/"  + device_name + "-";
     } 
     else{
-        QDir _dir;
-        QString _root = _dir.home().path();                
+                std::string _root = util::home_dir();
         default_name =  _root + "/" + device_name + "-";
     } 
 
@@ -2157,10 +2181,9 @@ QString StoreSession::MakeSaveFile()
         }
     }
 
-    default_name += _session->get_session_time().toString("-yyMMdd-hhmmss");
+    default_name += session_time_text(_session->get_session_time_ms());
 
-    QFileInfo f(default_name);
-    if (f.suffix().compare("dsl"))
+    if (util::suffix(default_name).compare("dsl"))
     {
         //Tr
         default_name.append(".dsl");
@@ -2169,20 +2192,17 @@ QString StoreSession::MakeSaveFile()
     return default_name;     
 }
 
-QString StoreSession::MakeExportFile()
+std::string StoreSession::MakeExportFile()
 {
-    QString default_name;
-    QString device_name = _session->get_device()->name().trimmed();
-    device_name.replace(QRegularExpression("\\s+"), "-");
+    std::string default_name;
+        std::string device_name = dashed_device_name(_session->get_device()->name());
     AppConfig &app = AppConfig::Instance();  
-    
     if (app.userHistory.exportDir != "")
     {
         default_name = app.userHistory.exportDir  + "/"  + device_name + "-";
     } 
     else{
-        QDir _dir;
-        QString _root = _dir.home().path();    
+                std::string _root = util::home_dir();
         default_name =  _root + "/" + device_name + "-";
     }  
 
@@ -2193,19 +2213,19 @@ QString StoreSession::MakeExportFile()
             break;
         }
     }
-    default_name += _session->get_session_time().toString("-yyMMdd-hhmmss");
+    default_name += session_time_text(_session->get_session_time_ms());
 
-    const QVector<data::FormatCapability> formats = data::exportFormats();
+    const std::vector<data::FormatCapability> formats = data::exportFormats();
 
-    QString selfilter;
+    std::string selfilter;
     const data::FormatCapability *selected_format = nullptr;
-    if (!_selectedOutputFormatId.isEmpty()) {
+    if (!_selectedOutputFormatId.empty()) {
         selected_format = data::findFormatById(formats, _selectedOutputFormatId);
         if (selected_format)
             selfilter = selected_format->dialogFilter;
     }
 
-    if (selfilter.isEmpty() && app.userHistory.exportFormat != ""
+    if (selfilter.empty() && app.userHistory.exportFormat != ""
             && _session->get_device()->get_work_mode() == LOGIC){
         for (const data::FormatCapability &format : formats) {
             if (format.dialogFilter == app.userHistory.exportFormat) {
@@ -2218,7 +2238,7 @@ QString StoreSession::MakeExportFile()
         }
     }
 
-    if (selfilter.isEmpty()) {
+    if (selfilter.empty()) {
         selected_format = data::findFormatById(formats, "csv");
         if (selected_format) {
             selfilter = selected_format->dialogFilter;
@@ -2227,11 +2247,10 @@ QString StoreSession::MakeExportFile()
         }
     }
 
-    QFileInfo f(default_name);
-    if (f.suffix().isEmpty() && selected_format && !selected_format->extensions.isEmpty())
-        default_name += "." + selected_format->extensions.first();
+    if (util::suffix(default_name).empty() && selected_format && !selected_format->extensions.empty())
+        default_name += "." + selected_format->extensions.front();
 
-    _suffix = QFileInfo(default_name).suffix();
+    _suffix = util::suffix(default_name);
 
     _file_name = default_name;
     return default_name;    

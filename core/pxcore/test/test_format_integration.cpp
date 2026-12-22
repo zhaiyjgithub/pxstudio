@@ -18,6 +18,13 @@
  */
 
 #define BOOST_TEST_MODULE DSViewFormatIntegration
+#include <string>
+#include "../pv/util/strutil.h"
+#include "../pv/util/paths.h"
+#include "../pv/util/value.h"
+#include "../pv/util/tempdir.h"
+#include <map>
+#include <cstdint>
 #include <boost/test/included/unit_test.hpp>
 
 #include <array>
@@ -25,10 +32,10 @@
 #include <vector>
 
 #include <QCoreApplication>
-#include <QFile>
-#include <QFileInfo>
+
+
 #include <QThread>
-#include <QTemporaryDir>
+
 
 #include <zlib.h>
 
@@ -69,17 +76,17 @@ public:
     void update_capture() override {}
     void cur_snap_samplerate_changed() override {}
     void signals_changed() override {}
-    void receive_trigger(quint64) override {}
+    void receive_trigger(uint64_t) override {}
     void frame_ended() override { ++frame_ended_count; }
     void frame_began() override { ++frame_began_count; }
     void show_region(uint64_t, uint64_t, bool) override {}
     void show_wait_trigger() override {}
     void repeat_hold(int) override {}
     void decode_done() override {}
-    void receive_data_len(quint64) override {}
+    void receive_data_len(uint64_t) override {}
     void receive_header() override { ++header_count; }
     void trigger_message(int) override {}
-    void delay_prop_msg(QString) override {}
+    void delay_prop_msg(const std::string &) override {}
 
     unsigned int data_updated_count = 0;
     unsigned int frame_began_count = 0;
@@ -112,7 +119,7 @@ std::unique_ptr<CanonicalSession> importCanonicalSession()
     capture->session->set_callback(&capture->callback);
     capture->session->set_as_current();
 
-    const QString file_name = QStringLiteral(DSVIEW_FORMAT_FIXTURE_PATH);
+    const std::string file_name = std::string(DSVIEW_FORMAT_FIXTURE_PATH);
     pv::data::CsvImportPlan plan;
     BOOST_REQUIRE(pv::data::estimateDsViewCsvImportPlan(file_name, plan));
 
@@ -125,28 +132,28 @@ std::unique_ptr<CanonicalSession> importCanonicalSession()
     sr_input_options_free(definitions);
 
     capture->result = pv::data::InputImporter::importFile(
-        *capture->session, QStringLiteral("csv"), file_name, options);
+        *capture->session, std::string("csv"), file_name, options);
     return capture;
 }
 
-std::unique_ptr<CanonicalSession> importGenerated(const QString &format_id,
-                                                   const QString &path)
+std::unique_ptr<CanonicalSession> importGenerated(const std::string &format_id,
+                                                   const std::string &path)
 {
     (void)canonicalSession();
     auto capture = std::make_unique<CanonicalSession>();
     capture->session->set_callback(&capture->callback);
     capture->session->set_as_current();
-    QMap<QString, QVariant> values;
-    values.insert(QStringLiteral("numchannels"), 8);
-    values.insert(QStringLiteral("samplerate"), QVariant::fromValue<qulonglong>(1000000));
+    std::map<std::string, pv::util::Value> values;
+    values.emplace(std::string("numchannels"), 8);
+    values.emplace(std::string("samplerate"), uint64_t(1000000));
     capture->result = pv::data::InputImporter::importFile(
         *capture->session, format_id, path, pv::data::IoOptions::fromValues(values));
     return capture;
 }
 
-std::unique_ptr<CanonicalSession> importGenerated(const QString &format_id,
-                                                   const QString &path,
-                                                   QMap<QString, QVariant> values)
+std::unique_ptr<CanonicalSession> importGenerated(const std::string &format_id,
+                                                   const std::string &path,
+                                                   std::map<std::string, pv::util::Value> values)
 {
     (void)canonicalSession();
     auto capture = std::make_unique<CanonicalSession>();
@@ -157,20 +164,18 @@ std::unique_ptr<CanonicalSession> importGenerated(const QString &format_id,
     return capture;
 }
 
-QString writeFixture(QTemporaryDir &temporary, const QString &name,
-                     const QByteArray &bytes)
+std::string writeFixture(pv::util::TempDir &temporary, const std::string &name,
+                     const std::string &bytes)
 {
-    const QString path = temporary.filePath(name);
-    QFile file(path);
-    BOOST_REQUIRE(file.open(QIODevice::WriteOnly));
-    BOOST_REQUIRE_EQUAL(file.write(bytes), bytes.size());
+    const std::string path = temporary.file_path(name);
+        BOOST_REQUIRE(pv::util::write_file(path, bytes));
     return path;
 }
 
-QString writeMsoArchive(QTemporaryDir &temporary, const QString &name)
+std::string writeMsoArchive(pv::util::TempDir &temporary, const std::string &name)
 {
-    const QString path = temporary.filePath(name);
-    const QByteArray header =
+    const std::string path = temporary.file_path(name);
+    const std::string header =
         "[version]\n"
         "version = 3\n"
         "[header]\n"
@@ -187,26 +192,26 @@ QString writeMsoArchive(QTemporaryDir &temporary, const QString &name)
         "samplerate = 1 MHz\n"
         "logic probe0 = D0\n"
         "analog probe0 = A0\n";
-    const QByteArray logic(8, static_cast<char>(0x55));
-    const QByteArray analog = QByteArray::fromHex("34127856bc9af0de");
-    const QByteArray session("{}");
-    const QByteArray decoders("[]");
+    const std::string logic(8, static_cast<char>(0x55));
+    const std::string analog = pv::util::from_hex("34127856bc9af0de");
+    const std::string session("{}");
+    const std::string decoders("[]");
 
     ZipMaker archive;
-    const std::string native_path = path.toUtf8().toStdString();
+    const std::string native_path = path;
     BOOST_REQUIRE(archive.CreateNew(native_path.c_str(), false));
-    BOOST_REQUIRE(archive.AddFromBuffer("header", header.constData(), header.size()));
-    BOOST_REQUIRE(archive.AddFromBuffer("session", session.constData(), session.size()));
-    BOOST_REQUIRE(archive.AddFromBuffer("decoders", decoders.constData(), decoders.size()));
-    BOOST_REQUIRE(archive.AddFromBuffer("L-0/0", logic.constData(), logic.size()));
-    BOOST_REQUIRE(archive.AddFromBuffer("A-0/0", analog.constData(), analog.size()));
+    BOOST_REQUIRE(archive.AddFromBuffer("header", header.data(), header.size()));
+    BOOST_REQUIRE(archive.AddFromBuffer("session", session.data(), session.size()));
+    BOOST_REQUIRE(archive.AddFromBuffer("decoders", decoders.data(), decoders.size()));
+    BOOST_REQUIRE(archive.AddFromBuffer("L-0/0", logic.data(), logic.size()));
+    BOOST_REQUIRE(archive.AddFromBuffer("A-0/0", analog.data(), analog.size()));
     BOOST_REQUIRE(archive.Close());
     return path;
 }
 
-ds_device_handle addMsoArchiveDevice(const QString &path)
+ds_device_handle addMsoArchiveDevice(const std::string &path)
 {
-    BOOST_REQUIRE_EQUAL(ds_device_from_file(path.toUtf8().constData()), SR_OK);
+    BOOST_REQUIRE_EQUAL(ds_device_from_file(path.c_str()), SR_OK);
     ds_device_base_info *devices = nullptr;
     int count = 0;
     BOOST_REQUIRE_EQUAL(ds_get_device_list(&devices, &count), SR_OK);
@@ -226,19 +231,19 @@ void waitForCaptureEnd(HeadlessSessionCallback &callback)
     BOOST_REQUIRE_EQUAL(callback.frame_ended_count, 1U);
 }
 
-void appendU32(QByteArray &data, uint32_t value)
+void appendU32(std::string &data, uint32_t value)
 {
     for (int shift = 0; shift < 32; shift += 8)
-        data.append(static_cast<char>((value >> shift) & 0xff));
+        data.push_back(static_cast<char>((value >> shift) & 0xff));
 }
 
-void appendU64(QByteArray &data, uint64_t value)
+void appendU64(std::string &data, uint64_t value)
 {
     for (int shift = 0; shift < 64; shift += 8)
-        data.append(static_cast<char>((value >> shift) & 0xff));
+        data.push_back(static_cast<char>((value >> shift) & 0xff));
 }
 
-void appendDouble(QByteArray &data, double value)
+void appendDouble(std::string &data, double value)
 {
     uint64_t bits = 0;
     static_assert(sizeof(bits) == sizeof(value), "double must be 64-bit");
@@ -246,9 +251,9 @@ void appendDouble(QByteArray &data, double value)
     appendU64(data, bits);
 }
 
-QByteArray saleaeFixture()
+std::string saleaeFixture()
 {
-    QByteArray data("<SALEAE>");
+    std::string data("<SALEAE>");
     appendU32(data, 0);
     appendU32(data, 0);
     appendU32(data, 0);
@@ -261,28 +266,28 @@ QByteArray saleaeFixture()
     return data;
 }
 
-QByteArray isfFixture()
+std::string isfFixture()
 {
-    QByteArray data;
+    std::string data;
     data.append("NR_PT 3;YOFF 0;YZERO 0;YMULT 1;XINCR 0.5;");
     data.append("BYT_NR 1;BYT_OR LSB;BN_FMT RI;ENCDG BIN;");
     data.append("WFID \"CH1,DC\";CURVE #13");
-    data.append(QByteArray::fromHex("000102"));
+    data.append(pv::util::from_hex("000102"));
     return data;
 }
 
-QByteArray trace32Fixture()
+std::string trace32Fixture()
 {
-    QByteArray data(0x50, '\0');
-    const QByteArray name("trace32 power integrator data");
+    std::string data(0x50, '\0');
+    const std::string name("trace32 power integrator data");
     std::copy(name.begin(), name.end(), data.begin());
     data[0x20] = 0x01;
     data[0x36] = 0x08;
     data[0x38] = 28;
     data[0x3c] = 0x02;
     data[0x40] = 0x02;
-    QByteArray first(28, '\0');
-    QByteArray second(28, '\0');
+    std::string first(28, '\0');
+    std::string second(28, '\0');
     first[0x08] = 0x01;
     second[0x00] = 0x01;
     data.append(first);
@@ -290,10 +295,10 @@ QByteArray trace32Fixture()
     return data;
 }
 
-QByteArray stfFixture()
+std::string stfFixture()
 {
-    QByteArray raw;
-    QByteArray compressed(1600, '\0');
+    std::string raw;
+    std::string compressed(1600, '\0');
     lzo_uint compressed_size = compressed.size();
     std::vector<unsigned char> workmem(LZO1X_1_MEM_COMPRESS);
 
@@ -304,33 +309,33 @@ QByteArray stfFixture()
     for (int cluster = 0; cluster < 64; ++cluster)
         for (int sample = 0; sample < 7; ++sample) {
             const uint16_t value = ((cluster * 7 + sample) & 1) ? 1 : 0;
-            raw.append(static_cast<char>(value & 0xff));
-            raw.append(static_cast<char>(value >> 8));
+            raw.push_back(static_cast<char>(value & 0xff));
+            raw.push_back(static_cast<char>(value >> 8));
         }
     BOOST_REQUIRE_EQUAL(raw.size(), 1440);
     BOOST_REQUIRE_EQUAL(lzo1x_1_compress(
-        reinterpret_cast<const unsigned char *>(raw.constData()), raw.size(),
+        reinterpret_cast<const unsigned char *>(raw.data()), raw.size(),
         reinterpret_cast<unsigned char *>(compressed.data()), &compressed_size,
         workmem.data()), 0);
     compressed.resize(static_cast<int>(compressed_size));
 
-    QByteArray data("Sigma Test File", 16);
+    std::string data("Sigma Test File", 16);
     data.append("TestFirstTS=0\r\nTestLengthTS=447\r\n");
     data.append("Sigma.ClockSource=ClockScheme=0;Period=1\r\n");
     data.append("Sigma.SigmaInputs=A0\r\n");
     data.append("Traces.Traces=Type=Input:Caption=D0:Input0=0\r\n");
-    data.append('\0');
+    data.push_back('\0');
     appendU32(data, static_cast<uint32_t>(compressed.size()));
-    appendU32(data, crc32(0, reinterpret_cast<const Bytef *>(compressed.constData()), compressed.size()));
+    appendU32(data, crc32(0, reinterpret_cast<const Bytef *>(compressed.data()), compressed.size()));
     data.append(compressed);
     appendU32(data, 0xffffffffu); appendU32(data, 0);
     return data;
 }
 
-QByteArray logicportFixture()
+std::string logicportFixture()
 {
     const char dc1 = '\x11';
-    QByteArray data;
+    std::string data;
     data += "Version"; data += dc1; data += "1.2"; data += dc1;
     data += "123"; data += dc1;
     data += " CAUTION: Do not change the contents of this file.\r\n";
@@ -348,7 +353,7 @@ QByteArray logicportFixture()
 CanonicalSession &canonicalSession()
 {
     static std::unique_ptr<CanonicalSession> capture = importCanonicalSession();
-    BOOST_REQUIRE_MESSAGE(capture->result.ok, capture->result.error.toStdString());
+    BOOST_REQUIRE_MESSAGE(capture->result.ok, capture->result.error);
     return *capture;
 }
 
@@ -370,24 +375,24 @@ void assertCanonicalLogic(pv::SigSession &session)
     }
 }
 
-QString exportCanonical(const QString &format_id, QTemporaryDir &temporary)
+std::string exportCanonical(const std::string &format_id, pv::util::TempDir &temporary)
 {
     auto &source = canonicalSession();
     const auto formats = pv::data::exportFormats();
     const auto *format = pv::data::findFormatById(formats, format_id);
     BOOST_REQUIRE(format != nullptr);
 
-    const QString suffix = format->extensions.isEmpty()
+    const std::string suffix = format->extensions.empty()
         ? format_id
-        : format->extensions.first();
-    const QString path = temporary.filePath(QStringLiteral("canonical.") + suffix);
+        : format->extensions.front();
+    const std::string path = temporary.file_path(std::string("canonical.") + suffix);
     pv::StoreSession store(source.session.get());
     store.setSelectedOutputFormatId(format_id);
     store.setOutputFileName(path);
-    BOOST_REQUIRE_MESSAGE(store.export_start(), store.error().toStdString());
+    BOOST_REQUIRE_MESSAGE(store.export_start(), store.error());
     store.wait();
-    BOOST_REQUIRE_MESSAGE(store.error().isEmpty(), store.error().toStdString());
-    BOOST_REQUIRE(QFileInfo(path).size() > 0);
+    BOOST_REQUIRE_MESSAGE(store.error().empty(), store.error());
+    BOOST_REQUIRE(pv::util::file_size(path) > 0);
     return path;
 }
 
@@ -396,13 +401,13 @@ QString exportCanonical(const QString &format_id, QTemporaryDir &temporary)
 BOOST_AUTO_TEST_CASE(store_session_uses_explicit_output_file_name)
 {
     pv::StoreSession store(nullptr);
-    QTemporaryDir temporary;
-    BOOST_REQUIRE(temporary.isValid());
+    pv::util::TempDir temporary;
+    BOOST_REQUIRE(temporary.is_valid());
 
-    const QString path = temporary.filePath(QStringLiteral("capture.vcd"));
+    const std::string path = temporary.file_path(std::string("capture.vcd"));
     store.setOutputFileName(path);
 
-    BOOST_CHECK_EQUAL(store.GetFileName().toStdString(), path.toStdString());
+    BOOST_CHECK_EQUAL(store.GetFileName(), path);
 }
 
 BOOST_AUTO_TEST_CASE(mso_archive_round_trip_replays_logic_and_analog)
@@ -412,15 +417,15 @@ BOOST_AUTO_TEST_CASE(mso_archive_round_trip_replays_logic_and_analog)
         pv::SigSession *session;
         ~RestoreCurrentSession() { session->set_as_current(); }
     } restore_current{canonical.session.get()};
-    QTemporaryDir temporary;
-    BOOST_REQUIRE(temporary.isValid());
+    pv::util::TempDir temporary;
+    BOOST_REQUIRE(temporary.is_valid());
 
     HeadlessSessionCallback callback;
     pv::SigSession session;
     session.set_callback(&callback);
     session.set_as_current();
     const ds_device_handle handle = addMsoArchiveDevice(
-        writeMsoArchive(temporary, QStringLiteral("mso-source.pxs")));
+        writeMsoArchive(temporary, std::string("mso-source.pxs")));
     BOOST_REQUIRE(session.set_device(handle));
     session.set_as_current();
     BOOST_REQUIRE_EQUAL(session.get_device()->get_work_mode(), MSO);
@@ -447,12 +452,12 @@ BOOST_AUTO_TEST_CASE(mso_archive_round_trip_replays_logic_and_analog)
     TestSessionDataGetter getter;
     pv::StoreSession store(&session);
     store._sessionDataGetter = &getter;
-    const QString saved_path = temporary.filePath(QStringLiteral("mso-saved.pxs"));
+    const std::string saved_path = temporary.file_path(std::string("mso-saved.pxs"));
     store.setOutputFileName(saved_path);
-    BOOST_REQUIRE_MESSAGE(store.save_start(), store.error().toStdString());
+    BOOST_REQUIRE_MESSAGE(store.save_start(), store.error());
     store.wait();
-    BOOST_REQUIRE_MESSAGE(store.error().isEmpty(), store.error().toStdString());
-    BOOST_REQUIRE(QFileInfo(saved_path).size() > 0);
+    BOOST_REQUIRE_MESSAGE(store.error().empty(), store.error());
+    BOOST_REQUIRE(pv::util::file_size(saved_path) > 0);
     HeadlessSessionCallback restored_callback;
     pv::SigSession restored;
     restored.set_callback(&restored_callback);
@@ -485,24 +490,24 @@ BOOST_AUTO_TEST_CASE(canonical_csv_imports_as_expected_logic_capture)
 
 BOOST_AUTO_TEST_CASE(binary_export_writes_canonical_capture)
 {
-    QTemporaryDir temporary;
-    BOOST_REQUIRE(temporary.isValid());
-    const QString path = exportCanonical(QStringLiteral("binary"), temporary);
-    BOOST_CHECK_EQUAL(QFileInfo(path).size(), 1024);
+    pv::util::TempDir temporary;
+    BOOST_REQUIRE(temporary.is_valid());
+    const std::string path = exportCanonical(std::string("binary"), temporary);
+    BOOST_CHECK_EQUAL(pv::util::file_size(path), 1024);
 }
 
 BOOST_AUTO_TEST_CASE(binary_export_import_round_trips_canonical_logic)
 {
-    QTemporaryDir temporary;
-    BOOST_REQUIRE(temporary.isValid());
-    const QString path = exportCanonical(QStringLiteral("binary"), temporary);
-    QFile raw(path);
-    BOOST_REQUIRE(raw.open(QIODevice::ReadOnly));
-    const QByteArray bytes = raw.read(4);
+    pv::util::TempDir temporary;
+    BOOST_REQUIRE(temporary.is_valid());
+    const std::string path = exportCanonical(std::string("binary"), temporary);
+        std::string contents;
+    BOOST_REQUIRE(pv::util::read_file(path, contents));
+    const std::string bytes = contents.substr(0, 4);
     BOOST_TEST(static_cast<unsigned int>(static_cast<unsigned char>(bytes[0])) == 0U);
     BOOST_TEST(static_cast<unsigned int>(static_cast<unsigned char>(bytes[1])) == 0xffU);
-    const auto imported = importGenerated(QStringLiteral("binary"), path);
-    BOOST_REQUIRE_MESSAGE(imported->result.ok, imported->result.error.toStdString());
+    const auto imported = importGenerated(std::string("binary"), path);
+    BOOST_REQUIRE_MESSAGE(imported->result.ok, imported->result.error);
     BOOST_CHECK_EQUAL(imported->callback.header_count, 1U);
     BOOST_CHECK_EQUAL(imported->callback.frame_began_count, 1U);
     assertCanonicalLogic(*imported->session);
@@ -510,26 +515,26 @@ BOOST_AUTO_TEST_CASE(binary_export_import_round_trips_canonical_logic)
 
 BOOST_AUTO_TEST_CASE(chronovu_export_writes_full_la8_container)
 {
-    QTemporaryDir temporary;
-    BOOST_REQUIRE(temporary.isValid());
-    const QString path = exportCanonical(QStringLiteral("chronovu-la8"), temporary);
-    BOOST_CHECK_EQUAL(QFileInfo(path).size(), 8 * 1024 * 1024 + 5);
-    QFile file(path);
-    BOOST_REQUIRE(file.open(QIODevice::ReadOnly));
-    BOOST_REQUIRE(file.seek(8 * 1024 * 1024));
-    const QByteArray header = file.read(5);
+    pv::util::TempDir temporary;
+    BOOST_REQUIRE(temporary.is_valid());
+    const std::string path = exportCanonical(std::string("chronovu-la8"), temporary);
+    BOOST_CHECK_EQUAL(pv::util::file_size(path), 8 * 1024 * 1024 + 5);
+        std::string contents;
+    BOOST_REQUIRE(pv::util::read_file(path, contents));
+    BOOST_REQUIRE(contents.size() >= 8 * 1024 * 1024);
+    const std::string header = contents.substr(8 * 1024 * 1024, 5);
     BOOST_REQUIRE_EQUAL(header.size(), 5);
     BOOST_CHECK_EQUAL(static_cast<unsigned char>(header[0]), 99U);
-    BOOST_CHECK(header.mid(1) == QByteArray(4, '\0'));
+    BOOST_CHECK(header.substr(1) == std::string(4, '\0'));
 }
 
 BOOST_AUTO_TEST_CASE(chronovu_export_import_preserves_canonical_logic_prefix)
 {
-    QTemporaryDir temporary;
-    BOOST_REQUIRE(temporary.isValid());
-    const QString path = exportCanonical(QStringLiteral("chronovu-la8"), temporary);
-    const auto imported = importGenerated(QStringLiteral("chronovu-la8"), path);
-    BOOST_REQUIRE_MESSAGE(imported->result.ok, imported->result.error.toStdString());
+    pv::util::TempDir temporary;
+    BOOST_REQUIRE(temporary.is_valid());
+    const std::string path = exportCanonical(std::string("chronovu-la8"), temporary);
+    const auto imported = importGenerated(std::string("chronovu-la8"), path);
+    BOOST_REQUIRE_MESSAGE(imported->result.ok, imported->result.error);
 
     auto *snapshot = dynamic_cast<pv::data::LogicSnapshot *>(
         imported->session->get_snapshot(SR_CHANNEL_LOGIC));
@@ -548,98 +553,97 @@ BOOST_AUTO_TEST_CASE(chronovu_export_import_preserves_canonical_logic_prefix)
 BOOST_AUTO_TEST_CASE(import_only_logic_formats_produce_waveforms)
 {
     struct Fixture {
-        QString format;
-        QString name;
-        QByteArray bytes;
-        QMap<QString, QVariant> options;
+        std::string format;
+        std::string name;
+        std::string bytes;
+        std::map<std::string, pv::util::Value> options;
         uint64_t minimum_samples;
         bool sample_zero_high;
         bool verify_sample_one;
         bool sample_one_high;
     };
     const std::array<Fixture, 5> fixtures = {{
-        {QStringLiteral("saleae"), QStringLiteral("logic.logic"), saleaeFixture(),
-         {{QStringLiteral("format"), QStringLiteral("logic2-digital")},
-          {QStringLiteral("changed"), false}, {QStringLiteral("wordsize"), 8U},
-          {QStringLiteral("samplerate"), qulonglong(1000000)}}, 3, false, true, true},
-        {QStringLiteral("protocoldata"), QStringLiteral("uart.bin"), QByteArray(1, '\x41'),
-         {{QStringLiteral("protocol"), QStringLiteral("uart")}}, 2, true, true, true},
-        {QStringLiteral("logicport"), QStringLiteral("capture.lpf"), logicportFixture(),
+        {std::string("saleae"), std::string("logic.logic"), saleaeFixture(),
+         {{std::string("format"), std::string("logic2-digital")},
+          {std::string("changed"), false}, {std::string("wordsize"), 8U},
+          {std::string("samplerate"), uint64_t(1000000)}}, 3, false, true, true},
+        {std::string("protocoldata"), std::string("uart.bin"), std::string(1, '\x41'),
+         {{std::string("protocol"), std::string("uart")}}, 2, true, true, true},
+        {std::string("logicport"), std::string("capture.lpf"), logicportFixture(),
          {}, 2, false, true, true},
-        {QStringLiteral("trace32_ad"), QStringLiteral("capture.ad"), trace32Fixture(),
+        {std::string("trace32_ad"), std::string("capture.ad"), trace32Fixture(),
          {}, 1, true, false, false},
-        {QStringLiteral("stf"), QStringLiteral("capture.stf"), stfFixture(),
+        {std::string("stf"), std::string("capture.stf"), stfFixture(),
          {}, 448, false, true, true},
     }};
 
     for (const Fixture &fixture : fixtures) {
-        QTemporaryDir temporary;
-        BOOST_REQUIRE(temporary.isValid());
+        pv::util::TempDir temporary;
+        BOOST_REQUIRE(temporary.is_valid());
         const auto imported = importGenerated(fixture.format,
             writeFixture(temporary, fixture.name, fixture.bytes), fixture.options);
         BOOST_REQUIRE_MESSAGE(imported->result.ok,
-            fixture.format.toStdString() + ": " + imported->result.error.toStdString());
+            fixture.format + ": " + imported->result.error);
         auto *snapshot = dynamic_cast<pv::data::LogicSnapshot *>(
             imported->session->get_snapshot(SR_CHANNEL_LOGIC));
         BOOST_REQUIRE(snapshot != nullptr);
         BOOST_CHECK_GE(snapshot->get_sample_count(), fixture.minimum_samples);
         BOOST_CHECK_MESSAGE(snapshot->get_sample(0, 0) == fixture.sample_zero_high,
-            fixture.format.toStdString() + " sample 0 differs from fixture");
+            fixture.format + " sample 0 differs from fixture");
         if (fixture.verify_sample_one) {
             BOOST_CHECK_MESSAGE(snapshot->get_sample(1, 0) == fixture.sample_one_high,
-                fixture.format.toStdString() + " sample 1 differs from fixture");
+                fixture.format + " sample 1 differs from fixture");
         }
     }
 }
 
 BOOST_AUTO_TEST_CASE(import_only_analog_formats_produce_samples)
 {
-    const std::array<QString, 2> formats = {
-        QStringLiteral("raw_analog"), QStringLiteral("isf")};
-    const std::array<QByteArray, 2> fixtures = {
-        QByteArray::fromHex("0080ff"), isfFixture()};
-    const QMap<QString, QVariant> raw_options = {
-        {QStringLiteral("numchannels"), 1},
-        {QStringLiteral("samplerate"), qulonglong(1234)},
-        {QStringLiteral("format"), QStringLiteral("U8 (0..255)")}};
+    const std::array<std::string, 2> formats = {
+        std::string("raw_analog"), std::string("isf")};
+    const std::array<std::string, 2> fixtures = {
+        pv::util::from_hex("0080ff"), isfFixture()};
+    const std::map<std::string, pv::util::Value> raw_options = {
+        {std::string("numchannels"), 1},
+        {std::string("samplerate"), uint64_t(1234)},
+        {std::string("format"), std::string("U8 (0..255)")}};
 
     for (size_t index = 0; index < formats.size(); ++index) {
-        QTemporaryDir temporary;
-        BOOST_REQUIRE(temporary.isValid());
+        pv::util::TempDir temporary;
+        BOOST_REQUIRE(temporary.is_valid());
         const auto imported = importGenerated(formats[index],
-            writeFixture(temporary, QStringLiteral("capture.bin"), fixtures[index]),
-            index == 0 ? raw_options : QMap<QString, QVariant>());
-        BOOST_REQUIRE_MESSAGE(imported->result.ok, imported->result.error.toStdString());
+            writeFixture(temporary, std::string("capture.bin"), fixtures[index]),
+            index == 0 ? raw_options : std::map<std::string, pv::util::Value>());
+        BOOST_REQUIRE_MESSAGE(imported->result.ok, imported->result.error);
         auto *snapshot = dynamic_cast<pv::data::AnalogSnapshot *>(
             imported->session->get_snapshot(SR_CHANNEL_ANALOG));
         BOOST_REQUIRE(snapshot != nullptr);
         BOOST_CHECK_MESSAGE(snapshot->get_sample_count() == 3ULL,
-            formats[index].toStdString() + " sample count=" +
+            formats[index] + " sample count=" +
             std::to_string(snapshot->get_sample_count()));
     }
 }
 
 BOOST_AUTO_TEST_CASE(logic_export_only_formats_write_artifacts)
 {
-    const std::array<QString, 7> formats = {
-        QStringLiteral("ascii"), QStringLiteral("bits"), QStringLiteral("hex"),
-        QStringLiteral("gnuplot"), QStringLiteral("wavedrom"),
-        QStringLiteral("ols"), QStringLiteral("srzip")};
-    for (const QString &format_id : formats) {
-        QTemporaryDir temporary;
-        BOOST_REQUIRE(temporary.isValid());
-        const QString path = exportCanonical(format_id, temporary);
-        QFile file(path);
-        BOOST_REQUIRE(file.open(QIODevice::ReadOnly));
-        const QByteArray bytes = file.readAll();
-        BOOST_REQUIRE(!bytes.isEmpty());
-        if (format_id == QStringLiteral("srzip"))
-            BOOST_CHECK(bytes.startsWith("PK\x03\x04"));
-        else if (format_id == QStringLiteral("wavedrom"))
-            BOOST_CHECK(bytes.contains("signal"));
-        else if (format_id == QStringLiteral("gnuplot"))
-            BOOST_CHECK(bytes.contains("#"));
+    const std::array<std::string, 7> formats = {
+        std::string("ascii"), std::string("bits"), std::string("hex"),
+        std::string("gnuplot"), std::string("wavedrom"),
+        std::string("ols"), std::string("srzip")};
+    for (const std::string &format_id : formats) {
+        pv::util::TempDir temporary;
+        BOOST_REQUIRE(temporary.is_valid());
+        const std::string path = exportCanonical(format_id, temporary);
+                std::string bytes;
+        BOOST_REQUIRE(pv::util::read_file(path, bytes));
+        BOOST_REQUIRE(!bytes.empty());
+        if (format_id == std::string("srzip"))
+            BOOST_CHECK(bytes.compare(0, 4, "PK\x03\x04") == 0);
+        else if (format_id == std::string("wavedrom"))
+            BOOST_CHECK(pv::util::contains(bytes, "signal"));
+        else if (format_id == std::string("gnuplot"))
+            BOOST_CHECK(pv::util::contains(bytes, "#"));
         else
-            BOOST_CHECK(bytes.contains("0") || bytes.contains("1"));
+            BOOST_CHECK(pv::util::contains(bytes, "0") || pv::util::contains(bytes, "1"));
     }
 }

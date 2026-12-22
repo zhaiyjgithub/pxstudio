@@ -23,15 +23,14 @@
 #define UTILITY_PATH_H
 
 #include <string>
-#include <QString>
 
 namespace pv{
 namespace path{
-    std::string ConvertPath(QString fileName);
+    std::string ConvertPath(const std::string &fileName);
 
-    QString GetDirectoryName(QString path);
+    std::string GetDirectoryName(const std::string &path);
 
-    std::string ToUnicodePath(QString path);
+    std::string ToUnicodePath(const std::string &path);
 }
 }
  

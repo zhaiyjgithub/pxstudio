@@ -23,6 +23,8 @@
 #ifndef PXCORE_PV_MODEL_MATHTRACE_H
 #define PXCORE_PV_MODEL_MATHTRACE_H
 
+#include <string>
+#include <cstdint>
 #include "trace.h"
 #include "dial.h"
 
@@ -69,8 +71,8 @@ public:
     void set_zero_vrate(double rate);
     float get_hw_offset() const { return _hw_offset; }
 
-    QString get_voltage(double v, int p);
-    static QString get_time(double t);
+    std::string get_voltage(double v, int p);
+    static std::string get_time(double t);
 
     data::MathStack* get_math_stack() { return _math_stack; }
 

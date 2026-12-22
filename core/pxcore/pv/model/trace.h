@@ -23,9 +23,9 @@
 #ifndef PXCORE_PV_MODEL_TRACE_H
 #define PXCORE_PV_MODEL_TRACE_H
 
+#include <string>
 #include <stdint.h>
 #include <list>
-#include <QString>
 
 #include "color.h"
 
@@ -42,15 +42,15 @@ public:
     static const Rgba PROBE_COLORS[16];
 
 protected:
-    Trace(const QString &name, uint16_t index, int type);
-    Trace(const QString &name, const std::list<int> &index_list, int type, int sec_index);
+    Trace(const std::string &name, uint16_t index, int type);
+    Trace(const std::string &name, const std::list<int> &index_list, int type, int sec_index);
     Trace(const Trace &t);
 
 public:
     virtual ~Trace();
 
-    inline QString get_name() const { return _name; }
-    virtual void set_name(QString name);
+    inline std::string get_name() const { return _name; }
+    virtual void set_name(std::string name);
 
     inline Rgba get_colour() const { return _colour; }
     inline void set_colour(Rgba colour) { _colour = colour; }
@@ -77,7 +77,7 @@ public:
     virtual int rows_size() { return 1; }
 
 protected:
-    QString _name;
+    std::string _name;
     Rgba _colour;
     int _type;
     std::list<int> _index_list;

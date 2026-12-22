@@ -19,6 +19,8 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301 USA
  */
 
+#include <string>
+#include <cstdint>
 #include "deviceagent.h"
 #include <assert.h>
 #include <glib.h>
@@ -114,11 +116,11 @@ void DeviceAgent::update()
         _di = info.di;
         _is_new_device = info.actived_times == 1;
 
-        _dev_name = QString::fromLocal8Bit(info.name);
-        _driver_name = QString::fromLocal8Bit(info.driver_name);
+        _dev_name = std::string(info.name);
+        _driver_name = std::string(info.driver_name);
 
         if (info.path[0] != '\0'){
-            _path = QString::fromLocal8Bit(info.path);
+            _path = std::string(info.path);
         } 
     }
 }
@@ -373,9 +375,9 @@ void DeviceAgent::release()
 void DeviceAgent::bind_custom_device(struct sr_dev_inst *di,
                                      int dev_type,
                                      int work_mode,
-                                     const QString &name,
-                                     const QString &path,
-                                     const QString &driver_name,
+                                     const std::string &name,
+                                     const std::string &path,
+                                     const std::string &driver_name,
                                      uint64_t sample_rate,
                                      uint64_t sample_limit)
 {
@@ -562,7 +564,7 @@ GSList *DeviceAgent::get_channels()
     return true;
  }
 
- QString DeviceAgent::get_demo_operation_mode()
+ std::string DeviceAgent::get_demo_operation_mode()
  {
     assert(_dev_handle);
 
@@ -570,11 +572,11 @@ GSList *DeviceAgent::get_channels()
         assert(false);
     }        
     
-    QString pattern_mode;
+    std::string pattern_mode;
     if(!supports_config(SR_CONF_PATTERN_MODE) ||
        get_config_string(SR_CONF_PATTERN_MODE, pattern_mode) == false ||
-       pattern_mode.isEmpty())
-        return QStringLiteral("random");
+       pattern_mode.empty())
+        return std::string("random");
 
     return pattern_mode;
  }
@@ -707,13 +709,13 @@ bool DeviceAgent::set_config_int32(int key, int value, const sr_channel *ch, con
     return true;
  }
 
- bool DeviceAgent::get_config_string(int key, QString &value, const sr_channel *ch, const sr_channel_group *cg)
+ bool DeviceAgent::get_config_string(int key, std::string &value, const sr_channel *ch, const sr_channel_group *cg)
  {
     GVariant* gvar = get_config(key, ch, cg);
     
     if (gvar != NULL) {
         const gchar *s = g_variant_get_string(gvar, NULL);
-        value = QString(s);
+        value = std::string(s);
         g_variant_unref(gvar);
         return true;
     }

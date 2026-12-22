@@ -23,8 +23,6 @@
 
 #include <string>
 #include <vector>
-#include <QString>
-#include <QByteArray>
 
 #define LAN_CN  25
 #define LAN_TW  26
@@ -40,11 +38,11 @@
 #define APP_NAME  "PXTOOL"
   
 //--------------------api---
-QString GetAppDataDir();
-QString GetFirmwareDir();
-QString GetUserDataDir();
-QString GetDecodeScriptDir();
-QString GetProfileDir();
+std::string GetAppDataDir();
+std::string GetFirmwareDir();
+std::string GetUserDataDir();
+std::string GetDecodeScriptDir();
+std::string GetProfileDir();
 
 //------------------class
   
@@ -92,7 +90,7 @@ struct AppOptions
 
 struct FrameOptions
 { 
-  QString     style;
+  std::string     style;
   int         language; 
   int         left; //frame region
   int         top;
@@ -103,8 +101,8 @@ struct FrameOptions
   int         ox;
   int         oy;
   bool        isMax;
-  QString     displayName;
-  QByteArray  windowState;
+  std::string     displayName;
+  std::string windowState; // opaque bytes (raw)
 
   DockOptions   _logicDock;
   DockOptions   _analogDock;
@@ -113,19 +111,19 @@ struct FrameOptions
 
 struct UserHistory
 { 
-  QString   exportDir;
-  QString   saveDir;
+  std::string   exportDir;
+  std::string   saveDir;
   bool      showDocuments;
-  QString   screenShotPath;
-  QString   sessionDir;
-  QString   openDir;
-  QString   protocolExportPath;
-  QString   exportFormat;
+  std::string   screenShotPath;
+  std::string   sessionDir;
+  std::string   openDir;
+  std::string   protocolExportPath;
+  std::string   exportFormat;
 };
 
 struct FontParam
 {
-  QString   name;
+  std::string   name;
   float     size;
 };
 
@@ -141,26 +139,26 @@ struct FontOptions
 
 struct ShortcutOptions
 {
-    QString startCollecting   = "F1";
-    QString stopCollecting    = "F2";
-    QString switchVernierUp   = "F3";
-    QString switchVernierDown = "F4";
-    QString parameterMeasure  = "Ctrl+G";
-    QString vernierCreate     = "Ctrl+H";
-    QString switchPageUp      = "F5";
-    QString switchPageDown    = "F6";
-    QString jumpZero          = "F7";
-    QString zoomIn            = "F8";
-    QString zoomOut           = "F9";
-    QString zoomFull          = "F10";
-    QString saveFile          = "Ctrl+S";
-    QString saveAs            = "Ctrl+Shift+S";
-    QString exportFile        = "Ctrl+E";
-    QString deviceConfig      = "Ctrl+1";
-    QString protocolDecode    = "Ctrl+2";
-    QString labelMeasurement  = "Ctrl+3";
-    QString dataSearch        = "Ctrl+F";
-    QString closeSession      = "Ctrl+W";
+    std::string startCollecting   = "F1";
+    std::string stopCollecting    = "F2";
+    std::string switchVernierUp   = "F3";
+    std::string switchVernierDown = "F4";
+    std::string parameterMeasure  = "Ctrl+G";
+    std::string vernierCreate     = "Ctrl+H";
+    std::string switchPageUp      = "F5";
+    std::string switchPageDown    = "F6";
+    std::string jumpZero          = "F7";
+    std::string zoomIn            = "F8";
+    std::string zoomOut           = "F9";
+    std::string zoomFull          = "F10";
+    std::string saveFile          = "Ctrl+S";
+    std::string saveAs            = "Ctrl+Shift+S";
+    std::string exportFile        = "Ctrl+E";
+    std::string deviceConfig      = "Ctrl+1";
+    std::string protocolDecode    = "Ctrl+2";
+    std::string labelMeasurement  = "Ctrl+3";
+    std::string dataSearch        = "Ctrl+F";
+    std::string closeSession      = "Ctrl+W";
 };
 
 class AppConfig
@@ -193,7 +191,7 @@ public:
 
   // The theme is a plain id stored in frameOptions.style (THEME_STYLE_*).
   // Theme tokens and colours belong to the UI, not to the core.
-  static bool IsDarkTheme(const QString &style);
+  static bool IsDarkTheme(const std::string &style);
   bool IsDarkStyle();
 
 public:

@@ -23,12 +23,15 @@
 #ifndef DSVIEW_PV_DATA_DECODERSTACK_H
 #define DSVIEW_PV_DATA_DECODERSTACK_H
 
+#include <string>
+#include <vector>
+#include <map>
+#include <cstdint>
 #include <libsigrokdecode.h>
 #include <list>
 #include <thread>
 #include <boost/optional.hpp>
 #include <QObject>
-#include <QString>
 #include <mutex>
 #include <atomic>
 
@@ -133,7 +136,7 @@ public:
                         uint16_t row_index, uint64_t col_index);
 
 
-    bool list_row_title(int row, QString &title);
+    bool list_row_title(int row, std::string &title);
 	 
 	void clear();
     void init();
@@ -157,7 +160,7 @@ public:
     int64_t get_mark_index();
     void frame_ended();
 
-    inline QString error_message(){ 
+    inline std::string error_message(){ 
 	    return _error_message;
     }
 
@@ -232,7 +235,7 @@ private:
     int64_t         _mark_index;
 
     DecoderStatus   *_decoder_status;
-    QString         _error_message;
+    std::string         _error_message;
     int64_t	        _samples_decoded;
     uint64_t        _sample_count; 
  

@@ -5,6 +5,8 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
+#include <vector>
+#include <cstdint>
 #include "glitchfilter.h"
 #include "logicsnapshot.h"
 #include <cassert>

@@ -13,12 +13,16 @@
 #ifndef DSVIEW_PV_DATA_IOOPTIONS_H
 #define DSVIEW_PV_DATA_IOOPTIONS_H
 
-#include <QMap>
-#include <QByteArray>
-#include <QList>
-#include <QString>
-#include <QVariant>
 
+
+
+
+
+
+#include <string>
+#include <vector>
+#include <map>
+#include "../util/value.h"
 #include "libsigrok.h"
 
 namespace pv {
@@ -27,21 +31,21 @@ namespace data {
 class IoOptions {
 public:
     explicit IoOptions(const sr_option *const *options);
-    static IoOptions fromValues(const QMap<QString, QVariant> &values);
+    static IoOptions fromValues(const std::map<std::string, pv::util::Value> &values);
 
-    QVariant value(const QString &id) const;
-    void set(const QString &id, const QVariant &value);
+    pv::util::Value value(const std::string &id) const;
+    void set(const std::string &id, const pv::util::Value &value);
     bool empty() const;
     GHashTable *toGHashTable() const;
 
 private:
     struct Entry {
-        QByteArray typeSignature;
-        QList<QVariant> allowedValues;
-        QVariant value;
+        std::string typeSignature;
+        std::vector<pv::util::Value> allowedValues;
+        pv::util::Value value;
     };
 
-    QMap<QString, Entry> entries_;
+    std::map<std::string, Entry> entries_;
 };
 
 } // namespace data

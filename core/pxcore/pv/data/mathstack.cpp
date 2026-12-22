@@ -19,6 +19,9 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301 USA
  */
 
+#include <string>
+#include <vector>
+#include <cstdint>
 #include "mathstack.h"
 #include <math.h>
 #include <assert.h>
@@ -63,17 +66,17 @@ const uint64_t MathStack::vDialValue[MathStack::vDialValueCount] = {
     500000,
     1000000,
 };
-const QString MathStack::vDialAddUnit[MathStack::vDialUnitCount] = {
+const std::string MathStack::vDialAddUnit[MathStack::vDialUnitCount] = {
     "mV",
     "V",
     "kV",
 };
-const QString MathStack::vDialMulUnit[MathStack::vDialUnitCount] = {
+const std::string MathStack::vDialMulUnit[MathStack::vDialUnitCount] = {
     "mV*V",
     "V*V",
     "kV*V",
 };
-const QString MathStack::vDialDivUnit[MathStack::vDialUnitCount] = {
+const std::string MathStack::vDialDivUnit[MathStack::vDialUnitCount] = {
     "mV/V",
     "V/V",
     "kV/V",
@@ -234,7 +237,7 @@ uint64_t MathStack::default_factor()
 model::Dial* MathStack::get_vDial()
 {
     std::vector<uint64_t> vValue;
-    std::vector<QString> vUnit;
+    std::vector<std::string> vUnit;
     model::Dial *dial1 = _dsoSig1->get_vDial();
     model::Dial *dial2 = _dsoSig2->get_vDial();
     const uint64_t dial1_min = dial1->get_value(0);
@@ -283,12 +286,12 @@ model::Dial* MathStack::get_vDial()
     return vDial;
 }
 
-QString MathStack::get_unit(int level)
+std::string MathStack::get_unit(int level)
 {
     if (level >= vDialUnitCount)
         return " ";
 
-    QString unit;
+    std::string unit;
     switch(_type) {
     case MATH_ADD:
     case MATH_SUB:

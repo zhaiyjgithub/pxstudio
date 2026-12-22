@@ -22,6 +22,9 @@
 #ifndef DSVIEW_PV_DATA_MATHSTACK_H
 #define DSVIEW_PV_DATA_MATHSTACK_H
 
+#include <string>
+#include <vector>
+#include <cstdint>
 #include "signaldata.h"
 
 #include <list>
@@ -30,7 +33,6 @@
   
 
 #include <QObject>
-#include <QString>
 
 namespace pv {
 
@@ -96,9 +98,9 @@ private:
     static const int vDialValueCount = 19;
     static const uint64_t vDialValue[vDialValueCount];
     static const int vDialUnitCount = 3;
-    static const QString vDialAddUnit[vDialUnitCount];
-    static const QString vDialMulUnit[vDialUnitCount];
-    static const QString vDialDivUnit[vDialUnitCount];
+    static const std::string vDialAddUnit[vDialUnitCount];
+    static const std::string vDialMulUnit[vDialUnitCount];
+    static const std::string vDialDivUnit[vDialUnitCount];
 
 public:
     MathStack(pv::SigSession *_session,
@@ -119,7 +121,7 @@ public:
     uint64_t default_factor();
 
     model::Dial *get_vDial();
-    QString get_unit(int level);
+    std::string get_unit(int level);
     double get_math_scale();
 
     const double *get_math(uint64_t start);

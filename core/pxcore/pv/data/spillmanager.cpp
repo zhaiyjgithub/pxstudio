@@ -1,14 +1,17 @@
+#include <string>
+#include <vector>
+#include <cstdint>
 #include "spillmanager.h"
 #include "../log.h"
+#include "../util/paths.h"
+#include "../util/strutil.h"
+#include <filesystem>
 
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <cstring>
 
-#include <QDir>
-#include <QFile>
-#include <QFileInfoList>
 
 namespace pv {
 namespace data {
@@ -54,7 +57,7 @@ SpillManager::~SpillManager()
             spill_files_[i] = nullptr;
         }
         if (i < spill_paths_.size() && !spill_paths_[i].empty()) {
-            if (QFile::remove(QString::fromStdString(spill_paths_[i])))
+            if (pv::util::remove_file(spill_paths_[i]))
                 dsv_info("[SpillMgr] Deleted spill file: %s", spill_paths_[i].c_str());
         }
     }
@@ -68,18 +71,16 @@ bool SpillManager::init_channels(uint16_t channel_count, const std::string& sess
     file_buffers_.clear();
     file_buffers_.resize(channel_count_);
 
-    QDir dir(QString::fromStdString(spill_dir_));
-    if (!dir.exists() && !dir.mkpath(".")) {
+    const std::string dir = pv::util::absolute_path(spill_dir_);
+    if (!pv::util::is_directory(dir) && !pv::util::make_dirs(dir)) {
         dsv_err("[SpillMgr] Cannot create spill dir: %s", spill_dir_.c_str());
         return false;
     }
 
     for (uint16_t ch = 0; ch < channel_count_; ++ch) {
-        QString path = dir.absoluteFilePath(
-            QString("dsview_spill_%1_ch%2.bin")
-                .arg(QString::fromStdString(session_id))
-                .arg((unsigned)ch));
-        spill_paths_[ch] = path.toStdString();
+        std::string path = dir + "/" + pv::util::arg("dsview_spill_%1_ch%2.bin",
+                                                     session_id, (unsigned)ch);
+        spill_paths_[ch] = path;
         spill_files_[ch] = fopen(spill_paths_[ch].c_str(), "w+b");
         if (!spill_files_[ch]) {
             dsv_err("[SpillMgr] Cannot create spill file %s: %s",
@@ -401,15 +402,24 @@ SpillManager::CacheEntry* SpillManager::lru_evict_slot()
 
 void SpillManager::cleanup_stale_files(const std::string& spill_dir)
 {
-    QDir dir(QString::fromStdString(spill_dir));
-    if (!dir.exists())
+        namespace fs = std::filesystem;
+    const std::string dir = pv::util::absolute_path(spill_dir);
+    if (!pv::util::is_directory(dir))
         return;
-
-    QFileInfoList files = dir.entryInfoList(QStringList() << "dsview_spill_*",
-                                            QDir::Files | QDir::NoSymLinks);
-    for (const QFileInfo &fi : files) {
-        QFile::remove(fi.absoluteFilePath());
-        dsv_info("[SpillMgr] Cleaned stale file: %s", fi.absoluteFilePath().toUtf8().constData());
+    std::vector<std::string> files;
+    std::error_code ec;
+    for (fs::directory_iterator it(pv::util::path_from_utf8(dir), ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code entry_ec;
+        const fs::file_status status = it->symlink_status(entry_ec);
+        if (entry_ec || status.type() != fs::file_type::regular)
+            continue;
+        const std::string name = pv::util::path_to_utf8(it->path().filename());
+        if (pv::util::starts_with(name, "dsview_spill_"))
+            files.push_back(dir + "/" + name);
+    }
+    for (const std::string &file : files) {
+        pv::util::remove_file(file);
+        dsv_info("[SpillMgr] Cleaned stale file: %s", file.c_str());
     }
 }
 

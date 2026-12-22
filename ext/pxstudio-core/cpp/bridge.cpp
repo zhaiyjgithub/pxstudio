@@ -18,6 +18,7 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301 USA
  */
 
+#include <cstdint>
 #include "bridge.h"
 #include "pxstudio-core/src/ffi.rs.h"
 
@@ -41,11 +42,6 @@
 #include <vector>
 
 #include <QCoreApplication>
-#include <QFile>
-#include <QFileInfo>
-#include <QJsonArray>
-#include <QJsonDocument>
-#include <QJsonObject>
 #include <QMetaObject>
 #include <QThread>
 #include <QTimer>
@@ -56,6 +52,11 @@
 
 #include "pv/ZipMaker.h"
 #include "pv/log.h"
+#include "pv/util/json.h"
+#include "pv/util/paths.h"
+#include "pv/util/settings.h"
+#include "pv/util/strutil.h"
+#include "pv/util/value.h"
 #include "pv/config/appconfig.h"
 #include "pv/sigsession.h"
 #include "pv/storesession.h"
@@ -268,7 +269,7 @@ public:
     void update_capture() override { if (live()) push(EventKind::DataUpdated); }
     void cur_snap_samplerate_changed() override { if (live()) push(EventKind::DataUpdated); }
     void signals_changed() override { if (live()) push(EventKind::SignalsChanged); }
-    void receive_trigger(quint64 pos) override
+    void receive_trigger(uint64_t pos) override
     {
         const int slot = id;
         on_core([slot, pos]() {
@@ -297,7 +298,7 @@ public:
         push(EventKind::RepeatHold, 0, percent < 0 ? 0 : static_cast<uint64_t>(percent));
     }
     void decode_done() override { if (live()) push(EventKind::DecodeDone); }
-    void receive_data_len(quint64 len) override
+    void receive_data_len(uint64_t len) override
     {
         if (!live())
             return;
@@ -311,14 +312,14 @@ public:
         const int slot = id;
         on_core([slot, msg]() { slot_message(slot, msg); });
     }
-    void delay_prop_msg(QString text) override
+    void delay_prop_msg(const std::string &text) override
     {
-        if (!text.isEmpty())
-            push(EventKind::Message, MSG_LEVEL_WARNING, 0, text.toStdString());
+        if (!text.empty())
+            push(EventKind::Message, MSG_LEVEL_WARNING, 0, text);
     }
-    void post_message(int level, const QString &text) override
+    void post_message(int level, const std::string &text) override
     {
-        push(EventKind::Message, level, 0, text.toStdString());
+        push(EventKind::Message, level, 0, text);
     }
 
 private:
@@ -433,20 +434,20 @@ void point_at(Core &c, Slot *slot)
 // Defined in the trigger section below.
 void trigger_slot_save(Slot &slot);
 void trigger_slot_load(Slot &slot);
-QJsonObject trigger_to_json();
-bool trigger_from_json(const QJsonObject &session);
+pv::util::Json trigger_to_json();
+bool trigger_from_json(const pv::util::Json &session);
 void trigger_file_opened();
 void trigger_device_opened();
 
 // Defined in the session configuration section below.
-void gen_config_json(QJsonObject &root);
+void gen_config_json(pv::util::Json &root);
 
 bool SessionDataGetter::genSessionData(std::string &str)
 {
     // The session entry of a saved file is the .dsc configuration.
-    QJsonObject root;
+    pv::util::Json root = pv::util::Json::object();
     gen_config_json(root);
-    str = QJsonDocument(root).toJson().toStdString();
+    str = pv::util::dump_indented(root);
     return true;
 }
 
@@ -473,7 +474,7 @@ int find_decoder(const std::string &instance_id, pv::model::DecodeTrace **out = 
  * values as their `get_decoder_options` representation. */
 std::string decoder_options_json(pv::data::decode::Decoder *root)
 {
-    QJsonObject out;
+    pv::util::Json out = pv::util::Json::object();
     const srd_decoder *dec = root->decoder();
     for (const GSList *o = dec->options; o; o = o->next) {
         const auto *opt = static_cast<const srd_decoder_option *>(o->data);
@@ -482,14 +483,14 @@ std::string decoder_options_json(pv::data::decode::Decoder *root)
         GVariant *v = root->get_option(opt->id);
         if (!v)
             continue;
-        QJsonValue value;
+        pv::util::Json value; // null when the type is none of these, as the Qt value was
         if (g_variant_is_of_type(v, G_VARIANT_TYPE("s"))) {
-            value = QString::fromUtf8(g_variant_get_string(v, nullptr));
+            value = std::string(g_variant_get_string(v, nullptr));
         } else if (g_variant_is_of_type(v, G_VARIANT_TYPE("d"))) {
             value = g_variant_get_double(v);
         } else if (g_variant_is_of_type(v, G_VARIANT_TYPE("b"))) {
             const bool b = g_variant_get_boolean(v);
-            value = opt->values ? QJsonValue(QString(b ? "True" : "False")) : QJsonValue(b);
+            value = opt->values ? pv::util::Json(std::string(b ? "True" : "False")) : pv::util::Json(b);
         } else if (g_variant_is_of_type(v, G_VARIANT_TYPE("x"))) {
             value = static_cast<double>(g_variant_get_int64(v));
         } else if (g_variant_is_of_type(v, G_VARIANT_TYPE("t"))) {
@@ -506,9 +507,9 @@ std::string decoder_options_json(pv::data::decode::Decoder *root)
             value = static_cast<double>(g_variant_get_uint32(v));
         }
         g_variant_unref(v);
-        out[QString::fromUtf8(opt->id)] = value;
+        out[std::string(opt->id)] = value;
     }
-    return QJsonDocument(out).toJson(QJsonDocument::Compact).toStdString();
+    return pv::util::dump_compact(out);
 }
 
 /* Starts decoding a decoder added after the capture (the capture pipeline
@@ -534,7 +535,7 @@ void schedule_decode(const std::string &instance_id)
     });
 }
 
-rust::Vec<DecoderLoadRaw> load_decoder_array(QJsonArray &array)
+rust::Vec<DecoderLoadRaw> load_decoder_array(const pv::util::Json &array)
 {
     pv::StoreSession store(core().session.get());
     std::vector<pv::DecoderLoadResult> results;
@@ -544,10 +545,10 @@ rust::Vec<DecoderLoadRaw> load_decoder_array(QJsonArray &array)
     auto &traces = core().session->get_decode_signals();
     for (auto &r : results) {
         DecoderLoadRaw raw;
-        raw.saved_id = rust::String(r.saved_id.toStdString());
-        raw.resolved_id = rust::String(r.resolved_id.toStdString());
+        raw.saved_id = rust::String(r.saved_id);
+        raw.resolved_id = rust::String(r.resolved_id);
         raw.missing_channels = r.missing_channels;
-        raw.error = rust::String(r.error.toStdString());
+        raw.error = rust::String(r.error);
         if (r.trace_index >= 0 && r.trace_index < static_cast<int>(traces.size())) {
             const std::string id = decoder_instance_id(traces[r.trace_index]);
             raw.instance_id = rust::String(id);
@@ -705,6 +706,10 @@ void init_core(const CoreOptions &options)
 
     auto *c = new Core();
     g_core_thread = std::this_thread::get_id();
+    // What QCoreApplication knew: the application name (the settings file, the
+    // user data folder) and the folder the app's own files are beside.
+    pv::util::set_application_name(g_arg0);
+    pv::util::set_executable_dir(std::string(options.resource_dir));
     // The core's own log: no console receiver (the app has none); a file is
     // attached when the user turns "save to file" on (set_log_options).
     init_app_options();
@@ -712,7 +717,7 @@ void init_core(const CoreOptions &options)
     if (xlog_context *log = dsv_log_context())
         xlog_remove_receiver_by_index(log, 0);
     if (const char *log_file = std::getenv("PXSTUDIO_LOG_FILE"))
-        dsv_set_log_path(QString::fromUtf8(log_file));
+        dsv_set_log_path(std::string(log_file));
     c->app.reset(new CoreApp(g_argc, g_argv));
 
     const std::string resource_dir(options.resource_dir);
@@ -788,9 +793,9 @@ DeviceDetail current_device()
     if (!dev->have_instance())
         return d;
     d.id = rust::String(std::to_string(static_cast<uint64_t>(dev->handle())));
-    d.name = rust::String(dev->name().toStdString());
-    d.driver = rust::String(dev->driver_name().toStdString());
-    d.path = rust::String(dev->path().toStdString());
+    d.name = rust::String(dev->name());
+    d.driver = rust::String(dev->driver_name());
+    d.path = rust::String(dev->path());
     d.is_demo = dev->is_demo();
     d.is_file = dev->is_file();
     d.is_hardware = dev->is_hardware();
@@ -826,10 +831,10 @@ void open_device(rust::Str id)
 rust::Vec<DecoderLoadRaw> open_file(rust::Str path)
 {
     require_idle();
-    const QString file = QString::fromStdString(std::string(path));
-    if (!QFileInfo(file).isFile())
+    const std::string file = std::string(path);
+    if (!pv::util::is_regular_file(file))
         fail(ErrorCode::LoadFailed, "no such file: " + std::string(path));
-    const std::string name = file.toUtf8().toStdString();
+    const std::string name = file;
     if (!core().session->set_file(file))
         fail(ErrorCode::LoadFailed, "the file could not be opened: " + std::string(path));
 
@@ -840,11 +845,11 @@ rust::Vec<DecoderLoadRaw> open_file(rust::Str path)
         ZipReader reader(name.c_str());
         ZipInnerFileData *data = reader.HaveArchive() ? reader.GetInnterFileData("session") : nullptr;
         if (data) {
-            QJsonParseError err;
-            QJsonDocument doc = QJsonDocument::fromJson(QByteArray(data->data(), data->size()), &err);
+                        pv::util::Json doc;
+            const bool parsed = pv::util::parse(std::string(data->data(), data->size()), doc);
             reader.ReleaseInnerFileData(data);
-            if (err.error == QJsonParseError::NoError && doc.isObject())
-                trigger_from_json(doc.object());
+            if (parsed && doc.is_object())
+                trigger_from_json(doc);
         }
     }
     push(EventKind::TriggerChanged);
@@ -855,13 +860,11 @@ rust::Vec<DecoderLoadRaw> open_file(rust::Str path)
         ZipReader reader(name.c_str());
         ZipInnerFileData *data = reader.HaveArchive() ? reader.GetInnterFileData("decoders") : nullptr;
         if (data) {
-            QJsonParseError err;
-            QJsonDocument doc = QJsonDocument::fromJson(
-                QByteArray(data->data(), data->size()), &err);
+                        pv::util::Json doc;
+            const bool parsed = pv::util::parse(std::string(data->data(), data->size()), doc);
             reader.ReleaseInnerFileData(data);
-            if (err.error == QJsonParseError::NoError && doc.isArray()) {
-                QJsonArray array = doc.array();
-                results = load_decoder_array(array);
+            if (parsed && doc.is_array()) {
+                results = load_decoder_array(doc);
             }
         }
     }
@@ -884,13 +887,13 @@ SessionRaw slot_raw(Slot &slot)
     const bool present = dev->have_instance();
     const bool file = present && dev->is_file();
     r.kind = rust::String(file ? "file" : "device");
-    const QString name = present ? dev->name() : QString();
-    r.device_name = rust::String(name.toStdString());
-    r.path = rust::String(file ? dev->path().toStdString() : std::string());
-    QString title = file ? QFileInfo(dev->path()).fileName() : name;
-    if (title.isEmpty())
+    const std::string name = present ? dev->name() : std::string();
+    r.device_name = rust::String(name);
+    r.path = rust::String(file ? dev->path() : std::string());
+    std::string title = file ? pv::util::file_name(dev->path()) : name;
+    if (title.empty())
         title = name;
-    r.title = rust::String(title.toStdString());
+    r.title = rust::String(title);
     r.active = &slot == core().active;
     r.running = slot.session->is_working();
     r.have_data = slot.session->have_view_data();
@@ -1181,7 +1184,7 @@ SampleConfigRaw sample_config()
         r.timebases.push_back(t);
     r.timebase_ns = r.timebases.empty() ? 0 : dev->get_time_base();
     if (dev->have_instance() && dev->is_demo()) {
-        r.pattern = rust::String(dev->get_demo_operation_mode().toStdString());
+        r.pattern = rust::String(dev->get_demo_operation_mode());
         if (GVariant *list = config_list(SR_CONF_PATTERN_MODE)) {
             if (g_variant_is_of_type(list, G_VARIANT_TYPE("as"))) {
                 gsize n = 0;
@@ -1303,7 +1306,7 @@ rust::Vec<TraceRaw> traces()
         t.name = rust::String(ch->name ? ch->name : "");
         t.color = 0;
         if (auto *s = find_signal(ch->index)) {
-            t.name = rust::String(s->get_name().toStdString());
+            t.name = rust::String(s->get_name());
             t.color = s->get_colour();
         }
         out.push_back(std::move(t));
@@ -1313,7 +1316,7 @@ rust::Vec<TraceRaw> traces()
 
 void set_trace_name(int32_t index, rust::Str name)
 {
-    const QString text = QString::fromStdString(std::string(name));
+    const std::string text = std::string(name);
     auto *s = find_signal(index);
     if (s) {
         core().session->set_trace_name(s, text);
@@ -1757,7 +1760,7 @@ FunctionStateRaw functions_state()
         m.vdiv = trace->get_vDialValue() * trace->get_vDialfactor();
         // Zero is reported from the bottom of the lane, PXTOOL keeps it from the top.
         m.zero = 1.0 - trace->get_zero_ratio();
-        m.unit = rust::String(trace->get_math_stack()->get_unit(1).toStdString());
+        m.unit = rust::String(trace->get_math_stack()->get_unit(1));
         const uint64_t factor = std::max<uint64_t>(1, trace->get_vDialfactor());
         auto *dial = trace->get_vDial();
         for (uint64_t i = 0; i < dial->get_count(); i++)
@@ -1768,7 +1771,7 @@ FunctionStateRaw functions_state()
         m.source1 = dsos[0]->get_index();
         m.source2 = dsos[1]->get_index();
         m.vdiv = dial.initial;
-        m.unit = rust::String(stack.get_unit(1).toStdString());
+        m.unit = rust::String(stack.get_unit(1));
         for (uint64_t v : dial.values)
             m.vdivs.push_back(v);
     }
@@ -2233,11 +2236,10 @@ LogOptionsRaw log_options()
     r.level = g_log_level;
     r.save_to_file = dsv_log_file_enabled();
     r.append = g_log_append;
-    const QString path = get_dsv_log_path();
-    r.path = rust::String(path.toStdString());
-    const QFileInfo info(path);
-    r.file_exists = info.exists() && info.isFile();
-    r.file_size = r.file_exists ? static_cast<uint64_t>(info.size()) : 0;
+    const std::string path = get_dsv_log_path();
+    r.path = rust::String(path);
+        r.file_exists = pv::util::is_regular_file(path);
+    r.file_size = r.file_exists ? pv::util::file_size(path) : 0;
     return r;
 }
 
@@ -2253,7 +2255,7 @@ void set_log_options(int32_t level, bool save_to_file, bool append)
     if (save_to_file && !dsv_log_file_enabled()) {
         dsv_log_enalbe_logfile(append);
         if (!dsv_log_file_enabled())
-            fail(ErrorCode::InvalidState, "the log file cannot be opened: " + get_dsv_log_path().toStdString());
+            fail(ErrorCode::InvalidState, "the log file cannot be opened: " + get_dsv_log_path());
     } else if (!save_to_file && dsv_log_file_enabled()) {
         dsv_remove_log_file();
     }
@@ -2379,8 +2381,8 @@ bool annotation_format_matters(pv::data::DecoderStack *stack, DecoderStatus *sta
             continue;
         if (item->src_lines.empty())
             return true;
-        for (const QString &line : item->src_lines) {
-            if (line.contains("{$}") || line.contains("%s"))
+        for (const std::string &line : item->src_lines) {
+            if (pv::util::contains(line, "{$}") || pv::util::contains(line, "%s"))
                 return true;
         }
     }
@@ -2598,10 +2600,10 @@ rust::Vec<DecoderRaw> decoders()
         r.instance_id = rust::String(decoder_instance_id(trace));
         const char *root = stack->get_root_decoder_id();
         r.decoder_id = rust::String(root ? root : "");
-        r.name = rust::String(trace->get_name().toStdString());
+        r.name = rust::String(trace->get_name());
         r.running = stack->IsRunning();
         r.progress = stack->get_progress();
-        r.error = rust::String(stack->error_message().toStdString());
+        r.error = rust::String(stack->error_message());
         r.missing_channels = !stack->check_required_probes();
         if (!stack->stack().empty()) {
             pv::data::decode::Decoder *dec = stack->stack().front();
@@ -2645,9 +2647,9 @@ rust::Vec<DecoderRaw> decoders()
         for (int i = 0; i < rows; i++) {
             RowRaw row;
             row.index = i;
-            QString title;
+            std::string title;
             stack->list_row_title(i, title);
-            row.title = rust::String(title.toStdString());
+            row.title = rust::String(title);
             row.count = stack->list_annotation_size(static_cast<uint16_t>(i));
             r.rows.push_back(std::move(row));
         }
@@ -2666,7 +2668,7 @@ AnnotationRaw annotation_raw(const pv::data::decode::Annotation &ann, int row)
     a.end = ann.end_sample();
     a.ann_class = ann.type();
     for (auto &text : ann.annotations())
-        a.texts.push_back(rust::String(text.toStdString()));
+        a.texts.push_back(rust::String(text));
     return a;
 }
 
@@ -2774,7 +2776,7 @@ static AnnotationPageRaw annotations_by_row(rust::Str instance_id, int32_t row,
                 a.end = ann.end_sample();
                 a.ann_class = ann.type();
                 for (auto &text : ann.annotations())
-                    a.texts.push_back(rust::String(text.toStdString()));
+                    a.texts.push_back(rust::String(text));
                 page.items.push_back(std::move(a));
             }
             page.total++;
@@ -2821,8 +2823,7 @@ AnnotationSearchRaw search_annotations(rust::Str instance_id, rust::Str keyword,
         fail(ErrorCode::InvalidRequest, "the keyword is empty");
     if (row >= stack->list_rows_size())
         fail(ErrorCode::InvalidRequest, "the decoder has no row " + std::to_string(row));
-    const QString needle = QString::fromUtf8(keyword.data(), static_cast<int>(keyword.size()));
-    const Qt::CaseSensitivity cs = case_sensitive ? Qt::CaseSensitive : Qt::CaseInsensitive;
+    const std::string needle = std::string(keyword.data(), keyword.size());
     AnnotationSearchRaw result;
     result.count = 0;
     result.truncated = false;
@@ -2836,7 +2837,7 @@ AnnotationSearchRaw search_annotations(rust::Str instance_id, rust::Str keyword,
             continue;
         bool hit = false;
         for (auto &text : ann.annotations()) {
-            if (text.contains(needle, cs)) {
+            if (case_sensitive ? pv::util::contains(text, needle) : pv::util::icontains(text, needle)) {
                 hit = true;
                 break;
             }
@@ -2858,15 +2859,12 @@ rust::Vec<DecoderLoadRaw> load_decoders(rust::Str json)
 {
     if (core().session->is_working())
         fail(ErrorCode::CaptureInProgress, "a capture is running");
-    QJsonParseError err;
-    QJsonDocument doc = QJsonDocument::fromJson(
-        QByteArray(json.data(), static_cast<int>(json.size())), &err);
-    if (err.error != QJsonParseError::NoError || !doc.isArray())
+        pv::util::Json doc;
+    if (!pv::util::parse(std::string(json.data(), json.size()), doc) || !doc.is_array())
         fail(ErrorCode::InvalidRequest, "the decoder list is not a JSON array");
     if (core().session->get_device()->get_work_mode() != LOGIC)
         fail(ErrorCode::InvalidState, "decoders run in logic mode only");
-    QJsonArray array = doc.array();
-    return load_decoder_array(array);
+        return load_decoder_array(doc);
 }
 
 // ===========================================================================
@@ -3600,96 +3598,96 @@ namespace {
 /* The trigger shown for the open file came from it, not from a device. */
 bool g_trigger_from_file = false;
 
-bool valid_symbols(const QString &s)
+bool valid_symbols(const std::string &s)
 {
     if (s.size() > static_cast<int>(MaxTriggerProbes))
         return false;
-    for (const QChar c : s)
-        if (!QString("01XRFC").contains(c))
+        for (const char c : s)
+        if (std::string("01XRFC").find(c) == std::string::npos)
             return false;
     return true;
 }
 
-QJsonObject stage_to_json(const TriggerStageRaw &s)
+pv::util::Json stage_to_json(const TriggerStageRaw &s)
 {
-    QJsonObject o;
-    o["value0"] = QString::fromStdString(std::string(s.value0));
-    o["value1"] = QString::fromStdString(std::string(s.value1));
+    pv::util::Json o = pv::util::Json::object();
+    o["value0"] = std::string(s.value0);
+    o["value1"] = std::string(s.value1);
     o["inv0"] = s.inv0;
     o["inv1"] = s.inv1;
     o["logic"] = static_cast<int>(s.logic);
     o["contiguous"] = s.contiguous;
-    o["count"] = static_cast<qint64>(s.count);
+    o["count"] = static_cast<int64_t>(s.count);
     return o;
 }
 
-bool stage_from_json(const QJsonValue &v, TriggerStageRaw &s)
+bool stage_from_json(const pv::util::Json &v, TriggerStageRaw &s)
 {
-    if (!v.isObject())
+    if (!v.is_object())
         return false;
-    const QJsonObject o = v.toObject();
-    const QString v0 = o["value0"].toString(), v1 = o["value1"].toString();
-    const int logic = o["logic"].toInt(-1);
-    const double count = o["count"].toDouble(0);
+    const pv::util::Json &o = v;
+    const std::string v0 = pv::util::json_string(pv::util::json_member(o, "value0")), v1 = pv::util::json_string(pv::util::json_member(o, "value1"));
+    const int logic = pv::util::json_int(pv::util::json_member(o, "logic"), -1);
+    const double count = pv::util::json_double(pv::util::json_member(o, "count"), 0);
     if (!valid_symbols(v0) || !valid_symbols(v1) || logic < 0 || logic > 1 || count < 1 || count > 0x7fffffff)
         return false;
-    s.value0 = rust::String(v0.toStdString());
-    s.value1 = rust::String(v1.toStdString());
-    s.inv0 = o["inv0"].toBool();
-    s.inv1 = o["inv1"].toBool();
+    s.value0 = rust::String(v0);
+    s.value1 = rust::String(v1);
+    s.inv0 = pv::util::json_bool(pv::util::json_member(o, "inv0"));
+    s.inv1 = pv::util::json_bool(pv::util::json_member(o, "inv1"));
     s.logic = static_cast<uint8_t>(logic);
-    s.contiguous = o["contiguous"].toBool();
+    s.contiguous = pv::util::json_bool(pv::util::json_member(o, "contiguous"));
     s.count = static_cast<uint32_t>(count);
     return true;
 }
 
 /* The same checks apply_logic_trigger makes, without touching libsigrok. */
-bool logic_from_json(const QJsonObject &o, LogicTriggerRaw &t)
+bool logic_from_json(const pv::util::Json &o, LogicTriggerRaw &t)
 {
     t = default_logic_trigger();
-    const int position = o["position"].toInt(0), mode = o["mode"].toInt(-1);
-    const int channel = o["serialChannel"].toInt(-1), bits = o["serialBits"].toInt(0);
+    const int position = pv::util::json_int(pv::util::json_member(o, "position"), 0), mode = pv::util::json_int(pv::util::json_member(o, "mode"), -1);
+    const int channel = pv::util::json_int(pv::util::json_member(o, "serialChannel"), -1), bits = pv::util::json_int(pv::util::json_member(o, "serialBits"), 0);
     if (position < 1 || position > kMaxPosition || mode < 0 || mode > 2)
         return false;
     if (channel < 0 || channel >= static_cast<int>(MaxTriggerProbes) || bits < 1 || bits > 16)
         return false;
-    const QString simple = o["simple"].toString(), start = o["serialStart"].toString(),
-                  stop = o["serialStop"].toString(), clock = o["serialClock"].toString(),
-                  data = o["serialData"].toString();
-    for (const QString &p : {simple, start, stop, clock, data})
+    const std::string simple = pv::util::json_string(pv::util::json_member(o, "simple")), start = pv::util::json_string(pv::util::json_member(o, "serialStart")),
+                  stop = pv::util::json_string(pv::util::json_member(o, "serialStop")), clock = pv::util::json_string(pv::util::json_member(o, "serialClock")),
+                  data = pv::util::json_string(pv::util::json_member(o, "serialData"));
+    for (const std::string &p : {simple, start, stop, clock, data})
         if (!valid_symbols(p))
             return false;
-    const QJsonArray stages = o["stages"].toArray();
-    if (stages.isEmpty() || stages.size() > kMaxStages)
+    const pv::util::Json stages = pv::util::json_array(pv::util::json_member(o, "stages"));
+    if (stages.empty() || stages.size() > kMaxStages)
         return false;
     std::vector<TriggerStageRaw> parsed;
-    for (const QJsonValue &v : stages) {
+    for (const pv::util::Json &v : stages) {
         TriggerStageRaw s;
         if (!stage_from_json(v, s))
             return false;
         parsed.push_back(std::move(s));
     }
-    t.enabled = o["enabled"].toBool();
+    t.enabled = pv::util::json_bool(pv::util::json_member(o, "enabled"));
     t.position = static_cast<uint32_t>(position);
     t.mode = mode;
-    t.simple = rust::String(simple.toStdString());
+    t.simple = rust::String(simple);
     t.stages.clear();
     for (auto &s : parsed)
         t.stages.push_back(std::move(s));
-    t.serial_start = rust::String(start.toStdString());
-    t.serial_stop = rust::String(stop.toStdString());
-    t.serial_clock = rust::String(clock.toStdString());
-    t.serial_data = rust::String(data.toStdString());
+    t.serial_start = rust::String(start);
+    t.serial_stop = rust::String(stop);
+    t.serial_clock = rust::String(clock);
+    t.serial_data = rust::String(data);
     t.serial_channel = channel;
     t.serial_bits = static_cast<uint32_t>(bits);
     return true;
 }
 
-bool dso_from_json(const QJsonObject &o, DsoCache &c)
+bool dso_from_json(const pv::util::Json &o, DsoCache &c)
 {
-    const int position = o["position"].toInt(0), source = o["source"].toInt(-1), slope = o["slope"].toInt(-1);
-    const int channel = o["channel"].toInt(-1), margin = o["margin"].toInt(-1);
-    const double holdoff = o["holdoff"].toDouble(-1);
+    const int position = pv::util::json_int(pv::util::json_member(o, "position"), 0), source = pv::util::json_int(pv::util::json_member(o, "source"), -1), slope = pv::util::json_int(pv::util::json_member(o, "slope"), -1);
+    const int channel = pv::util::json_int(pv::util::json_member(o, "channel"), -1), margin = pv::util::json_int(pv::util::json_member(o, "margin"), -1);
+    const double holdoff = pv::util::json_double(pv::util::json_member(o, "holdoff"), -1);
     if (position < 1 || position > 99 || source < DSO_TRIGGER_AUTO || source > DSO_TRIGGER_CH0O1)
         return false;
     if ((slope != DSO_TRIGGER_RISING && slope != DSO_TRIGGER_FALLING) || margin < 0 || margin > 15)
@@ -3703,8 +3701,8 @@ bool dso_from_json(const QJsonObject &o, DsoCache &c)
     c.margin = margin;
     c.holdoff = static_cast<uint64_t>(holdoff);
     // A file saved before the level existed has none: the device's stays.
-    if (o["level"].isDouble()) {
-        c.level = o["level"].toDouble();
+    if (pv::util::json_member(o, "level").is_number()) {
+        c.level = pv::util::json_double(pv::util::json_member(o, "level"));
         c.has_level = std::isfinite(c.level);
     }
     return true;
@@ -3712,38 +3710,38 @@ bool dso_from_json(const QJsonObject &o, DsoCache &c)
 } // namespace
 
 namespace {
-QJsonObject trigger_to_json()
+pv::util::Json trigger_to_json()
 {
     DeviceAgent *dev = core().session->get_device();
     if (!dev->have_instance())
-        return QJsonObject();
+        return pv::util::Json::object();
     // A file that carries no trigger has nothing to write back.
     if (dev->is_file() && !g_trigger_from_file)
-        return QJsonObject();
+        return pv::util::Json::object();
     const int mode = dev->get_work_mode();
-    QJsonObject root;
+    pv::util::Json root = pv::util::Json::object();
     root["version"] = 1;
     if (mode == LOGIC) {
         const LogicTriggerRaw t = g_logic_ready ? g_logic : default_logic_trigger();
-        QJsonObject o;
+        pv::util::Json o = pv::util::Json::object();
         o["enabled"] = t.enabled;
-        o["position"] = static_cast<qint64>(t.position);
+        o["position"] = static_cast<int64_t>(t.position);
         o["mode"] = t.mode;
-        o["simple"] = QString::fromStdString(std::string(t.simple));
-        QJsonArray stages;
+        o["simple"] = std::string(t.simple);
+        pv::util::Json stages = pv::util::Json::array();
         for (const auto &s : t.stages)
-            stages.append(stage_to_json(s));
+            stages.push_back(stage_to_json(s));
         o["stages"] = stages;
-        o["serialStart"] = QString::fromStdString(std::string(t.serial_start));
-        o["serialStop"] = QString::fromStdString(std::string(t.serial_stop));
-        o["serialClock"] = QString::fromStdString(std::string(t.serial_clock));
-        o["serialData"] = QString::fromStdString(std::string(t.serial_data));
+        o["serialStart"] = std::string(t.serial_start);
+        o["serialStop"] = std::string(t.serial_stop);
+        o["serialClock"] = std::string(t.serial_clock);
+        o["serialData"] = std::string(t.serial_data);
         o["serialChannel"] = t.serial_channel;
-        o["serialBits"] = static_cast<qint64>(t.serial_bits);
+        o["serialBits"] = static_cast<int64_t>(t.serial_bits);
         root["logic"] = o;
     } else if (mode == DSO) {
         const DsoTriggerRaw t = dso_trigger();
-        QJsonObject o;
+        pv::util::Json o = pv::util::Json::object();
         o["position"] = t.position;
         o["source"] = t.source;
         o["slope"] = t.slope;
@@ -3753,7 +3751,7 @@ QJsonObject trigger_to_json()
         o["level"] = t.level;
         root["dso"] = o;
     } else {
-        return QJsonObject();
+        return pv::util::Json::object();
     }
     return root;
 }
@@ -3774,23 +3772,23 @@ void trigger_file_opened()
 /* Restores what trigger_to_json wrote. Nothing is armed: a file has no
  * trigger hardware, so only the bridge's copy changes. An object that fails
  * the checks leaves the defaults. */
-bool trigger_from_json(const QJsonObject &session)
+bool trigger_from_json(const pv::util::Json &session)
 {
-    const QJsonObject root = session["pxstudioTrigger"].toObject();
-    if (root["version"].toInt(0) != 1)
+    const pv::util::Json root = pv::util::json_object(pv::util::json_member(session, "pxstudioTrigger"));
+    if (pv::util::json_int(pv::util::json_member(root, "version"), 0) != 1)
         return false;
     bool ok = false;
-    if (root["logic"].isObject()) {
+    if (pv::util::json_member(root, "logic").is_object()) {
         LogicTriggerRaw t;
-        if (logic_from_json(root["logic"].toObject(), t)) {
+        if (logic_from_json(pv::util::json_object(pv::util::json_member(root, "logic")), t)) {
             g_logic = t;
             ok = true;
         }
     }
-    if (root["dso"].isObject()) {
+    if (pv::util::json_member(root, "dso").is_object()) {
         DsoCache c;
         c.device = g_dso.device;
-        if (dso_from_json(root["dso"].toObject(), c)) {
+        if (dso_from_json(pv::util::json_object(pv::util::json_member(root, "dso")), c)) {
             g_dso = c;
             ok = true;
         }
@@ -3858,21 +3856,31 @@ void trigger_device_opened()
 namespace {
 const char *kDefaultColour = "default";
 
-QString colour_text(uint32_t rgba)
+/* QString::toUInt() / toDouble() without the ok flag: 0 when the text is not a number. */
+unsigned to_uint_or_zero(const std::string &text)
+{
+    unsigned v = 0;
+    return pv::util::to_uint(text, v) ? v : 0;
+}
+double to_double_or_zero(const std::string &text)
+{
+    double v = 0;
+    return pv::util::to_double(text, v) ? v : 0.0;
+}
+std::string colour_text(uint32_t rgba)
 {
     if (rgba == 0)
-        return QString(kDefaultColour);
-    return QString("#%1").arg((rgba >> 8) & 0xffffff, 6, 16, QChar('0'));
+        return std::string(kDefaultColour);
+    return "#" + pv::util::uint_to_string((rgba >> 8) & 0xffffff, 16, 6, '0');
 }
 
 /* "#rrggbb" or "#rrggbbaa"; anything else (PXTOOL's "default") is no colour. */
-bool colour_from_text(const QString &text, uint32_t &rgba)
+bool colour_from_text(const std::string &text, uint32_t &rgba)
 {
-    if (!text.startsWith('#') || (text.size() != 7 && text.size() != 9))
+        if (text.empty() || text[0] != '#' || (text.size() != 7 && text.size() != 9))
         return false;
-    bool ok = false;
-    const uint32_t value = text.mid(1).toUInt(&ok, 16);
-    if (!ok)
+    unsigned value = 0;
+    if (!pv::util::to_uint(text.substr(1), value, 16))
         return false;
     rgba = text.size() == 7 ? ((value << 8) | 0xff) : value;
     return true;
@@ -3916,7 +3924,7 @@ std::vector<int> session_option_keys(DeviceAgent *dev)
 /* What gen_config_json writes, with PXTOOL's keys. Channels come from the
  * device (a disabled channel has no signal), the trigger is the bridge's own
  * object (see trigger_to_json), decoders are StoreSession's. */
-void gen_config_json(QJsonObject &root)
+void gen_config_json(pv::util::Json &root)
 {
     root["Version"] = 3;
     if (!g_core)
@@ -3928,7 +3936,7 @@ void gen_config_json(QJsonObject &root)
     const int mode = dev->get_work_mode();
     root["Device"] = dev->driver_name();
     root["DeviceMode"] = mode;
-    root["Title"] = QString("PXStudio");
+    root["Title"] = std::string("PXStudio");
     if (dev->is_hardware() && mode == LOGIC)
         root["CollectMode"] = session->get_collect_mode();
 
@@ -3947,7 +3955,7 @@ void gen_config_json(QJsonObject &root)
             break;
         case SR_T_UINT64:
             if (g_variant_is_of_type(v, G_VARIANT_TYPE_UINT64))
-                root[info->name] = QString::number(g_variant_get_uint64(v));
+                root[info->name] = pv::util::uint_to_string(g_variant_get_uint64(v));
             break;
         case SR_T_UINT8:
             if (g_variant_is_of_type(v, G_VARIANT_TYPE_BYTE))
@@ -3956,15 +3964,15 @@ void gen_config_json(QJsonObject &root)
         case SR_T_INT16:
         case SR_T_LIST:
             if (variant_int(v, n))
-                root[info->name] = static_cast<qint64>(n);
+                root[info->name] = static_cast<int64_t>(n);
             break;
         case SR_T_FLOAT:
             if (g_variant_is_of_type(v, G_VARIANT_TYPE_DOUBLE))
-                root[info->name] = QString::number(g_variant_get_double(v));
+                root[info->name] = pv::util::number(g_variant_get_double(v));
             break;
         case SR_T_CHAR:
             if (g_variant_is_of_type(v, G_VARIANT_TYPE_STRING))
-                root[info->name] = QString::fromUtf8(g_variant_get_string(v, nullptr));
+                root[info->name] = std::string(g_variant_get_string(v, nullptr));
             break;
         default:
             break;
@@ -3972,63 +3980,62 @@ void gen_config_json(QJsonObject &root)
         g_variant_unref(v);
     }
 
-    QJsonArray channels;
+    pv::util::Json channels = pv::util::Json::array();
     for (GSList *l = dev->get_channels(); l; l = l->next) {
         auto *ch = static_cast<sr_channel *>(l->data);
         if (!ch)
             continue;
-        QJsonObject o;
+        pv::util::Json o = pv::util::Json::object();
         o["index"] = ch->index;
         o["type"] = ch->type;
         o["enabled"] = static_cast<bool>(ch->enabled);
         pv::model::Signal *s = find_signal(ch->index);
-        o["name"] = s ? s->get_name() : QString::fromUtf8(ch->name ? ch->name : "");
+        o["name"] = s ? s->get_name() : std::string(ch->name ? ch->name : "");
         o["colour"] = colour_text(s ? s->get_colour() : 0);
         if (s)
             o["view_index"] = s->get_view_index();
         if (auto *dso = as_dso(s)) {
-            o["vdiv"] = static_cast<qint64>(dso->get_vDialValue());
-            o["vfactor"] = static_cast<qint64>(dso->get_factor());
+            o["vdiv"] = static_cast<int64_t>(dso->get_vDialValue());
+            o["vfactor"] = static_cast<int64_t>(dso->get_factor());
             o["coupling"] = dso->get_acCoupling();
             o["zeroPos"] = dso->get_zero_ratio();
         } else if (auto *analog = as_analog(s)) {
-            o["vdiv"] = static_cast<qint64>(analog->get_vdiv());
-            o["vfactor"] = static_cast<qint64>(analog->get_factor());
+            o["vdiv"] = static_cast<int64_t>(analog->get_vdiv());
+            o["vfactor"] = static_cast<int64_t>(analog->get_factor());
             o["coupling"] = analog->get_acCoupling();
             o["zeroPos"] = analog->get_zero_ratio();
         }
-        channels.append(o);
+        channels.push_back(o);
     }
     root["channel"] = channels;
 
     // Our own object, not PXTOOL's UI-shaped "trigger" (see trigger_to_json).
-    const QJsonObject trigger = trigger_to_json();
-    if (!trigger.isEmpty())
+    const pv::util::Json trigger = trigger_to_json();
+    if (!trigger.empty())
         root["pxstudioTrigger"] = trigger;
 
-    QJsonArray decoders;
+    pv::util::Json decoders = pv::util::Json::array();
     pv::StoreSession store(session);
     store.gen_decoders_json(decoders);
     root["decoder"] = decoders;
 }
 
-QJsonObject parse_config(const QByteArray &data)
+pv::util::Json parse_config(const std::string &data)
 {
-    QJsonParseError err;
-    const QJsonDocument doc = QJsonDocument::fromJson(data, &err);
-    if (err.error != QJsonParseError::NoError || !doc.isObject())
+    pv::util::Json doc;
+    if (!pv::util::parse(data, doc) || !doc.is_object())
         fail(ErrorCode::InvalidRequest, "not a session configuration file (invalid JSON)");
-    return doc.object();
+    return doc;
 }
 
-QByteArray read_config_file(const QString &file)
+std::string read_config_file(const std::string &file)
 {
-    QFile f(file);
-    if (!f.exists())
-        fail(ErrorCode::LoadFailed, "no such file: " + file.toStdString());
-    if (!f.open(QIODevice::ReadOnly))
-        fail(ErrorCode::LoadFailed, "the file could not be read: " + file.toStdString());
-    return f.readAll();
+    if (!pv::util::file_exists(file))
+        fail(ErrorCode::LoadFailed, "no such file: " + file);
+    std::string data;
+    if (!pv::util::read_file(file, data))
+        fail(ErrorCode::LoadFailed, "the file could not be read: " + file);
+    return data;
 }
 
 void remove_all_decoders()
@@ -4042,29 +4049,29 @@ void remove_all_decoders()
 }
 
 /* Checks what load_config_from_json checks, before anything changes. */
-void validate_config(const QJsonObject &root)
+void validate_config(const pv::util::Json &root)
 {
-    if (!root.contains("Version"))
+    if (!pv::util::json_contains(root, "Version"))
         fail(ErrorCode::InvalidRequest, "the configuration has no version");
-    if (root["Version"].toInt(0) < 2)
+    if (pv::util::json_int(pv::util::json_member(root, "Version"), 0) < 2)
         fail(ErrorCode::InvalidRequest, "the configuration version is too old");
     DeviceAgent *dev = core().session->get_device();
     if (!dev->have_instance())
         fail(ErrorCode::MissingDevice, "no device is open");
     const int mode = dev->get_work_mode();
-    if (root["DeviceMode"].toInt(-1) != mode)
+    if (pv::util::json_int(pv::util::json_member(root, "DeviceMode"), -1) != mode)
         fail(ErrorCode::InvalidState, "the configuration is for another device mode");
-    if (!dev->is_file() && root["Device"].toString() != dev->driver_name())
-        fail(ErrorCode::InvalidState, "the configuration is for another device (" + root["Device"].toString().toStdString() + ")");
+    if (!dev->is_file() && pv::util::json_string(pv::util::json_member(root, "Device")) != dev->driver_name())
+        fail(ErrorCode::InvalidState, "the configuration is for another device (" + pv::util::json_string(pv::util::json_member(root, "Device")) + ")");
 }
 
-void apply_device_options(const QJsonObject &root, ConfigLoadRaw &r)
+void apply_device_options(const pv::util::Json &root, ConfigLoadRaw &r)
 {
     DeviceAgent *dev = core().session->get_device();
     std::vector<const struct sr_config_info *> infos;
     for (int key : session_option_keys(dev)) {
         const struct sr_config_info *info = dev->get_config_info(key);
-        if (info && info->name && root.contains(info->name))
+        if (info && info->name && pv::util::json_contains(root, info->name))
             infos.push_back(info);
     }
     if (infos.empty())
@@ -4078,38 +4085,38 @@ void apply_device_options(const QJsonObject &root, ConfigLoadRaw &r)
                           [](const struct sr_config_info *i) { return i->key == SR_CONF_PATTERN_MODE; });
     bool any = false;
     for (const auto *info : infos) {
-        const QJsonValue jv = root[info->name];
+        const pv::util::Json &jv = pv::util::json_member(root, info->name);
         const std::string name = info->name;
         GVariant *value = nullptr;
         bool bad = false;
-        auto text = [&]() { return jv.isString() ? jv.toString() : QString::number(jv.toDouble(), 'f', 0); };
+        auto text = [&]() { return jv.is_string() ? pv::util::json_string(jv) : pv::util::number(pv::util::json_double(jv), 'f', 0); };
         switch (info->datatype) {
         case SR_T_BOOL:
-            value = g_variant_new_boolean(jv.isBool() ? jv.toBool() : jv.toInt() != 0);
+            value = g_variant_new_boolean(jv.is_boolean() ? pv::util::json_bool(jv) : pv::util::json_int(jv) != 0);
             break;
         case SR_T_UINT64:
         {
-            bool ok = false;
-            const quint64 n = text().toULongLong(&ok);
+                        uint64_t n = 0;
+            const bool ok = pv::util::to_uint64(text(), n);
             bad = !ok;
             value = g_variant_new_uint64(n);
             break;
         }
         case SR_T_UINT8:
-            value = g_variant_new_byte(static_cast<guchar>(jv.isString() ? jv.toString().toUInt() : jv.toInt()));
+            value = g_variant_new_byte(static_cast<guchar>(jv.is_string() ? static_cast<unsigned>(to_uint_or_zero(pv::util::json_string(jv))) : static_cast<unsigned>(pv::util::json_int(jv))));
             break;
         case SR_T_INT16:
-            value = g_variant_new_int16(static_cast<gint16>(jv.toInt()));
+            value = g_variant_new_int16(static_cast<gint16>(pv::util::json_int(jv)));
             break;
         case SR_T_FLOAT:
-            value = g_variant_new_double(jv.isString() ? jv.toString().toDouble() : jv.toDouble());
+            value = g_variant_new_double(jv.is_string() ? to_double_or_zero(pv::util::json_string(jv)) : pv::util::json_double(jv));
             break;
         case SR_T_CHAR:
-            value = g_variant_new_string(jv.toString().toUtf8().constData());
+            value = g_variant_new_string(pv::util::json_string(jv).c_str());
             break;
         case SR_T_LIST:
-            if (root["Version"].toInt() > 2)
-                value = g_variant_new_int16(static_cast<gint16>(jv.toInt()));
+            if (pv::util::json_int(pv::util::json_member(root, "Version")) > 2)
+                value = g_variant_new_int16(static_cast<gint16>(pv::util::json_int(jv)));
             else
                 bad = true;
             break;
@@ -4129,7 +4136,7 @@ void apply_device_options(const QJsonObject &root, ConfigLoadRaw &r)
                 set_sample_limit(g_variant_get_uint64(value));
                 any = true;
             } else if (info->key == SR_CONF_PATTERN_MODE && dev->is_demo()) {
-                const std::string pattern = jv.toString().toStdString();
+                const std::string pattern = pv::util::json_string(jv);
                 set_demo_pattern(rust::Str(pattern));
                 any = true;
             } else if (dev->set_config(info->key, value)) {
@@ -4151,29 +4158,29 @@ void apply_device_options(const QJsonObject &root, ConfigLoadRaw &r)
     }
 }
 
-void apply_channels(const QJsonObject &root, ConfigLoadRaw &r)
+void apply_channels(const pv::util::Json &root, ConfigLoadRaw &r)
 {
     DeviceAgent *dev = core().session->get_device();
-    if (!root.contains("channel"))
+    if (!pv::util::json_contains(root, "channel"))
         return;
-    const QJsonArray array = root["channel"].toArray();
+    const pv::util::Json array = pv::util::json_array(pv::util::json_member(root, "channel"));
     struct Want {
         int index, type;
-        QJsonObject obj;
+        pv::util::Json obj = pv::util::Json::object();
     };
     std::vector<Want> wants;
     std::set<int> device_indexes;
     for (GSList *l = dev->get_channels(); l; l = l->next)
         if (auto *ch = static_cast<sr_channel *>(l->data))
             device_indexes.insert(ch->index);
-    for (const QJsonValue &v : array) {
-        const QJsonObject o = v.toObject();
-        const int index = o["index"].toInt(-1);
+    for (const pv::util::Json &v : array) {
+        const pv::util::Json &o = pv::util::json_object(v);
+        const int index = pv::util::json_int(pv::util::json_member(o, "index"), -1);
         if (!device_indexes.count(index)) {
             skip(r, "channels", "channel " + std::to_string(index) + ": the device has no such channel");
             continue;
         }
-        wants.push_back({index, o["type"].toInt(-1), o});
+        wants.push_back({index, pv::util::json_int(pv::util::json_member(o, "type"), -1), o});
     }
     auto find_want = [&](int index, int type) -> const Want * {
         for (const auto &w : wants)
@@ -4188,7 +4195,7 @@ void apply_channels(const QJsonObject &root, ConfigLoadRaw &r)
         if (!ch)
             continue;
         const Want *w = find_want(ch->index, ch->type);
-        const bool want = w && w->obj["enabled"].toBool();
+        const bool want = w && pv::util::json_bool(pv::util::json_member(w->obj, "enabled"));
         if (static_cast<bool>(ch->enabled) != want)
             enables.push_back({ch->index, want});
     }
@@ -4201,28 +4208,28 @@ void apply_channels(const QJsonObject &root, ConfigLoadRaw &r)
     }
     for (const auto &w : wants) {
         pv::model::Signal *s = find_signal(w.index);
-        QString name = w.obj["name"].toString().trimmed();
-        if (name.isEmpty())
-            name = QString::number(w.index);
+        std::string name = pv::util::trim(pv::util::json_string(pv::util::json_member(w.obj, "name")));
+        if (name.empty())
+            name = pv::util::int_to_string(w.index);
         try {
             if (!s || s->get_name() != name)
-                set_trace_name(w.index, rust::Str(name.toStdString()));
+                set_trace_name(w.index, rust::Str(name));
             s = find_signal(w.index);
             if (!s)
                 continue;
             uint32_t rgba = 0;
-            if (colour_from_text(w.obj["colour"].toString(), rgba) && rgba != s->get_colour())
+            if (colour_from_text(pv::util::json_string(pv::util::json_member(w.obj, "colour")), rgba) && rgba != s->get_colour())
                 set_trace_color(w.index, rgba);
-            if (w.obj.contains("view_index") && dev->get_work_mode() == LOGIC)
-                s->set_view_index(w.obj["view_index"].toInt());
+            if (pv::util::json_contains(w.obj, "view_index") && dev->get_work_mode() == LOGIC)
+                s->set_view_index(pv::util::json_int(pv::util::json_member(w.obj, "view_index")));
             if ((as_dso(s) || as_analog(s)) && s->enabled()) {
-                const bool vdiv = w.obj.contains("vdiv"), coupling = w.obj.contains("coupling"),
-                           factor = w.obj.contains("vfactor");
-                set_channel_config(w.index, vdiv, static_cast<uint64_t>(w.obj["vdiv"].toDouble()), false, 0, coupling,
-                                   w.obj["coupling"].toInt(), factor,
-                                   static_cast<uint64_t>(w.obj["vfactor"].toDouble()));
-                if (w.obj.contains("zeroPos")) {
-                    const double z = w.obj["zeroPos"].toDouble();
+                const bool vdiv = pv::util::json_contains(w.obj, "vdiv"), coupling = pv::util::json_contains(w.obj, "coupling"),
+                           factor = pv::util::json_contains(w.obj, "vfactor");
+                set_channel_config(w.index, vdiv, static_cast<uint64_t>(pv::util::json_double(pv::util::json_member(w.obj, "vdiv"))), false, 0, coupling,
+                                   pv::util::json_int(pv::util::json_member(w.obj, "coupling")), factor,
+                                   static_cast<uint64_t>(pv::util::json_double(pv::util::json_member(w.obj, "vfactor"))));
+                if (pv::util::json_contains(w.obj, "zeroPos")) {
+                    const double z = pv::util::json_double(pv::util::json_member(w.obj, "zeroPos"));
                     if (z >= 0 && z <= 1) {
                         if (auto *dso = as_dso(s))
                             dso->set_zero_ratio(z);
@@ -4240,13 +4247,13 @@ void apply_channels(const QJsonObject &root, ConfigLoadRaw &r)
     applied(r, "channels");
 }
 
-void apply_trigger(const QJsonObject &root, ConfigLoadRaw &r)
+void apply_trigger(const pv::util::Json &root, ConfigLoadRaw &r)
 {
     DeviceAgent *dev = core().session->get_device();
-    const QJsonObject trigger = root["pxstudioTrigger"].toObject();
-    if (trigger.isEmpty()) {
+    const pv::util::Json trigger = pv::util::json_object(pv::util::json_member(root, "pxstudioTrigger"));
+    if (trigger.empty()) {
         // PXTOOL's own "trigger" object is shaped like its dock widgets.
-        if (root.contains("trigger"))
+        if (pv::util::json_contains(root, "trigger"))
             skip(r, "trigger", "the trigger of a PXTOOL file is not read");
         return;
     }
@@ -4254,22 +4261,22 @@ void apply_trigger(const QJsonObject &root, ConfigLoadRaw &r)
         skip(r, "trigger", "a file has no trigger");
         return;
     }
-    if (trigger["version"].toInt(0) != 1) {
+    if (pv::util::json_int(pv::util::json_member(trigger, "version"), 0) != 1) {
         skip(r, "trigger", "unknown trigger version");
         return;
     }
     try {
-        if (dev->get_work_mode() == LOGIC && trigger["logic"].isObject()) {
+        if (dev->get_work_mode() == LOGIC && pv::util::json_member(trigger, "logic").is_object()) {
             LogicTriggerRaw t;
-            if (!logic_from_json(trigger["logic"].toObject(), t)) {
+            if (!logic_from_json(pv::util::json_object(pv::util::json_member(trigger, "logic")), t)) {
                 skip(r, "trigger", "the logic trigger is not valid");
                 return;
             }
             set_logic_trigger(t);
             applied(r, "trigger");
-        } else if (dev->get_work_mode() == DSO && trigger["dso"].isObject()) {
+        } else if (dev->get_work_mode() == DSO && pv::util::json_member(trigger, "dso").is_object()) {
             DsoCache c;
-            if (!dso_from_json(trigger["dso"].toObject(), c)) {
+            if (!dso_from_json(pv::util::json_object(pv::util::json_member(trigger, "dso")), c)) {
                 skip(r, "trigger", "the oscilloscope trigger is not valid");
                 return;
             }
@@ -4303,15 +4310,15 @@ void finish_config(ConfigLoadRaw &r)
 /* load_config_from_json: collect mode, device options, channels, trigger,
  * decoders. Decoders already on the session go first (PXTOOL's
  * del_all_protocol), once the file has passed its checks. */
-ConfigLoadRaw apply_config(const QJsonObject &root)
+ConfigLoadRaw apply_config(const pv::util::Json &root)
 {
     validate_config(root);
     ConfigLoadRaw r;
     DeviceAgent *dev = core().session->get_device();
     remove_all_decoders();
-    if (root.contains("CollectMode") && dev->is_hardware() && dev->get_work_mode() == LOGIC) {
+    if (pv::util::json_contains(root, "CollectMode") && dev->is_hardware() && dev->get_work_mode() == LOGIC) {
         try {
-            set_collect_mode(root["CollectMode"].toInt());
+            set_collect_mode(pv::util::json_int(pv::util::json_member(root, "CollectMode")));
             applied(r, "collectMode");
         } catch (const std::exception &e) {
             skip(r, "collectMode", error_text(e));
@@ -4320,9 +4327,9 @@ ConfigLoadRaw apply_config(const QJsonObject &root)
     apply_device_options(root, r);
     apply_channels(root, r);
     apply_trigger(root, r);
-    if (root.contains("decoder")) {
-        QJsonArray array = root["decoder"].toArray();
-        if (!array.isEmpty()) {
+    if (pv::util::json_contains(root, "decoder")) {
+        pv::util::Json array = pv::util::json_array(pv::util::json_member(root, "decoder"));
+        if (!array.empty()) {
             if (dev->get_work_mode() != LOGIC) {
                 skip(r, "decoders", "decoders run in logic mode only");
             } else {
@@ -4338,27 +4345,22 @@ ConfigLoadRaw apply_config(const QJsonObject &root)
 
 void store_config(rust::Str path)
 {
-    const QString file = QString::fromStdString(std::string(path));
-    if (file.isEmpty())
+    const std::string file = std::string(path);
+    if (file.empty())
         fail(ErrorCode::InvalidRequest, "the file name is empty");
     if (!core().session->get_device()->have_instance())
         fail(ErrorCode::MissingDevice, "no device is open");
-    QJsonObject root;
+    pv::util::Json root = pv::util::Json::object();
     gen_config_json(root);
-    QFile f(file);
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate))
-        fail(ErrorCode::SaveFailed, "the file could not be written: " + file.toStdString());
-    const QByteArray data = QJsonDocument(root).toJson();
-    if (f.write(data) != data.size())
-        fail(ErrorCode::SaveFailed, "the file could not be written: " + file.toStdString());
-    f.close();
+        if (!pv::util::write_file(file, pv::util::dump_indented(root)))
+        fail(ErrorCode::SaveFailed, "the file could not be written: " + file);
 }
 
 ConfigLoadRaw load_config(rust::Str path)
 {
     require_idle();
-    const QString file = QString::fromStdString(std::string(path));
-    if (file.isEmpty())
+    const std::string file = std::string(path);
+    if (file.empty())
         fail(ErrorCode::InvalidRequest, "the file name is empty");
     return apply_config(parse_config(read_config_file(file)));
 }
@@ -4372,9 +4374,9 @@ ConfigLoadRaw default_config()
     DeviceAgent *dev = core().session->get_device();
     if (!dev->have_instance())
         fail(ErrorCode::MissingDevice, "no device is open");
-    const QString def = QString::fromStdString(g_firmware_dir) + "/" + dev->driver_name() +
-                        QString::number(dev->get_work_mode()) + ".def.dsc";
-    if (QFileInfo(def).isFile())
+    const std::string def = std::string(g_firmware_dir) + "/" + dev->driver_name() +
+                        pv::util::int_to_string(dev->get_work_mode()) + ".def.dsc";
+    if (pv::util::is_regular_file(def))
         return apply_config(parse_config(read_config_file(def)));
 
     ConfigLoadRaw r;
@@ -4390,9 +4392,9 @@ ConfigLoadRaw default_config()
             if (!dev->is_file())
                 set_trace_enabled(index, true);
             if (pv::model::Signal *s = find_signal(index)) {
-                const QString name = QString::number(index);
+                const std::string name = pv::util::int_to_string(index);
                 if (s->get_name() != name)
-                    set_trace_name(index, rust::Str(name.toStdString()));
+                    set_trace_name(index, rust::Str(name));
             }
         } catch (const std::exception &e) {
             skip(r, "channels", "channel " + std::to_string(index) + ": " + error_text(e));
@@ -4477,8 +4479,8 @@ rust::Vec<ExportOptionRaw> format_options(const std::string &id)
         sr_output_options_free(options);
     return out;
 }
-/* `v` as the QVariant the option's type takes, or a refusal. */
-QVariant export_option_value(const std::string &id, const char *type, const ExportOptionValueRaw &v)
+/* `v` as the value the option's type takes, or a refusal. */
+pv::util::Value export_option_value(const std::string &id, const char *type, const ExportOptionValueRaw &v)
 {
     const std::string name = "option " + id;
     auto integral = [&](double lo, double hi) {
@@ -4491,26 +4493,26 @@ QVariant export_option_value(const std::string &id, const char *type, const Expo
     case 'b':
         if (v.kind != 0)
             fail(ErrorCode::InvalidRequest, name + " takes on or off");
-        return QVariant(v.bool_value);
+        return pv::util::Value(static_cast<bool>(v.bool_value));
     case 's':
         if (v.kind != 3)
             fail(ErrorCode::InvalidRequest, name + " takes text");
-        return QVariant(QString::fromUtf8(std::string(v.text_value).c_str()));
+        return pv::util::Value(std::string(v.text_value).c_str());
     case 'd':
         if (v.kind != 2 || !std::isfinite(v.number_value))
             fail(ErrorCode::InvalidRequest, name + " takes a number");
-        return QVariant(v.number_value);
-    case 'y': return QVariant::fromValue(static_cast<uchar>(integral(0, 255)));
-    case 'n': return QVariant::fromValue(static_cast<qint16>(integral(-32768, 32767)));
-    case 'q': return QVariant::fromValue(static_cast<quint16>(integral(0, 65535)));
-    case 'i': return QVariant(static_cast<int>(integral(-2147483648.0, 2147483647.0)));
-    case 'u': return QVariant::fromValue(static_cast<quint32>(integral(0, 4294967295.0)));
-    case 'x': return QVariant::fromValue(static_cast<qint64>(integral(-9007199254740992.0, 9007199254740992.0)));
-    case 't': return QVariant::fromValue(static_cast<quint64>(integral(0, 9007199254740992.0)));
+        return pv::util::Value(static_cast<double>(v.number_value));
+    case 'y': return pv::util::Value(static_cast<uint8_t>(integral(0, 255)));
+    case 'n': return pv::util::Value(static_cast<int16_t>(integral(-32768, 32767)));
+    case 'q': return pv::util::Value(static_cast<uint16_t>(integral(0, 65535)));
+    case 'i': return pv::util::Value(static_cast<int32_t>(integral(-2147483648.0, 2147483647.0)));
+    case 'u': return pv::util::Value(static_cast<uint32_t>(integral(0, 4294967295.0)));
+    case 'x': return pv::util::Value(static_cast<int64_t>(integral(-9007199254740992.0, 9007199254740992.0)));
+    case 't': return pv::util::Value(static_cast<uint64_t>(integral(0, 9007199254740992.0)));
     default:
         fail(ErrorCode::InvalidRequest, name + " has a type that cannot be set");
     }
-    return QVariant();
+    return pv::util::Value();
 }
 } // namespace
 rust::Vec<ExportFormatRaw> export_formats()
@@ -4518,13 +4520,13 @@ rust::Vec<ExportFormatRaw> export_formats()
     rust::Vec<ExportFormatRaw> out;
     for (auto &f : pv::data::exportFormats()) {
         ExportFormatRaw r;
-        r.id = rust::String(f.id.toStdString());
-        r.description = rust::String(f.description.toStdString());
+        r.id = rust::String(f.id);
+        r.description = rust::String(f.description);
         for (auto &e : f.extensions)
-            r.extensions.push_back(rust::String(e.toStdString()));
+            r.extensions.push_back(rust::String(e));
         r.logic = f.supportsLogic || f.acceptsAnyData;
         r.analog = f.supportsAnalog || f.acceptsAnyData;
-        r.options = format_options(f.id.toStdString());
+        r.options = format_options(f.id);
         out.push_back(std::move(r));
     }
     return out;
@@ -4540,8 +4542,8 @@ void store_start(bool save, rust::Str path, rust::Str format, const ExportReques
     auto store = std::make_unique<pv::StoreSession>(core().session.get());
     store->_sessionDataGetter = &core().data_getter;
     if (!save && format.size() > 0)
-        store->setSelectedOutputFormatId(QString::fromStdString(std::string(format)));
-    store->setOutputFileName(QString::fromStdString(std::string(path)));
+        store->setSelectedOutputFormatId(std::string(format));
+    store->setOutputFileName(std::string(path));
     // What the export is limited to is checked before anything starts.
     const bool limited = request.has_range || request.has_channels || request.has_original;
     if (save && (limited || !request.options.empty()))
@@ -4600,7 +4602,7 @@ void store_start(bool save, rust::Str path, rust::Str format, const ExportReques
                         def = definitions[i];
                 if (!def || !format_has_user_options(key))
                     fail(ErrorCode::InvalidRequest, "the format has no option " + id);
-                options.set(QString::fromStdString(id),
+                options.set(std::string(id),
                             export_option_value(id, g_variant_get_type_string(def->def), v));
             }
             store->setSelectedOutputOptions(options);
@@ -4618,7 +4620,7 @@ void store_start(bool save, rust::Str path, rust::Str format, const ExportReques
     }
     const bool ok = save ? store->save_start() : store->export_start();
     if (!ok) {
-        const std::string error = store->error().toStdString();
+        const std::string error = store->error();
         fail(save ? ErrorCode::SaveFailed : ErrorCode::ExportFailed,
              error.empty() ? std::string("the file could not be written") : error);
     }
@@ -4659,7 +4661,7 @@ void store_finish()
     if (!store)
         return;
     store->wait();
-    const std::string error = store->error().toStdString();
+    const std::string error = store->error();
     if (!error.empty())
         fail(core().store_is_save ? ErrorCode::SaveFailed : ErrorCode::ExportFailed, error);
 }
@@ -4771,7 +4773,7 @@ void glitch_clear()
 // ---- search ----
 namespace {
 struct SearchSpec {
-    std::map<uint16_t, QString> pattern;
+    std::map<uint16_t, std::string> pattern;
     bool edge = false;
 };
 /* The logic data to search, or a refusal. Searching needs a stopped capture. */
@@ -4798,7 +4800,7 @@ SearchSpec parse_search(pv::data::LogicSnapshot *logic, rust::Str text)
                                                  ": a condition is one of 0 1 X R F C");
         if (c == 'X' || !logic->has_data(static_cast<int>(i)))
             continue;
-        spec.pattern[static_cast<uint16_t>(i)] = QString(QChar(c));
+        spec.pattern[static_cast<uint16_t>(i)] = std::string(1, c);
         spec.edge = spec.edge || c == 'R' || c == 'F' || c == 'C';
     }
     if (spec.pattern.empty())
@@ -5304,7 +5306,7 @@ AnnSpansRaw render_decode_spans(rust::Str instance_id, int32_t row, double start
         if ((s1 - s0) / spc >= 1.0) {
             span.dense = false;
             for (auto &text : ann.annotations())
-                span.texts.push_back(rust::String(text.toStdString()));
+                span.texts.push_back(rust::String(text));
             r.spans.push_back(std::move(span));
             i++;
             continue;

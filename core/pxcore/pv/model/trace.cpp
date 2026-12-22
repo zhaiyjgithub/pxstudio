@@ -20,6 +20,7 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301 USA
  */
 
+#include <string>
 #include "trace.h"
 
 #include <assert.h>
@@ -46,13 +47,13 @@ const Rgba Trace::PROBE_COLORS[16] = {
     rgba(0x55, 0x57, 0x53),  // 15: Dark Gray
 };
 
-Trace::Trace(const QString &name, uint16_t index, int type)
+Trace::Trace(const std::string &name, uint16_t index, int type)
     : _name(name), _colour(rgba(0, 0, 0)), _type(type), _sec_index(0), _view_index(-1)
 {
     _index_list.push_back(index);
 }
 
-Trace::Trace(const QString &name, const std::list<int> &index_list, int type, int sec_index)
+Trace::Trace(const std::string &name, const std::list<int> &index_list, int type, int sec_index)
     : _name(name), _colour(rgba(0, 0, 0)), _type(type), _index_list(index_list),
       _sec_index(sec_index), _view_index(-1)
 {
@@ -68,7 +69,7 @@ Trace::~Trace()
 {
 }
 
-void Trace::set_name(QString name)
+void Trace::set_name(std::string name)
 {
     _name = name;
 }

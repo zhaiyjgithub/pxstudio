@@ -20,6 +20,10 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301 USA
  */
 
+#include <string>
+#include "../util/strutil.h"
+#include <vector>
+#include <cstdint>
 #include "spectrumtrace.h"
 
 #include <algorithm>
@@ -49,7 +53,7 @@ const int LastSIPrefixPower = 15;
 }
 
 SpectrumTrace::SpectrumTrace(SigSession *session, data::SpectrumStack *spectrum_stack, int index)
-    : Trace("FFT(" + QString::number(index) + ")", index, SR_CHANNEL_FFT), _session(session),
+    : Trace("FFT(" + pv::util::int_to_string(index) + ")", index, SR_CHANNEL_FFT), _session(session),
       _spectrum_stack(spectrum_stack), _enable(false), _view_mode(LinearRms),
       _dbv_range(DbvRanges[0]), _scale(1), _offset(0)
 {
@@ -70,14 +74,14 @@ void SpectrumTrace::set_view_mode(unsigned int mode)
         _view_mode = (int)mode;
 }
 
-std::vector<QString> SpectrumTrace::get_view_modes_support()
+std::vector<std::string> SpectrumTrace::get_view_modes_support()
 {
-    return std::vector<QString>(view_modes, view_modes + countof(view_modes));
+    return std::vector<std::string>(view_modes, view_modes + countof(view_modes));
 }
 
-std::vector<QString> SpectrumTrace::get_windows_support()
+std::vector<std::string> SpectrumTrace::get_windows_support()
 {
-    return std::vector<QString>(windows_support, windows_support + countof(windows_support));
+    return std::vector<std::string>(windows_support, windows_support + countof(windows_support));
 }
 
 std::vector<uint64_t> SpectrumTrace::get_length_support()
@@ -137,7 +141,7 @@ void SpectrumTrace::set_scale(double scale)
     spectrum_set_scale(_scale, _offset, scale, _spectrum_stack->get_sample_num());
 }
 
-QString SpectrumTrace::format_freq(double freq, unsigned precision)
+std::string SpectrumTrace::format_freq(double freq, unsigned precision)
 {
     if (freq <= 0)
         return "0Hz";
@@ -153,7 +157,7 @@ QString SpectrumTrace::format_freq(double freq, unsigned precision)
     snprintf(buffer, sizeof(buffer), format, freq / divider);
     strncat(buffer, FreqPrefixes[prefix], sizeof(buffer) - strlen(buffer) - 1);
     strncat(buffer, "Hz", sizeof(buffer) - strlen(buffer) - 1);
-    return QString(buffer);
+    return std::string(buffer);
 }
 
 } // namespace model

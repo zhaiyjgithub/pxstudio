@@ -18,6 +18,10 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301 USA
  */
 
+#include <string>
+#include <vector>
+#include <map>
+#include <cstdint>
 #include "session_service.h"
 
 #include "../sigsession.h"
@@ -47,15 +51,8 @@
 #include <libsigrok.h>
 #include <libsigrokdecode/libsigrokdecode.h>
 
-#include <QDebug>
-#include <QDateTime>
-#include <QTimeZone>
-#include <QDir>
 #include <QEventLoop>
-#include <QFile>
 #include <QCoreApplication>
-#include <QString>
-#include <QTextStream>
 #include <QThread>
 #include <QTimer>
 #include <QMetaObject>
@@ -63,6 +60,11 @@
 #include <algorithm>
 #include <cstring>
 #include <condition_variable>
+#include <fstream>
+#include "../util/json.h"
+#include "../util/paths.h"
+#include "../util/strutil.h"
+#include "../util/timeutil.h"
 
 #ifdef WIN32
 #include <windows.h>
@@ -70,6 +72,15 @@
 
 namespace pv {
 namespace api {
+
+// The MCP debug log in the temp folder, shared by the debug blocks below.
+static std::ofstream &mcp_debug_file() {
+    static std::ofstream file;
+    if (!file.is_open())
+        file.open(util::path_from_utf8(util::temp_dir() + "/pxtool_mcp_debug.log"),
+                  std::ios::binary | std::ios::app);
+    return file;
+}
 
 // Convert a potentially GBK-encoded C string to UTF-8.
 // On Windows, C decoder DLLs may store Chinese text in the system default
@@ -352,14 +363,10 @@ Result<int> SessionService::configure_and_start(
 
     // Write debug log to file (GUI app stderr is not captured reliably)
     auto dbg_log = [](const char* msg) {
-        static QFile dbg_file;
-        if (!dbg_file.isOpen()) {
-            dbg_file.setFileName(QDir::tempPath() + "/pxtool_mcp_debug.log");
-            (void)dbg_file.open(QIODevice::WriteOnly | QIODevice::Append);
-        }
-        if (dbg_file.isOpen()) {
-            dbg_file.write(msg);
-            dbg_file.write("\n");
+                std::ofstream &dbg_file = mcp_debug_file();
+        if (dbg_file.is_open()) {
+            dbg_file.write(msg, static_cast<std::streamsize>(std::strlen(msg)));
+            dbg_file.write("\n", 1);
             dbg_file.flush();
         }
     };
@@ -373,12 +380,12 @@ Result<int> SessionService::configure_and_start(
         int cur_mode = _device->get_work_mode();
         const char* mode_names[] = {"LOGIC", "DSO", "ANALOG", "UNKNOWN"};
         int mode_idx = (cur_mode >= 0 && cur_mode <= 2) ? cur_mode : 3;
-        dbg_log(QString("  current work mode: %1 (%2)").arg(cur_mode).arg(mode_names[mode_idx]).toUtf8().constData());
+        dbg_log(pv::util::arg("  current work mode: %1 (%2)", cur_mode, mode_names[mode_idx]).c_str());
 
         GSList *channels = _device->get_channels();
         int ch_count = 0;
         for (GSList *l = channels; l; l = l->next) ch_count++;
-        dbg_log(QString("  channel count: %1").arg(ch_count).toUtf8().constData());
+        dbg_log(pv::util::arg("  channel count: %1", ch_count).c_str());
 
         // If we need digital channels but have too few, force switch to LOGIC mode
         if (!digital_channels.empty() && (cur_mode != LOGIC || ch_count < 16)) {
@@ -404,7 +411,7 @@ Result<int> SessionService::configure_and_start(
             channels = _device->get_channels();
             ch_count = 0;
             for (GSList *l = channels; l; l = l->next) ch_count++;
-            dbg_log(QString("  after switch: channel count=%1, mode=%2").arg(ch_count).arg(_device->get_work_mode()).toUtf8().constData());
+            dbg_log(pv::util::arg("  after switch: channel count=%1, mode=%2", ch_count, _device->get_work_mode()).c_str());
         }
     }
 
@@ -419,25 +426,25 @@ Result<int> SessionService::configure_and_start(
         GSList *channels = _device->get_channels();
         int ch_count = 0;
         for (GSList *l = channels; l; l = l->next) ch_count++;
-        dbg_log(QString("  total channels: %1").arg(ch_count).toUtf8().constData());
+        dbg_log(pv::util::arg("  total channels: %1", ch_count).c_str());
 
         for (GSList *l = channels; l; l = l->next) {
             auto *ch = static_cast<sr_channel *>(l->data);
             if (ch && ch->enabled) {
-                dbg_log(QString("  disabling channel %1 via ds_enable").arg(ch->index).toUtf8().constData());
+                dbg_log(pv::util::arg("  disabling channel %1 via ds_enable", ch->index).c_str());
                 ds_enable_device_channel_index(ch->index, false);
             }
         }
 
         // Enable specified digital channels
         for (int16_t idx : digital_channels) {
-            dbg_log(QString("  enabling digital channel %1 via ds_enable").arg(idx).toUtf8().constData());
+            dbg_log(pv::util::arg("  enabling digital channel %1 via ds_enable", idx).c_str());
             ds_enable_device_channel_index(idx, true);
         }
 
         // Enable specified analog channels
         for (int16_t idx : analog_channels) {
-            dbg_log(QString("  enabling analog channel %1 via ds_enable").arg(idx).toUtf8().constData());
+            dbg_log(pv::util::arg("  enabling analog channel %1 via ds_enable", idx).c_str());
             ds_enable_device_channel_index(idx, true);
         }
     }
@@ -802,9 +809,9 @@ DeviceInfo SessionService::get_device_info() const {
     if (!_device || !_device->have_instance())
         return info;
 
-    info.driver_name = _device->driver_name().toStdString();
-    info.display_name = _device->name().toStdString();
-    info.path = _device->path().toStdString();
+    info.driver_name = _device->driver_name();
+    info.display_name = _device->name();
+    info.path = _device->path();
     info.is_hardware = _device->is_hardware();
     info.is_demo = _device->is_demo();
     info.is_file = _device->is_file();
@@ -1254,12 +1261,12 @@ Result<std::string> SessionService::get_config_string(int key) {
         return Result<std::string>::Fail(ErrorCode::MissingDevice,
                                          "No device connected");
 
-    QString value;
+    std::string value;
     bool ok = _device->get_config_string(key, value);
     if (!ok)
         return Result<std::string>::Fail(ErrorCode::ConfigNotSupported,
                                          "Config key not supported");
-    return Result<std::string>::Success(value.toStdString());
+    return Result<std::string>::Success(value);
 }
 
 Result<bool> SessionService::set_config_string(int key,
@@ -1415,10 +1422,10 @@ TimeInfo SessionService::get_time_info() const {
     if (!_session)
         return info;
 
-    info.session_start_ms =
-        _session->get_session_time().toMSecsSinceEpoch();
+        info.session_start_ms =
+        _session->get_session_time_ms();
     info.trigger_pos = static_cast<int64_t>(_session->get_trigger_pos());
-    info.trigger_time_ms = _session->get_trig_time().toMSecsSinceEpoch();
+    info.trigger_time_ms = _session->get_trig_time_ms();
     info.is_triggered = _session->is_triged();
     info.session_duration_sec = _session->cur_sampletime();
     info.sample_time_sec = _session->cur_snap_sampletime();
@@ -1467,13 +1474,13 @@ std::vector<SignalInfo> SessionService::get_signal_list() const {
 
         SignalInfo info;
         info.index = sig->get_index();
-        info.name = sig->get_name().toStdString();
+        info.name = sig->get_name();
         info.type = sr_channel_type_to_api(sig->signal_type());
         info.enabled = sig->enabled();
         char colour[10];
         model::rgba_to_string(sig->get_colour(), colour);
         // Lower-case "#rrggbb", as QColor::name() produced before.
-        info.color = QString(colour).left(7).toLower().toStdString();
+        info.color = util::to_lower(std::string(colour).substr(0, 7));
 
         // Probe config for analog/dso signals
         if (info.type == ChannelType::Analog ||
@@ -1625,9 +1632,9 @@ Result<uint64_t> SessionService::find_pattern(
         return Result<uint64_t>::Fail(ErrorCode::NoData,
                                       "No logic data available");
 
-    std::map<uint16_t, QString> pattern_map;
+    std::map<uint16_t, std::string> pattern_map;
     pattern_map[static_cast<uint16_t>(channel_index)] =
-        QString::fromStdString(pattern);
+        std::string(pattern);
 
     int64_t index = static_cast<int64_t>(from_sample);
     int64_t end = static_cast<int64_t>(snapshot->get_sample_count() - 1);
@@ -1863,7 +1870,7 @@ Result<json> SessionService::get_decoder_options(const std::string& decoder_id) 
                 continue;
             available_signals.push_back({
                 {"index", sig->get_index()},
-                {"name", sig->get_name().toStdString()}
+                {"name", sig->get_name()}
             });
         }
     }
@@ -1896,7 +1903,7 @@ std::vector<DecoderInstance> SessionService::get_active_decoders() const {
             inst.decoder_id = root_id ? root_id : "";
         }
 
-        inst.display_name = trace->get_name().toStdString();
+        inst.display_name = trace->get_name();
 
         result.push_back(inst);
     }
@@ -2145,7 +2152,7 @@ Result<std::string> SessionService::add_decoder(
 
             // Apply label to the parent trace if specified
             if (!label.empty()) {
-                parent_trace->set_name(QString::fromStdString(label));
+                parent_trace->set_name(std::string(label));
             }
 
             // Apply options to the new sub-decoder
@@ -2419,7 +2426,7 @@ Result<std::string> SessionService::add_decoder(
         auto *decoder_stack = decode_trace->decoder();
 
         if (!label.empty()) {
-            decode_trace->set_name(QString::fromStdString(label));
+            decode_trace->set_name(std::string(label));
         }
 
         if (decoder_stack) {
@@ -2570,7 +2577,7 @@ Result<std::string> SessionService::add_decoder(
                 timer.start(100);
                 loop.exec();
 
-                if (!decoder_stack->error_message().isEmpty()) {
+                if (!decoder_stack->error_message().empty()) {
                     // Remove decoder with error on main thread
                     QMetaObject::invokeMethod(qApp, [this, decode_trace]() {
                         auto &traces = _session->get_decode_signals();
@@ -2583,12 +2590,12 @@ Result<std::string> SessionService::add_decoder(
                     }, Qt::BlockingQueuedConnection);
                     return Result<std::string>::Fail(
                         ErrorCode::DecoderError,
-                        decoder_stack->error_message().toStdString());
+                        decoder_stack->error_message());
                 }
             }
 
             if (decoder_stack->get_progress() < 100) {
-                if (!decoder_stack->error_message().isEmpty()) {
+                if (!decoder_stack->error_message().empty()) {
                     QMetaObject::invokeMethod(qApp, [this, decode_trace]() {
                         auto &traces = _session->get_decode_signals();
                         for (size_t i = 0; i < traces.size(); i++) {
@@ -2600,7 +2607,7 @@ Result<std::string> SessionService::add_decoder(
                     }, Qt::BlockingQueuedConnection);
                     return Result<std::string>::Fail(
                         ErrorCode::DecoderError,
-                        decoder_stack->error_message().toStdString());
+                        decoder_stack->error_message());
                 }
             }
         }
@@ -2635,7 +2642,7 @@ Result<void> SessionService::update_decoder(
                                       "An option value does not fit its type");
         }
         if (!label.empty())
-            trace->set_name(QString::fromStdString(label));
+            trace->set_name(std::string(label));
         return Result<void>::Success();
     }
     return Result<void>::Fail(ErrorCode::DecoderNotFound,
@@ -2725,22 +2732,14 @@ Result<std::vector<DecoderAnnotation>> SessionService::get_decoder_annotations(
 
     // MCP debug
     {
-        static QFile s_dbg;
-        if (!s_dbg.isOpen()) {
-            s_dbg.setFileName(QDir::tempPath() + "/pxtool_mcp_debug.log");
-            (void)s_dbg.open(QIODevice::WriteOnly | QIODevice::Append);
-        }
-        if (s_dbg.isOpen()) {
-            QString msg = QString("get_decoder_annotations: instance_id='%1', traces.size()=%2\n")
-                .arg(QString::fromStdString(instance_id))
-                .arg(traces.size());
-            s_dbg.write(msg.toUtf8());
+                std::ofstream &s_dbg = mcp_debug_file();
+        if (s_dbg.is_open()) {
+            std::string msg = pv::util::arg("get_decoder_annotations: instance_id='%1', traces.size()=%2\n", std::string(instance_id), traces.size());
+            s_dbg.write(msg.data(), static_cast<std::streamsize>(msg.size()));
             for (auto *trace : traces) {
                 std::string tid = std::to_string(reinterpret_cast<intptr_t>(trace));
-                msg = QString("  trace: ptr=%1, tid='%2'\n")
-                    .arg(reinterpret_cast<quintptr>(trace))
-                    .arg(QString::fromStdString(tid));
-                s_dbg.write(msg.toUtf8());
+                msg = pv::util::arg("  trace: ptr=%1, tid='%2'\n", reinterpret_cast<uintptr_t>(trace), std::string(tid));
+                s_dbg.write(msg.data(), static_cast<std::streamsize>(msg.size()));
             }
             s_dbg.flush();
         }
@@ -2791,7 +2790,7 @@ Result<std::vector<DecoderAnnotation>> SessionService::get_decoder_annotations(
             const auto &texts = ann.annotations();
             da.texts.reserve(texts.size());
             for (const auto &text : texts)
-                da.texts.push_back(text.toStdString());
+                da.texts.push_back(text);
 
             result.push_back(da);
         }
@@ -3027,7 +3026,7 @@ Result<void> SessionService::load_file(const std::string &path) {
         return Result<void>::Fail(ErrorCode::InternalError,
                                   "Session is null");
 
-    bool ok = _session->set_file(QString::fromStdString(path));
+    bool ok = _session->set_file(std::string(path));
     if (!ok)
         return Result<void>::Fail(ErrorCode::LoadFailed,
                                   "Failed to load file: " + path);
@@ -3059,10 +3058,9 @@ Result<void> SessionService::export_binary(const ExportConfig &config) {
         return Result<void>::Fail(ErrorCode::InternalError,
                                   "Session is null");
 
-    QString output_dir = QString::fromStdString(config.output_path);
-    QDir dir(output_dir);
-    if (!dir.exists()) {
-        if (!dir.mkpath(output_dir))
+    std::string output_dir = std::string(config.output_path);
+        if (!util::is_directory(output_dir)) {
+        if (!util::make_dirs(output_dir))
             return Result<void>::Fail(ErrorCode::ExportFailed,
                                       "Failed to create output directory");
     }
@@ -3105,11 +3103,11 @@ Result<void> SessionService::export_binary(const ExportConfig &config) {
             }
         }
 
-        QString filename = output_dir + QString("/channel_%1.bin").arg(ch_idx);
-        QFile file(filename);
-        if (!file.open(QIODevice::WriteOnly))
+        std::string filename = output_dir + util::arg("/channel_%1.bin", ch_idx);
+        std::ofstream file(util::path_from_utf8(filename), std::ios::binary | std::ios::trunc);
+        if (!file.is_open())
             return Result<void>::Fail(ErrorCode::ExportFailed,
-                                      "Failed to open file: " + filename.toStdString());
+                                      "Failed to open file: " + filename);
 
         if (ch_type == ChannelType::Logic) {
             auto *snapshot = _session->get_view_logic_snapshot();
@@ -3216,12 +3214,12 @@ Result<void> SessionService::export_decoder_table(
         return Result<void>::Fail(ErrorCode::DecoderNotFound,
                                   "No matching decoders found");
 
-    QFile file(QString::fromStdString(filepath));
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text))
+    std::ofstream file(util::path_from_utf8(filepath), std::ios::trunc);
+    if (!file.is_open())
         return Result<void>::Fail(ErrorCode::ExportFailed,
                                   "Failed to open file: " + filepath);
 
-    QTextStream out(&file);
+    std::ostream &out = file;
 
     // CSV header
     out << "start_sample,end_sample,analyzer_name,annotation_class,text\n";
@@ -3231,7 +3229,7 @@ Result<void> SessionService::export_decoder_table(
         if (!decoder_stack)
             continue;
 
-        std::string analyzer_name = trace->get_name().toStdString();
+        std::string analyzer_name = trace->get_name();
         int row_count = decoder_stack->list_rows_size();
 
         for (int row = 0; row < row_count; row++) {
@@ -3245,45 +3243,41 @@ Result<void> SessionService::export_decoder_table(
                     continue;
 
                 // Format start/end sample
-                QString start_str, end_str;
+                std::string start_str, end_str;
                 if (iso8601_timestamp && samplerate > 0) {
                     double start_sec = static_cast<double>(ann.start_sample()) / samplerate;
                     double end_sec = static_cast<double>(ann.end_sample()) / samplerate;
-                    auto start_dt = QDateTime::fromMSecsSinceEpoch(
-                        static_cast<qint64>(start_sec * 1000), Qt::UTC);
-                    auto end_dt = QDateTime::fromMSecsSinceEpoch(
-                        static_cast<qint64>(end_sec * 1000), Qt::UTC);
-                    start_str = start_dt.toString(Qt::ISODateWithMs);
-                    end_str = end_dt.toString(Qt::ISODateWithMs);
+                                        start_str = util::format_iso_utc_ms(static_cast<int64_t>(start_sec * 1000));
+                    end_str = util::format_iso_utc_ms(static_cast<int64_t>(end_sec * 1000));
                 } else {
-                    start_str = QString::number(ann.start_sample());
-                    end_str = QString::number(ann.end_sample());
+                    start_str = util::uint_to_string(ann.start_sample());
+                    end_str = util::uint_to_string(ann.end_sample());
                 }
 
                 // Format annotation text with radix
                 const auto &texts = ann.annotations();
-                QString text;
+                std::string text;
                 if (!texts.empty()) {
                     text = texts[0];
                     // Apply radix formatting for numeric values
                     if (ann.is_numberic() && radix != 4) {
-                        bool ok = false;
-                        qulonglong val = text.toULongLong(&ok, 0);
+                        uint64_t val = 0;
+                        const bool ok = util::to_uint64(text, val, 0);
                         if (ok) {
                             switch (radix) {
-                            case 1: text = "0b" + QString::number(val, 2); break;
-                            case 2: text = QString::number(val, 10); break;
-                            case 3: text = "0x" + QString::number(val, 16); break;
+                            case 1: text = "0b" + util::uint_to_string(val, 2); break;
+                            case 2: text = util::uint_to_string(val, 10); break;
+                            case 3: text = "0x" + util::uint_to_string(val, 16); break;
                             default: break;
                             }
                         }
                     }
                     // Escape CSV
-                    text.replace("\"", "\"\"");
+                    text = util::replace_all(text, "\"", "\"\"");
                 }
 
                 out << start_str << "," << end_str << ","
-                    << QString::fromStdString(analyzer_name) << ","
+                    << std::string(analyzer_name) << ","
                     << ann.type() << ","
                     << "\"" << text << "\"\n";
             }
@@ -3309,9 +3303,8 @@ Result<void> SessionService::export_raw_data_csv(
                                   "Session is null");
 
     // Ensure output directory exists
-    QDir dir(QString::fromStdString(directory));
-    if (!dir.exists()) {
-        if (!dir.mkpath(".")) {
+        if (!util::is_directory(directory)) {
+        if (!util::make_dirs(directory)) {
             return Result<void>::Fail(ErrorCode::ExportFailed,
                                       "Failed to create output directory");
         }

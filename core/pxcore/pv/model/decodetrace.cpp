@@ -20,6 +20,8 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301 USA
  */
 
+#include <string>
+#include <cstdint>
 #include "decodetrace.h"
 
 #include <assert.h>
@@ -44,7 +46,7 @@ const Rgba DecodeColours[4] = {
 }
 
 DecodeTrace::DecodeTrace(SigSession *session, data::DecoderStack *decoder_stack, int index)
-    : Trace(QString::fromUtf8(decoder_stack->stack().front()->decoder()->name), index,
+    : Trace(std::string(decoder_stack->stack().front()->decoder()->name), index,
             SR_CHANNEL_DECODER),
       _session(session), _decoder_stack(decoder_stack), _decode_start(0),
       _decode_end(INT64_MAX), _decode_cursor1(0), _decode_cursor2(0)

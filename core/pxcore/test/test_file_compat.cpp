@@ -33,6 +33,7 @@
  * The event spin in golden_fixture.h is the only Qt use; it moves to pv::util with the
  * dispatcher.
  */
+#include <cstdint>
 #include <stdio.h>
 #include <map>
 #include <regex>

@@ -23,9 +23,10 @@
 #ifndef DSVIEW_PV_VIEW_DECODE_ANNOTATION_H
 #define DSVIEW_PV_VIEW_DECODE_ANNOTATION_H
 
+#include <string>
+#include <cstdint>
 #include <stdint.h>
 
-#include <QString>
 #include <vector>
 
 class AnnotationResTable;
@@ -64,7 +65,7 @@ public:
 
 	bool is_numberic();
 
-	const std::vector<QString>& annotations() const;
+	const std::vector<std::string>& annotations() const;
 
 private:
 	uint64_t 		_start_sample;

@@ -19,6 +19,8 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301 USA
  */
 
+#include <string>
+#include <cstdint>
 #include <boost/test/unit_test.hpp>
 #include <type_traits>
 
@@ -117,15 +119,15 @@ BOOST_AUTO_TEST_CASE(demo_operation_mode_defaults_to_random_without_pattern_conf
     agent.bind_custom_device(sdi,
                              DEV_TYPE_DEMO,
                              LOGIC,
-                             QStringLiteral("Custom Demo"),
-                             QString(),
-                             QStringLiteral("custom"),
+                             std::string("Custom Demo"),
+                             std::string(),
+                             std::string("custom"),
                              1000000,
                              1024);
 
     BOOST_CHECK(agent.is_demo());
     BOOST_CHECK(!agent.supports_config(SR_CONF_PATTERN_MODE));
-    BOOST_CHECK_EQUAL(agent.get_demo_operation_mode().toStdString(), "random");
+    BOOST_CHECK_EQUAL(agent.get_demo_operation_mode(), "random");
 
     agent.release();
 }
@@ -137,8 +139,8 @@ BOOST_AUTO_TEST_CASE(imported_device_modes_follow_channel_capabilities)
     sr_dev_inst *logic_device = make_imported_device(SR_CHANNEL_LOGIC);
     BOOST_REQUIRE(logic_device != nullptr);
     agent.bind_custom_device(logic_device, DEV_TYPE_DEMO, LOGIC,
-                             QStringLiteral("Logic import"), QString(),
-                             QStringLiteral("import"), 1'000'000, 1024);
+                             std::string("Logic import"), std::string(),
+                             std::string("import"), 1'000'000, 1024);
     BOOST_CHECK(has_mode(agent.get_device_mode_list(), LOGIC));
     BOOST_CHECK(!has_mode(agent.get_device_mode_list(), ANALOG));
     BOOST_CHECK(!has_mode(agent.get_device_mode_list(), MSO));
@@ -146,8 +148,8 @@ BOOST_AUTO_TEST_CASE(imported_device_modes_follow_channel_capabilities)
     sr_dev_inst *analog_device = make_imported_device(SR_CHANNEL_ANALOG);
     BOOST_REQUIRE(analog_device != nullptr);
     agent.bind_custom_device(analog_device, DEV_TYPE_DEMO, LOGIC,
-                             QStringLiteral("Analog import"), QString(),
-                             QStringLiteral("import"), 1'000'000, 1024);
+                             std::string("Analog import"), std::string(),
+                             std::string("import"), 1'000'000, 1024);
     BOOST_CHECK(has_mode(agent.get_device_mode_list(), ANALOG));
     BOOST_CHECK(!has_mode(agent.get_device_mode_list(), LOGIC));
     BOOST_CHECK(!has_mode(agent.get_device_mode_list(), MSO));
@@ -155,8 +157,8 @@ BOOST_AUTO_TEST_CASE(imported_device_modes_follow_channel_capabilities)
     sr_dev_inst *mixed_device = make_mixed_imported_device();
     BOOST_REQUIRE(mixed_device != nullptr);
     agent.bind_custom_device(mixed_device, DEV_TYPE_DEMO, MSO,
-                             QStringLiteral("Mixed import"), QString(),
-                             QStringLiteral("import"), 1'000'000, 1024);
+                             std::string("Mixed import"), std::string(),
+                             std::string("import"), 1'000'000, 1024);
     const GSList *mixed_modes = agent.get_device_mode_list();
     BOOST_REQUIRE(mixed_modes != nullptr);
     const sr_dev_mode *first_mode =
@@ -177,8 +179,8 @@ BOOST_AUTO_TEST_CASE(custom_device_mode_updates_through_device_mode_config)
 
     DeviceAgent agent;
     agent.bind_custom_device(mixed_device, DEV_TYPE_DEMO, LOGIC,
-                             QStringLiteral("Mixed import"), QString(),
-                             QStringLiteral("import"), 1'000'000, 1024);
+                             std::string("Mixed import"), std::string(),
+                             std::string("import"), 1'000'000, 1024);
 
     GVariant *mode = g_variant_ref_sink(g_variant_new_int16(MSO));
     BOOST_REQUIRE(agent.set_config(SR_CONF_DEVICE_MODE, mode));

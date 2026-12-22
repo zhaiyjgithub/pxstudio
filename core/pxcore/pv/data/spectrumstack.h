@@ -22,6 +22,7 @@
 #ifndef DSVIEW_PV_DATA_SPECTRUMSTACK_H
 #define DSVIEW_PV_DATA_SPECTRUMSTACK_H
 
+#include <cstdint>
 #include "signaldata.h"
 
 #include <atomic>
@@ -34,7 +35,6 @@
 #include <fftw3.h>
 
 #include <QObject>
-#include <QString>
 
 namespace pv {
 
