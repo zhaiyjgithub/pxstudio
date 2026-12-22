@@ -4,7 +4,7 @@
 //! crate (the NSH hosts, the headless test runner, `cargo test`).
 //!
 //! Paths come from CMake and pkg-config; nothing here names a Homebrew or
-//! distribution prefix. Set `CMAKE_PREFIX_PATH` (or `Qt6_DIR`) and
+//! distribution prefix. Set `CMAKE_PREFIX_PATH` and
 //! `PKG_CONFIG_PATH` when the dependencies are somewhere CMake and
 //! pkg-config do not look by default.
 //!
@@ -65,7 +65,6 @@ fn main() {
 
     println!("cargo:rerun-if-changed={}", crate_dir.join("src/ffi.rs").display());
     println!("cargo:rerun-if-env-changed=CMAKE_PREFIX_PATH");
-    println!("cargo:rerun-if-env-changed=Qt6_DIR");
     println!("cargo:rerun-if-env-changed=PKG_CONFIG_PATH");
     rerun_if_changed_tree(&cpp_dir);
     for sub in ["CMakeLists.txt", "common", "libsigrok", "libsigrokdecode", "pxcore"] {
@@ -120,14 +119,13 @@ fn main() {
     }
 
     // 5. What the core links dynamically: the same pkg-config modules
-    //    core/CMakeLists.txt uses, and QtCore.
+    //    core/CMakeLists.txt uses.
     for module in ["glib-2.0", "libusb-1.0", "zlib", "fftw3"] {
         pkg_config::Config::new()
             .cargo_metadata(true)
             .probe(module)
             .unwrap_or_else(|e| panic!("pkg-config could not find {module}: {e}"));
     }
-    link_qt_core();
 
     // 6. Where the runtime files are in development and test runs.
     println!("cargo:rustc-env=PXSTUDIO_DEV_LIB_DIR={}", lib_dir.display());
@@ -137,37 +135,4 @@ fn main() {
     );
     // For crates that build on this one (`links = "pxcore"`).
     println!("cargo:lib_dir={}", lib_dir.display());
-}
-
-/// QtCore: pkg-config's `Qt6Core` where Qt ships it (Homebrew, most Linux
-/// distributions), else `qtpaths6`/`qtpaths` for the library folder.
-fn link_qt_core() {
-    if pkg_config::Config::new()
-        .cargo_metadata(true)
-        .probe("Qt6Core")
-        .is_ok()
-    {
-        return;
-    }
-    let libs = ["qtpaths6", "qtpaths", "qmake6", "qmake"].iter().find_map(|tool| {
-        let arg = if tool.starts_with("qtpaths") {
-            ["--query", "QT_INSTALL_LIBS"]
-        } else {
-            ["-query", "QT_INSTALL_LIBS"]
-        };
-        let out = std::process::Command::new(tool).args(arg).output().ok()?;
-        out.status
-            .success()
-            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
-            .filter(|s| !s.is_empty())
-    });
-    let libs = libs.expect("QtCore 6 not found: install Qt 6 so that pkg-config (Qt6Core) or qtpaths6 finds it");
-    let libs = PathBuf::from(libs);
-    if libs.join("QtCore.framework").is_dir() {
-        println!("cargo:rustc-link-search=framework={}", libs.display());
-        println!("cargo:rustc-link-lib=framework=QtCore");
-    } else {
-        println!("cargo:rustc-link-search=native={}", libs.display());
-        println!("cargo:rustc-link-lib=Qt6Core");
-    }
 }

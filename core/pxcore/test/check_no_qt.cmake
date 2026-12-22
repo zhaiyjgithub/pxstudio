@@ -18,15 +18,13 @@
 ##
 
 
-# Fails if a pxcore binary links a Qt module other than QtCore, or libpython.
-# Usage: cmake -DBINARIES="a;b" -P check_qt_core_only.cmake
-
+# Fails if a pxcore binary links Qt, ICU or libpython.
+# Usage: cmake -DBINARIES="a;b" -P check_no_qt.cmake
 if(APPLE)
     set(_tool otool -L)
 else()
     set(_tool ldd)
 endif()
-
 set(_failed FALSE)
 foreach(bin IN LISTS BINARIES)
     execute_process(COMMAND ${_tool} ${bin} OUTPUT_VARIABLE out RESULT_VARIABLE rc)
@@ -35,24 +33,20 @@ foreach(bin IN LISTS BINARIES)
         set(_failed TRUE)
         continue()
     endif()
-    if(NOT out MATCHES "QtCore")
-        message(SEND_ERROR "${bin}: QtCore not linked (unexpected)")
+    if(out MATCHES "Qt[0-9]*[A-Za-z]*\\.framework|libQt|Qt[0-9]+Core")
+        message(SEND_ERROR "${bin}: links Qt")
         set(_failed TRUE)
     endif()
-    string(REGEX MATCHALL "Qt[A-Za-z]+\\.framework|libQt6[A-Za-z]+" mods "${out}")
-    foreach(m IN LISTS mods)
-        if(NOT m MATCHES "QtCore|Qt6Core")
-            message(SEND_ERROR "${bin}: links ${m}")
-            set(_failed TRUE)
-        endif()
-    endforeach()
+    if(out MATCHES "libicu")
+        message(SEND_ERROR "${bin}: links ICU")
+        set(_failed TRUE)
+    endif()
     if(out MATCHES "[Pp]ython")
         message(SEND_ERROR "${bin}: links libpython")
         set(_failed TRUE)
     endif()
     message(STATUS "${bin}: ok")
 endforeach()
-
 if(_failed)
-    message(FATAL_ERROR "Qt Core-only check failed")
+    message(FATAL_ERROR "no-Qt check failed")
 endif()

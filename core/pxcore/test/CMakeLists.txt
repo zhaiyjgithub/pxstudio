@@ -17,8 +17,7 @@
 ## along with this program.  If not, see <http://www.gnu.org/licenses/>.
 ##
 
-# Headless pxcore tests. No Qt GUI, no widgets: everything links against
-# the pxcore library (Qt6::Core only).
+# Headless pxcore tests: everything links against the pxcore library.
 
 find_package(Boost CONFIG REQUIRED)
 
@@ -54,8 +53,8 @@ add_test(NAME pxcore_session
     COMMAND pxcore_session_test ${PROJECT_SOURCE_DIR}/resources ${PXCORE_OUTPUT_DIR})
 set_tests_properties(pxcore_session PROPERTIES TIMEOUT 120)
 
-# Golden data of the base (Qt) build: JSON, string and time formatting, and the files the
-# session writes. See golden/gen for how it was produced.
+# Golden data (produced once by the former Qt based build): JSON, string and time formatting,
+# and the files the session writes.
 target_sources(pxcore_unit_tests PRIVATE
     test_strutil.cpp
     test_json_golden.cpp
@@ -81,11 +80,7 @@ foreach(mode save load)
         COMMAND pxcore_file_compat_test ${PROJECT_SOURCE_DIR}/resources ${PXCORE_OUTPUT_DIR} ${mode})
     set_tests_properties(pxcore_file_compat_${mode} PROPERTIES TIMEOUT 120)
 endforeach()
-# pxcore must not pull in Qt GUI modules or libpython.
-add_test(NAME pxcore_qt_core_only
-    COMMAND ${CMAKE_COMMAND} -DBINARIES=$<TARGET_FILE:pxcore_unit_tests>$<SEMICOLON>$<TARGET_FILE:pxcore_session_test>
-        -P ${CMAKE_CURRENT_SOURCE_DIR}/check_qt_core_only.cmake)
-# The golden data generator: Qt based, opt-in, removed with Qt.
-if(PXCORE_GOLDEN_GEN)
-    add_subdirectory(golden/gen)
-endif()
+# pxcore must not link Qt, ICU or libpython.
+add_test(NAME pxcore_no_qt
+    COMMAND ${CMAKE_COMMAND} -DBINARIES=$<TARGET_FILE:pxcore_unit_tests>$<SEMICOLON>$<TARGET_FILE:pxcore_session_test>$<SEMICOLON>$<TARGET_FILE:pxcore_file_compat_test>
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/check_no_qt.cmake)

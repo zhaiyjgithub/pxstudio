@@ -19,10 +19,9 @@
 
 
 # pxcore: the PXTOOL session/data/decode core without any UI.
-# Links Qt6::Core only (no Gui/Widgets/Network); the model layer in
+# No Qt: the dispatcher, JSON, settings and string helpers live in pv/util; the model layer in
 # pv/model replaces the QPainter-based pv/view classes.
 
-find_package(Qt6 REQUIRED COMPONENTS Core)
 find_package(nlohmann_json 3 REQUIRED)
 find_package(Boost CONFIG REQUIRED)
 
@@ -38,14 +37,14 @@ file(GLOB_RECURSE PXCORE_HEADERS CONFIGURE_DEPENDS
 
 
 add_library(pxcore STATIC ${PXCORE_SOURCES} ${PXCORE_HEADERS})
-set_target_properties(pxcore PROPERTIES AUTOMOC ON)
+# C++17 for pxcore and everything that links it (the bridge project is configured apart from core/).
+target_compile_features(pxcore PUBLIC cxx_std_17)
 target_include_directories(pxcore PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/pv
     ${CMAKE_CURRENT_BINARY_DIR}/gen
     ${CMAKE_CURRENT_BINARY_DIR}/gen/pv)
 target_link_libraries(pxcore PUBLIC
-    Qt6::Core
     nlohmann_json::nlohmann_json
     Boost::headers
     PkgConfig::FFTW
@@ -53,8 +52,6 @@ target_link_libraries(pxcore PUBLIC
     sigrokdecode
     common)
 
-# Opt-in generator of the golden test data from the Qt based code (P7); see test/golden/gen.
-option(PXCORE_GOLDEN_GEN "Build the golden data generator (needs Qt6::Core)" OFF)
 if(PXCORE_BUILD_TESTS AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/test/CMakeLists.txt)
     add_subdirectory(test)
 endif()

@@ -21,9 +21,8 @@
 /*
  * The deterministic session behind the golden .dsl: the demo device's "protocol"
  * logic pattern (a replay of a fixed file, no random numbers), 1 MHz (the pattern file sets the length),
- * a UART and an I2C decoder, saved by pv::StoreSession. Shared by the generator
- * (which writes the golden file) and test_file_compat (which saves again and compares).
- * Only the event spin below uses Qt; it moves to the pv::util event loop when Qt goes.
+ * a UART and an I2C decoder, saved by pv::StoreSession. Used by test_file_compat, which
+ * saves again and compares with the committed golden files.
  */
 #ifndef PXCORE_TEST_GOLDEN_FIXTURE_H
 #define PXCORE_TEST_GOLDEN_FIXTURE_H
