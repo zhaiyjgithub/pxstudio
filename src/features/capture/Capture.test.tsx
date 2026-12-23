@@ -2,9 +2,10 @@
 // demo device. The core is one per process: tests run in order and put back
 // what they change.
 import { expect, open, test } from "nsh/test";
-import { App } from "pxstudio-core";
+import { App, type SampleConfig } from "pxstudio-core";
 import { zhCN } from "../../i18n/zh-CN";
-import { formatDepth } from "./options";
+import { formatTime } from "../measure/format";
+import { depthItems, formatDepth } from "./options";
 const shell = () => open("../../../App.tsx", { platform: "macos", width: 1280, height: 800 });
 // The test's own copy of a core signal follows the core's events; a sample
 // depth change made by the app has none, so read the settings back through
@@ -13,6 +14,15 @@ const settled = async (session: Awaited<ReturnType<typeof App.session>>) => {
   const config = await session.sampleConfig();
   await session.setCollectMode(config().collectMode);
   return config();
+};
+// A Select's chevron lies within the Select's box.
+const chevronInside = (app: Awaited<ReturnType<typeof shell>>, id: string) => {
+  const box = app.layout(`id:${id}`);
+  const chevron = app.layout(`id:${id}:chevron`);
+  expect(box).not.toBeNull();
+  expect(chevron).not.toBeNull();
+  expect(chevron!.x).toBeGreaterThanOrEqual(box!.x);
+  expect(chevron!.x + chevron!.width).toBeLessThanOrEqual(box!.x + box!.width);
 };
 const ready = async (app: Awaited<ReturnType<typeof shell>>) => {
   await app.waitFor("id:status-bar", { timeout: 150000 });
@@ -50,6 +60,39 @@ test("the depth Select lists the device's depths", async () => {
   // Choosing the current depth closes the list and changes nothing.
   await app.press(`role:option[${formatDepth(config().sampleLimit)}]`);
 }, 180000);
+test("depths read in steps of 1024 with K, M and G; the rows add the duration (samples / sample rate)", () => {
+  expect(formatDepth(131072)).toBe("128K");
+  expect(formatDepth(1048576)).toBe("1M");
+  expect(formatDepth(16777216)).toBe("16M");
+  expect(formatDepth(4 * 1024 ** 3)).toBe("4G");
+  expect(formatDepth(100000)).toBe("97.7K");
+  expect(formatDepth(1536)).toBe("1.5K");
+  expect(formatDepth(1000)).toBe("1,000");
+  const config = { sampleRate: 25e6, sampleLimit: 131072, sampleDepths: [1048576, 131072, 16777216] } as SampleConfig;
+  expect(depthItems(config).map((i) => [i.title, i.detail])).toEqual([
+    ["128K", "5.243 ms"],
+    ["1M", "41.94 ms"],
+    ["16M", "671.1 ms"],
+  ]);
+  expect(depthItems({ ...config, sampleRate: 0 })[0].detail).toBeUndefined();
+});
+test("at the demo's 25 MHz the Buffer Select lists each depth with its duration and shows the depth closed", async () => {
+  const app = await shell();
+  const { config } = await ready(app);
+  await app.waitUntil(() => config().sampleRate === 25e6, { timeout: 5000 });
+  const limit = config().sampleLimit;
+  // Closed: the depth only (the compact form), the chevron inside the box.
+  await app.waitFor(formatDepth(limit));
+  chevronInside(app, "capture:depth");
+  await app.press("id:capture:depth");
+  for (const n of config().sampleDepths) {
+    expect(app.count(`role:option[${formatDepth(n)}]`)).toBe(1);
+    expect(app.texts()).toContain(`· ${formatTime(n / 25e6)}`);
+  }
+  expect(app.texts().some((t) => /^\d+(\.\d+)?[KMG]$/.test(t))).toBe(true);
+  // Choosing the current depth closes the list and changes nothing.
+  await app.press(`role:option[${formatDepth(limit)}]`);
+}, 180000);
 test("choosing how captures repeat sets the collect mode", async () => {
   const app = await shell();
   const { config } = await ready(app);
@@ -64,12 +107,50 @@ test("choosing how captures repeat sets the collect mode", async () => {
   await app.press("role:option[Single]");
   await app.waitUntil(() => config().collectMode === "single", { timeout: 5000 });
 }, 180000);
+test("on the demo the collect mode sets the pattern and its decoders, as PXTOOL", async () => {
+  const app = await shell();
+  const { session, config } = await ready(app);
+  const decoders = await session.decoders();
+  const names = () => decoders().map((d) => d.name).join(",");
+  const protocol = "1:I²C,1:UART,1:SPI,CAN-FD";
+  const now = (mode: string, pattern: string, loaded: string) =>
+    config().collectMode === mode && config().pattern === pattern && names() === loaded;
+  // The protocol pattern collects once (Single) with its decoders.
+  await session.setDemoPattern("protocol");
+  await app.waitUntil(() => now("single", "protocol", protocol), { timeout: 10000 });
+  // Repeat and Loop show the random pattern, which has no decoders.
+  await app.press("id:capture:collect");
+  await app.press("role:option[Repeat]");
+  await app.waitUntil(() => now("repeat", "random", ""), { timeout: 10000 });
+  await app.waitUntil(() => app.texts().includes("random"), { timeout: 5000 });
+  await app.press("id:capture:collect");
+  await app.press("role:option[Loop]");
+  await app.waitUntil(() => now("loop", "random", ""), { timeout: 10000 });
+  // Single brings the protocol pattern and its decoders back.
+  await app.press("id:capture:collect");
+  await app.press("role:option[Single]");
+  await app.waitUntil(() => now("single", "protocol", protocol), { timeout: 10000 });
+  // A protocol pattern chosen in the Device panel afterwards collects once; random keeps the mode.
+  await app.press("id:capture:collect");
+  await app.press("role:option[Repeat]");
+  await app.waitUntil(() => now("repeat", "random", ""), { timeout: 10000 });
+  await app.press("id:device:pattern");
+  await app.press("role:option[protocol]");
+  await app.waitUntil(() => now("single", "protocol", protocol), { timeout: 10000 });
+  await app.press("id:device:pattern");
+  await app.press("role:option[random]");
+  await app.waitUntil(() => now("single", "random", ""), { timeout: 10000 });
+  await session.setDemoPattern("protocol");
+  await app.waitUntil(() => now("single", "protocol", protocol), { timeout: 10000 });
+}, 180000);
 test("the work mode switches and the controls lock while capturing", async () => {
   const app = await shell();
   const { session, config } = await ready(app);
   await app.press("id:capture:mode");
   await app.press("role:option[Oscilloscope]");
   await app.waitUntil(() => config().workMode === "dso", { timeout: 10000 });
+  await app.waitFor("id:capture:timebase");
+  chevronInside(app, "capture:timebase");
   // The oscilloscope demo captures until it is stopped.
   await app.press("label:Start Capture");
   await app.waitFor("label:Stop Capture", { timeout: 10000 });
@@ -131,16 +212,14 @@ test("starting with no channel enabled says so in a toast", async () => {
   await app.waitUntil(() => traces().every((t) => t.enabled), { timeout: 5000 });
   void session;
 }, 180000);
-test("the Device panel lists the driver's options by kind", async () => {
+test("the Device panel lists the driver's options: the demo's Max Height", async () => {
   const app = await shell();
   const { session } = await ready(app);
   const options = await session.deviceOptions();
   await app.waitFor("id:device:options");
-  expect(options().map((o) => o.kind).sort()).toEqual(["bool", "choice", "number"]);
+  // PXTOOL's demo driver lists the pattern and Max Height; number and bool options are tested in Options.test.tsx.
+  expect(options().map((o) => o.id)).toEqual(["max_height"]);
   expect(app.count("id:device-option:max_height")).toBe(1);
-  expect(app.count("id:device-option:vth")).toBe(1);
-  expect(app.count("id:device-option:clock_edge")).toBe(1);
-  expect(app.count("label:Threshold Level")).toBe(1);
   // The pattern Select stays; it is not one of the options.
   expect(app.count("id:device:pattern")).toBe(1);
 }, 180000);
@@ -156,29 +235,6 @@ test("a choice option is changed in the Device panel", async () => {
   await session.setDeviceOption("max_height", { choiceValue: before.choiceValue! });
   await app.waitUntil(() => options().find((o) => o.id === "max_height")?.choiceValue === before.choiceValue, { timeout: 5000 });
 }, 180000);
-test("a number option is typed in the Device panel", async () => {
-  const app = await shell();
-  const { session } = await ready(app);
-  const options = await session.deviceOptions();
-  const value = () => options().find((o) => o.id === "vth")?.numberValue;
-  const before = value()!;
-  await app.clear("label:Threshold Level");
-  await app.type("label:Threshold Level", "3.3");
-  await app.waitUntil(() => value() === 3.3, { timeout: 5000 });
-  await session.setDeviceOption("vth", { numberValue: before });
-  await app.waitUntil(() => value() === before, { timeout: 5000 });
-}, 180000);
-test("a bool option is switched in the Device panel", async () => {
-  const app = await shell();
-  const { session } = await ready(app);
-  const options = await session.deviceOptions();
-  const value = () => options().find((o) => o.id === "clock_edge")?.boolValue;
-  const before = value()!;
-  await app.press("label:Using Clock Negedge");
-  await app.waitUntil(() => value() === !before, { timeout: 5000 });
-  await app.press("label:Using Clock Negedge");
-  await app.waitUntil(() => value() === before, { timeout: 5000 });
-}, 180000);
 test("the option controls lock while capturing", async () => {
   const app = await shell();
   const { session, config } = await ready(app);
@@ -186,8 +242,7 @@ test("the option controls lock while capturing", async () => {
   await app.waitUntil(() => config().workMode === "dso", { timeout: 10000 });
   await app.press("label:Start Capture");
   await app.waitFor("label:Stop Capture", { timeout: 10000 });
-  expect(app.accessibility("label:Using Clock Negedge")?.disabled).toBe(true);
-  expect(app.accessibility("label:Threshold Level")?.disabled).toBe(true);
+  expect(app.accessibility("id:device-option:max_height")?.disabled).toBe(true);
   await app.press("label:Stop Capture");
   await app.waitUntil(() => app.accessibility("label:Start Capture")?.disabled === false, { timeout: 20000 });
   await session.setWorkMode("logic");
@@ -210,6 +265,8 @@ test("each sampling Select has its caption on its left, PXTOOL's DEVICE, SAMPLE 
     // On the same line: the caption's middle is inside the Select's height.
     expect(Math.abs(c!.y + c!.height / 2 - (s!.y + s!.height / 2))).toBeLessThan(4);
   }
+  // Every Select keeps its chevron inside its box; "Demo Device" is cut short to fit the Device Select.
+  for (const id of ["capture:device", "capture:mode", "capture:rate", "capture:depth", "capture:collect"]) chevronInside(app, id);
   // The eye is the toolbar's first control.
   const eye = app.layout("id:capture:triggers-visible")!;
   expect(eye.x).toBeLessThan(app.layout("id:capture:caption:device")!.x);

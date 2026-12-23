@@ -25,8 +25,8 @@ PXStudio 到 P5 为止只在 demo 设备上测过。这份清单列出必须用�
 |---|---|---|
 | G1 | 插上、拔掉、再插上设备 | 设备菜单随之增减；拔掉正在用的设备时有提示，不崩溃；再插上能重新选中 |
 | G2 | 选中设备后看状态栏 | 设备名、通道数正确；USB 2.0 口接 USB 3.0 设备时有速度提示（PXTOOL 有，PXStudio 是"部分完成"，记下差异） |
-| G3 | 设备面板 > Options | 列出的选项和 PXTOOL 设备选项对话框一致（阈值、滤波、时钟边沿、RLE、工作模式等）；改一项后再采集，效果与 PXTOOL 相同 |
-| G4 | 采样深度下拉 | 列表与 PXTOOL 的缓存列表对应（PXStudio 显示采样数，PXTOOL 显示时长）；最大值不超过设备硬件深度；DSLogic 超过硬件深度的项应启用 RLE |
+| G3 | 设备面板 > Options | 列出的选项和 PXTOOL 设备选项对话框一致（阈值、滤波、时钟边沿、RLE、工作模式等）；改一项后再采集，效果与 PXTOOL 相同。数值项（如阈值电压 Threshold Level）和开关项（如 Using Clock Negedge）在 demo 上没有，只能在真机上确认：输入超出范围的数值会被拒绝并提示，开关切换后再打开面板仍是新值 |
+| G4 | 采样深度（缓存）下拉 | 列表与 PXTOOL 的缓存列表对应（PXStudio 每项显示采样数和时长，如 `128K · 5.243 ms`，PXTOOL 只显示时长）；同一采样率下两边的时长一致；最大值不超过设备硬件深度；DSLogic 超过硬件深度的项应启用 RLE |
 | G5 | File > Session Configuration > Restore Default | 恢复 `core/resources/res/<设备>.def.dsc` 的默认设置 |
 | G6 | 保存为 `.dsl`，关掉，再打开 | 波形、通道名、解码器、触发设置都恢复；同一个文件在 PXTOOL 里也能打开 |
 
@@ -37,7 +37,11 @@ PXStudio 到 P5 为止只在 demo 设备上测过。这份清单列出必须用�
 | L1 | 接 1 kHz 方波，采样率 1 MHz，Start | 波形周期 1 ms；Measure 面板对该通道设测量点，频率 1 kHz、占空比约 50% |
 | L2 | Trigger 面板：通道 0 设 Rising，Start | 状态栏先显示等待触发，信号来时显示已触发；触发点在标尺上标出；开启 View > Time from Trigger 后时间从 0 开始 |
 | L3 | 触发位置设 50%，再调到设备最大值以上的深度 | 位置自动限制在设备允许范围内，面板上的数字和实际触发点一致 |
-| L4 | 高级触发（多级）、串行触发 | 与 PXTOOL 同设置时在相同位置触发 |
+| L4 | 高级触发（多级）、串行触发 | 与 PXTOOL 同设置时在相同位置触发。demo 设备只有简单触发（与 PXTOOL 的 demo 一致），所以下面几项只能在真机上验证 |
+| L4a | Trigger 面板 > Advanced：两级，第 1 级通道 0 为 `R`，第 2 级通道 1 为 `1`、计数 3，Start | Advanced 标签可用（DSLogic 非 stream 模式）；在第二级满足 3 次后触发，触发点与 PXTOOL 同设置一致 |
+| L4b | Advanced：某级勾选 "Not"（不匹配）、Or/And、连续（contiguous） | 触发位置随设置改变，与 PXTOOL 的 `!=`、Or/And、Contiguous 结果相同 |
+| L4c | Trigger 面板 > Serial：Start 标志 `F`、Clock `R`、数据通道 2、数据值十六进制 `A5`、8 位，接 SPI 或 UART | 在数据为 0xA5 的字节处触发，与 PXTOOL 串行触发相同 |
+| L4d | DSLogic 切到 stream 模式后看 Trigger 面板 | Advanced、Serial 两个标签不可用，面板提示 stream 模式不支持高级触发；原来的简单触发设置保留 |
 | L5 | 采集模式 Repeat、Loop | Repeat 每次采完自动再采；Loop 持续滚动；Stop 能停下 |
 | L6 | 加 I²C/UART/SPI 解码器，接对应总线 | 解码结果与 PXTOOL 一致；Protocol 列表能跳转；导出协议列表的内容正确 |
 | L7 | 毛刺滤波（Filter 面板） | 对真实采集的数据滤掉短脉冲，结果与 PXTOOL 相同 |

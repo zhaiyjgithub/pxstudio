@@ -76,7 +76,7 @@ when its screen is built.
 | `zoom_to_search_pos`: zoom to about 5 samples per pixel when the view is zoomed far out, keep the zoom when it is already close, put the hit in the middle | The same rule, in the panel through `Session.setScaleOffset` (the shell reads `viewState`) | Behaviour kept |
 | A search cursor line and a hit marker drawn in the waveform | Not drawn (see open points) | Needs the waveform renderer to draw a marker; the view is centered on the hit instead |
 | Open dialog that is the system file chooser itself | The Open dialog keeps its path field and recent files; `Browse…` (outline `Button`, icon `folder-open`) next to the field asks the system's open dialog for the path and fills the field. Same layout as Save and Export. | The field stays the one place that shows what will open, and the flow matches Save and Export. |
-| Sample depth list is a 1-2-5 series of durations (`1 ms`, `10 ms`, ...) that is rebuilt whenever the sample rate changes | The list is a 1-2-5 series of sample counts (`1 K`, `2 K`, `5 K`, ...), the same for every rate. | The setting the core stores is a count. A count list does not change under the user when the rate changes, and needs no refresh on a rate event. The duration is still `count / rate`. |
+| Sample depth list is a 1-2-5 series of durations (`1 ms`, `10 ms`, ...) that is rebuilt whenever the sample rate changes | The list is a 1-2-5 series of sample counts, the same for every rate. **Update (P6 demo parity):** counts read in steps of 1024 (`1K`, `2K`, `5K`, `977K`, `1.91M`) and each row adds its duration at the current rate (`128K · 5.243 ms`). | The setting the core stores is a count. A count list does not change under the user when the rate changes, and needs no refresh on a rate event. The duration is still `count / rate`. |
 | A modal "Device Options" dialog with a form built from the driver's keys, opened from the toolbar | An "Options" group in the Device panel, always visible beside the channels. | Options are settings the user returns to while capturing and checking channels; a modal hides the traces and the panel. The core returns one plain list with a `kind` per option, so the UI renders a `Switch`, `Select` or `NumberInput` without knowing driver keys. |
 | Each key has its own widget class chosen by `SR_CONF_*` | One list of typed data (`Bool`, `Choice`, `Number`) with ranges, units and choices; the UI knows no keys. | New drivers or keys need no UI change. |
 | Options apply on a dialog Apply, and a failed set is silent | Each change is applied at once and a refusal shows as a toast through `act`. | Same behaviour as the sampling bar controls. |
@@ -644,7 +644,7 @@ The Trigger sidebar panel (`trigger` in `src/shell/panels.tsx`, icon `flag-trian
 | Serial data value as hex (`_serial_hex_lineEdit`, "Input hex") | not done | The data value is a pattern field only |
 | 32-channel devices (ext32 pattern lines) | done | Patterns have one symbol per channel up to 32 |
 | Advanced trigger refused in stream mode | redesigned | Tabs disabled with the reason; the core refuses too |
-| Advanced trigger only where the device supports it | done | `capabilities.advanced`; the demo now lists `SR_CONF_HAVE_ADVANCED_TRIGGER` as its config already answered |
+| Advanced trigger only where the device supports it | done | `capabilities.advanced`. **Update (P6 demo parity):** the demo no longer lists `SR_CONF_HAVE_ADVANCED_TRIGGER` (PXTOOL's demo does not), so it has the simple trigger only; see "P6 demo parity" for the coverage gap |
 | Trigger settings saved in and restored from a session file (`get_session` / `set_session`) | needs core | The session file's `trigger` object is not written or read by the bridge; the trigger lives for the app run only |
 | DSO: horizontal trigger position 1–99 % | done | |
 | DSO: source Auto / CH0 / CH1 / CH0&CH1 / CH0\|CH1 | done | |
@@ -819,8 +819,8 @@ None. The Options group lists rows in place (no overlay, transition or animation
 #### Parity
 | PXTOOL function (`DeviceOptions` binding) | Status | Note |
 | --- | --- | --- |
-| `SR_CONF_VTH` (double, 0 to 5 V, step 0.1) | done | Demo has it (test affordance). |
-| `SR_CONF_CLOCK_EDGE`, `RLE`, `RLE_SUPPORT`, `CLOCK_TYPE`, `TRIGGER_OUT`, `INSTANT`, `PWM0_EN`, `PWM1_EN` (bool) | done | Demo has `CLOCK_EDGE` (test affordance); others need hardware. |
+| `SR_CONF_VTH` (double, 0 to 5 V, step 0.1) | done, needs hardware | **Update (P6 demo parity):** the demo's test affordance is gone (PXTOOL's demo has no VTH); the number control is tested on a stand-in list (`Options.test.tsx`). |
+| `SR_CONF_CLOCK_EDGE`, `RLE`, `RLE_SUPPORT`, `CLOCK_TYPE`, `TRIGGER_OUT`, `INSTANT`, `PWM0_EN`, `PWM1_EN` (bool) | done, needs hardware | **Update (P6 demo parity):** the demo's `CLOCK_EDGE` affordance is gone; the bool control is tested on a stand-in list (`Options.test.tsx`). |
 | `SR_CONF_MAX_HEIGHT`, `MAX_HEIGHT_VALUE`, `BUFFERSIZE`, `ZERO`, `STREAM`, `TEST`, `STATUS` (choice from a GVariant list) | done | Demo has `MAX_HEIGHT`; others need hardware. A choice's id is the string itself, or the number in decimal. |
 | `OPERATION_MODE`, `BUFFER_OPTIONS`, `THRESHOLD`, `FILTER`, `EX_TRIGGER_MATCH` (choice from an `sr_list_item` list) | done, needs hardware | Ids are the item id as a decimal string. The code path has no demo coverage. |
 | `BANDWIDTH_LIMIT` (only while `SR_CONF_BANDWIDTH` is on) | done, needs hardware | |
@@ -1390,7 +1390,7 @@ The step had converted `core/pxcore/pv/data/logicsnapshot.{cpp,h}` and `pv/store
 | --- | --- | --- |
 | Repeat interval (parity matrix row 9, §4 B3) | Done on the demo. The non-demo path (popover, OK sets interval and mode, Cancel/Escape leaves the mode) is built but needs hardware to run. | The core rounds to 0.1 s and accepts 0.1 to 10 s, as PXTOOL's spin box. |
 | PXTOOL's slider (0 to 10, whole seconds) | Done | Kept in sync with the number field; the slider's 0 maps to the 0.1 s minimum. |
-| Demo pattern flips to `protocol` (Single) or `random` (Repeat, Loop) on a mode change | Not done | PXTOOL does this in `on_collect_mode`; out of scope for B3. |
+| Demo pattern flips to `protocol` (Single) or `random` (Repeat, Loop) on a mode change | Done (P6 demo parity) | In the bridge's `set_collect_mode`; see "P6 demo parity". |
 
 ### Open points
 
@@ -2761,7 +2761,7 @@ TS APIs did not change: the decoders appear in `decoders()`.
 | Mode changed: decoders go in every mode; back in logic the demo's load | done | `set_work_mode` | |
 | Pattern changed (only when different): decoders go; not random: Single, load | done | `set_demo_pattern` (Device panel) | the pattern it has: nothing runs (channels, data and decoders stay) |
 | END_DEVICE_OPTIONS auto `start_capture(false)` | not done | – | open point: no dialog close in PXStudio |
-| Collect mode flips the demo pattern (Single → protocol, Repeat/Loop → random) | not done | – | capture UI (p6-header-toolbar); `set_demo_pattern` already loads once wired |
+| Collect mode flips the demo pattern (Single → protocol, Repeat/Loop → random) | done (P6 demo parity) | `set_collect_mode` → `apply_demo_pattern` | see "P6 demo parity" |
 | Default on the demo | done (unchanged) | `default_config` removes decoders | |
 | Session config Load: the file's decoders only | done | `apply_device_options` uses the internal `switch_demo_pattern` | |
 | File open: the file's `decoders` | done (unchanged) | `open_file` | |
@@ -2792,8 +2792,7 @@ keeps PXTOOL's order. Building the order needs:
 
 - No automatic `start_capture(false)` after a pattern change (PXTOOL does it only when the Device Options dialog
   closes; PXStudio's pattern Select applies at once and has no dialog close).
-- The collect-mode → pattern flip (Single → `protocol`, Repeat/Loop → `random`) is not done; it belongs to the
-  capture UI (DESIGN.md row "Demo pattern flips…").
+- The collect-mode → pattern flip is done (see "P6 demo parity").
 
 #### Decoders panel
 PXTOOL's decode dock (`pv/dock/protocoldock.cpp`, `protocolitemlayer.cpp`) and its options dialog
@@ -2807,7 +2806,7 @@ PXTOOL's decode dock (`pv/dock/protocoldock.cpp`, `protocolitemlayer.cpp`) and i
 | Item gear / delete | redesigned (existing) | card settings and trash buttons | |
 | Item format combo | redesigned (existing) | Protocol panel's Number format, shown when it changes text | |
 | Item progress `NN%` green/red | redesigned (existing) | state badge and progress bar | |
-| `Out of Memory` on the item | done (new) | card error from `DecoderState.error` | the bridge reports `out_of_memory()`; the text is the bridge's English |
+| `Out of Memory` on the item | done (new) | card error line from `DecoderState.outOfMemory` | **Update (P6 demo parity):** a flag, worded by `t("decoder.outOfMemory")` (内存不足), no longer the bridge's English |
 | Item label = top-of-stack name | redesigned | card title = decoder label (`1:I²C`), layers listed under it | the stack reads bottom-up |
 | Channels only in the dialog | redesigned (new) | channel line on the card (`decoder:<id>:channels`) | the user asked to see the decoder's info |
 | Options dialog: root channels and options | redesigned (existing) | inline editor | |
@@ -2872,3 +2871,56 @@ PXTOOL's decode dock (`pv/dock/protocoldock.cpp`, `protocolitemlayer.cpp`) and i
   capture only when a reader saw `core.running()` true; under the full run's load the app could read the capture
   only after it stopped. Fixed in iteration 2: the core counts the captures it starts (`CaptureStatus.captures`, from
   `DSV_MSG_START_COLLECT_WORK_PREV` per session) and the search scope uses that count.
+
+## P6 demo parity: collect mode, demo driver, decoder errors, Select and Buffer labels
+
+Workflow `p6-demo-parity`. Reference: `DSView/PXTOOL/pv/toolbars/samplingbar.cpp`, `pv/mainwindow.cpp`,
+`pv/dock/protocoldock.cpp`, `pv/dock/triggerdock.cpp`, `DSView/libsigrok/hardware/demo/*`, `libsigrok/device_source.c`.
+
+### Parity
+
+| PXTOOL function | What it does | PXStudio | Status |
+|---|---|---|---|
+| `SamplingBar::on_mode_changed` (samplingbar.cpp:1518-1555) | On the demo, Single sets `SR_CONF_PATTERN_MODE` `protocol`, Repeat and Loop `random`, then broadcasts `DSV_MSG_DEMO_OPERATION_MODE_CHNAGED`. The combo is shown in logic mode only and fires only for another mode | The bridge's `set_collect_mode`: when the mode changes on the demo in logic mode, it calls `apply_demo_pattern("protocol" / "random")`. It is in the core because PXTOOL ties it to the core message and the pattern, channels and decoders are core state | done |
+| `MainWindow` `DSV_MSG_DEMO_OPERATION_MODE_CHNAGED` / `DSV_MSG_END_DEVICE_OPTIONS` (mainwindow.cpp:3868-3907) | Only when the pattern differs from the last one: rebuild the channels, `del_all_protocol()`; unless random, collect mode Single and `load_demo_decoder_config` | `apply_demo_pattern`, shared by the collect mode and the Device panel's pattern Select (`set_demo_pattern`). The same pattern changes nothing | done |
+| Pattern chosen in the Device Options dialog afterwards (`DSV_MSG_END_DEVICE_OPTIONS`) | A protocol pattern sets collect mode Single and loads its decoders; random keeps the collect mode; then `start_capture(false)` | The pattern Select applies the same rules at once | done; no auto start (redesigned: the Select has no dialog close, see the P6 open points) |
+| `ProtocolDock` `tr("Out of Memory")` (protocoldock.cpp:505) | The item shows the translated text | `DecoderState.outOfMemory` (bridge flag from `DecoderStack::out_of_memory()`); the card's error line is `t("decoder.outOfMemory")`: "Out of memory" / 内存不足. `error` keeps the decoder's own message | done |
+| `DecoderLane.shown` | – | Documented as the row's own show flag (gshow); the layer's flag and the annotation count apply when it is drawn (`shownRows`, `render_decode_spans`) | done (doc) |
+| Demo driver (`libsigrok/hardware/demo/demo.c`, `demo.h`) | No `SR_CONF_VTH`, no `SR_CONF_CLOCK_EDGE`; `SR_CONF_HAVE_ADVANCED_TRIGGER` answered in `config_get` (demo.c:998) but not in `hwoptions`, so `ds_device_supports_capability` (device_source.c:105) says no | Both files are byte-identical to DSView's again (their header is already DSView's). The demo lists `PATTERN_MODE` and `MAX_HEIGHT` only and has the simple trigger only | done |
+| Sample depth combo (`update_sample_count_selector`) | Durations at the current rate (`samples / samplerate`) | Sample counts in steps of 1024 with the duration in muted text on each row | redesigned (below) |
+
+### Redesigns
+
+| PXTOOL UI | Redesign | Reason |
+|---|---|---|
+| The Buffer combo lists durations (`1 ms`, `10 ms`, …) | Each row is the depth in samples, K/M/G in steps of 1024 (`128K`, `1M`, `16M`; up to 3 significant digits otherwise, `1.91M`), then the duration at the current rate in muted text (`128K · 5.243 ms`, the Measure panel's time format). The closed Select shows the depth only | The core stores a count, and the list stays the same when the rate changes; the duration answers PXTOOL's question on the same row. `128K · 5.243 ms` needs about 150pt; the Buffer Select is 96pt so that File and View fit at 1280pt, so the closed form is the compact depth |
+| Combo text clipped by Qt's elision | `src/ui` `Select`: the title shrinks and is cut short with one line, the chevron keeps its size, so it always sits inside the box (the Device Select drew "Demo Device" and its chevron past its border) | The fix is in the shared control, so every Select gets it |
+
+### Motion inventory
+
+| Change | Motion | Reduced motion |
+|---|---|---|
+| Collect mode changes the demo pattern | No motion: the traces and decoder lanes are rebuilt in one frame, as any pattern change | Same |
+| Buffer rows with a duration | Static text in the existing Select popup (its presence motion is unchanged) | NSH skips the popup's motion |
+| A long Select title cut short | Static | Same |
+| Out of memory line on a decoder card | Appears in place, as the error line did | Same |
+
+### Coverage gap (decided: PXTOOL parity over demo coverage)
+
+With the demo's `SR_CONF_HAVE_ADVANCED_TRIGGER` listing removed, no device the tests can open has the advanced or
+serial trigger. What is still tested:
+- `ext/pxstudio-core/tests/trigger.rs`: the demo reports `advanced: false`; an advanced or serial trigger is refused
+  with `configNotSupported` and leaves the simple trigger as it was. A two-stage advanced trigger is still read back
+  from a `.dsl` (the test writes it into a saved file's `pxstudioTrigger` entry).
+- `core/tests/test_sr_demo.c`: the demo does not report the advanced-trigger capability.
+- `src/features/trigger/Trigger.test.tsx`: the Advanced and Serial tabs are disabled with "This device has the simple
+  trigger only.", and the core refuses both modes.
+- `src/features/trigger/AdvancedTrigger.test.tsx`: the Advanced and Serial forms on a fixture with the capability
+  (stages, patterns A/B, Not, Or/And, count, contiguous, serial flags, data channel, value, hex, bits).
+
+Not tested in CI: the bridge's validation of stages and serial fields (`apply_logic_trigger`) and libsigrok's
+`ds_trigger_*` stage and serial paths. They are on the hardware checklist (`docs/hardware-verification.md` L4a-L4d).
+
+The number and bool Device options lost their demo stand-ins too: the controls are tested on a fixture
+(`src/features/capture/Options.test.tsx`), the Rust test covers the demo's real choice (`max_height`), and the
+number/bool set path in the bridge is on the hardware checklist (G3).

@@ -20,6 +20,7 @@ const decoder = (lanes: DecoderLane[], extra: Partial<DecoderState> = {}): Decod
   running: false,
   progress: 1,
   error: null,
+  outOfMemory: false,
   missingChannels: false,
   channels: {},
   options: {},

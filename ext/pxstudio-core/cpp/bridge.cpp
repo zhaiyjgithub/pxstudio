@@ -1312,6 +1312,9 @@ void set_work_mode(int32_t mode)
     }
 }
 
+namespace {
+void apply_demo_pattern(const std::string &name);
+} // namespace
 void set_collect_mode(int32_t mode)
 {
     require_idle();
@@ -1320,11 +1323,19 @@ void set_collect_mode(int32_t mode)
     // PXTOOL fixes the repeat interval at 0.1 s for the demo and stream mode
     // (samplingbar.cpp on_collect_mode); other devices ask for it.
     DeviceAgent *dev = core().session->get_device();
+    const bool changed = core().session->get_collect_mode() != mode;
     if (mode == static_cast<int32_t>(pv::api::CollectMode::Repeat) && dev->have_instance()
         && (dev->is_demo() || dev->is_stream_mode()))
         check(core().service->set_repeat_interval(0.1));
     check(core().service->set_collect_mode(static_cast<pv::api::CollectMode>(mode)));
     core().session->on_load_config_end();
+    // PXTOOL's SamplingBar::on_mode_changed (samplingbar.cpp:1518-1555): a
+    // new collect mode on the demo sets its pattern, Single `protocol`,
+    // Repeat and Loop `random`, and broadcasts
+    // DSV_MSG_DEMO_OPERATION_MODE_CHNAGED. Its combo is shown in logic mode
+    // only and fires only for another mode.
+    if (changed && dev->have_instance() && dev->is_demo() && dev->get_work_mode() == LOGIC)
+        apply_demo_pattern(mode == static_cast<int32_t>(pv::api::CollectMode::Single) ? "protocol" : "random");
 }
 
 void set_repeat_interval(double seconds)
@@ -1351,17 +1362,14 @@ void switch_demo_pattern(const std::string &name)
     s->on_load_config_end();
     s->notify_signals_changed();
 }
-} // namespace
 
-void set_demo_pattern(rust::Str pattern)
+/* A pattern chosen in the Device panel or by the collect mode, then PXTOOL's
+ * DSV_MSG_DEMO_OPERATION_MODE_CHNAGED / DSV_MSG_END_DEVICE_OPTIONS handling
+ * (mainwindow.cpp:3868-3907). */
+void apply_demo_pattern(const std::string &name)
 {
-    require_idle();
-    pv::SigSession *s = core().session.get();
-    DeviceAgent *dev = s->get_device();
-    if (!dev->have_instance() || !dev->is_demo())
-        fail(ErrorCode::ConfigNotSupported, "only the demo device has patterns");
+    DeviceAgent *dev = core().session->get_device();
     const std::string before = dev->get_demo_operation_mode();
-    const std::string name(pattern);
     // PXTOOL's DSV_MSG_DEMO_OPERATION_MODE_CHNAGED does nothing for the
     // pattern it has: the channels, the data and the decoders stay.
     if (name == before)
@@ -1376,6 +1384,16 @@ void set_demo_pattern(rust::Str pattern)
             load_demo_decoders();
         }
     }
+}
+} // namespace
+
+void set_demo_pattern(rust::Str pattern)
+{
+    require_idle();
+    DeviceAgent *dev = core().session->get_device();
+    if (!dev->have_instance() || !dev->is_demo())
+        fail(ErrorCode::ConfigNotSupported, "only the demo device has patterns");
+    apply_demo_pattern(std::string(pattern));
 }
 
 // ===========================================================================
@@ -2773,8 +2791,8 @@ rust::Vec<DecoderRaw> decoders()
         r.running = stack->IsRunning();
         r.progress = stack->get_progress();
         r.error = rust::String(stack->error_message());
-        if (r.error.empty() && stack->out_of_memory())
-            r.error = rust::String("Out of memory");
+        // PXTOOL's ProtocolDock shows tr("Out of Memory"); the app words it.
+        r.out_of_memory = stack->out_of_memory();
         r.missing_channels = !stack->check_required_probes();
         if (!stack->stack().empty()) {
             pv::data::decode::Decoder *dec = stack->stack().front();

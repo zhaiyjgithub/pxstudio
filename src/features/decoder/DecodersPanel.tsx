@@ -48,8 +48,13 @@ import {
   toSpec,
   total,
 } from "./spec";
+/** Why the decoder failed, in the app's words where the core gives a flag: PXTOOL's tr("Out of Memory"). */
+function failure(d: DecoderState): string | null {
+  if (d.outOfMemory) return t("decoder.outOfMemory");
+  return d.error ?? null;
+}
 function stateBadge(d: DecoderState) {
-  if (d.error) return { label: t("decoder.error"), variant: "destructive" as const };
+  if (failure(d)) return { label: t("decoder.error"), variant: "destructive" as const };
   if (d.missingChannels) return { label: t("decoder.needsChannel"), variant: "outline" as const };
   if (d.running) return { label: t("decoder.decodingPercent", { percent: Math.round(d.progress * 100) }), variant: "secondary" as const };
   const n = total(d.rows);
@@ -119,7 +124,8 @@ function LayerRow(props: {
     </View>
   );
 }
-function DecoderCard(props: {
+/** A decoder's card. Exported for its fixture. */
+export function DecoderCard(props: {
   core: Core;
   state: DecoderState;
   info: DecoderInfo | undefined;
@@ -304,7 +310,7 @@ function DecoderCard(props: {
       <If when={props.state.running}>
         <Progress value={props.state.progress * 100} accessibilityLabel={t("decoder.decoding", { name: plain(props.state.name) })} />
       </If>
-      <If when={props.state.error}>
+      <If when={failure(props.state)}>
         {(error) => (
           <View class="flex-row items-start gap-1.5" testID={`${scope()}:error`}>
             <Icon name="circle-alert" size="sm" class="text-destructive" />

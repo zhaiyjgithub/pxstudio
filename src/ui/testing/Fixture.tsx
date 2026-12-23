@@ -194,6 +194,13 @@ function SelectFixture() {
         onValueChange={({ value: v }) => value.set(v)}
         class="w-40"
       />
+      <Select
+        accessibilityLabel="Device"
+        testID="long"
+        items={[{ value: "d", title: "A device with a name far longer than its box" }]}
+        value="d"
+        class="w-28"
+      />
       <Text class="text-foreground">{`Value: ${value() ?? "none"}`}</Text>
     </View>
   );

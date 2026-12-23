@@ -4,18 +4,35 @@ import { keyOf, t } from "../../i18n";
 import { formatCount, formatRate } from "../../shell/format";
 import type { SelectItem } from "../../ui";
 import { formatTimebase } from "../dso/format";
-/** A sample count: `10 K`, `1 M`, else grouped digits. */
+import { formatTime } from "../measure/format";
+/** A sample count in steps of 1024: `131072` → `"128K"`, `1048576` → `"1M"`, `16777216` → `"16M"`; a count
+ * that is not a whole number of the unit keeps up to 3 significant digits (`100000` → `"97.7K"`). Below 1024
+ * the count itself. Samples, not bytes. */
 export function formatDepth(n: number): string {
-  if (n >= 1e6 && n % 1e6 === 0) return `${n / 1e6} M`;
-  if (n >= 1e3 && n % 1e3 === 0) return `${n / 1e3} K`;
+  const units: [number, string][] = [
+    [1024 ** 3, "G"],
+    [1024 ** 2, "M"],
+    [1024, "K"],
+  ];
+  for (const [scale, unit] of units) {
+    if (n >= scale) {
+      const v = n / scale;
+      return `${Number.isInteger(v) ? v : Number(v.toPrecision(3))}${unit}`;
+    }
+  }
   return formatCount(n);
 }
+/** How long `samples` take at `rate` Hz (PXTOOL's samples / samplerate), as the Measure panel writes times. */
+export function depthDuration(samples: number, rate: number): string | undefined {
+  return rate > 0 ? formatTime(samples / rate) : undefined;
+}
 /** The device's own depths, plus the current limit when it is not one of
- * them (a file), so the Select shows the real value. */
+ * them (a file), so the Select shows the real value. Each row adds how long
+ * the depth lasts at the sample rate; the closed Select shows the depth. */
 export function depthItems(config: SampleConfig | undefined): SelectItem[] {
   if (!config) return [];
   const all = config.sampleDepths.includes(config.sampleLimit) ? config.sampleDepths : [...config.sampleDepths, config.sampleLimit];
-  return [...all].sort((a, b) => a - b).map((n) => ({ value: String(n), title: formatDepth(n) }));
+  return [...all].sort((a, b) => a - b).map((n) => ({ value: String(n), title: formatDepth(n), detail: depthDuration(n, config.sampleRate) }));
 }
 export function rateItems(config: SampleConfig | undefined): SelectItem[] {
   if (!config) return [];

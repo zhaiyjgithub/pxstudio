@@ -1,6 +1,9 @@
-//! The trigger on the demo device: logic (simple, advanced, serial) and
+//! The trigger on the demo device: the simple logic trigger and the
 //! oscilloscope settings round-trip, bad input is refused without changing
-//! what was set, and a capture with a trigger reports it. One test, because
+//! what was set, and a capture with a trigger reports it. PXTOOL's demo does
+//! not list SR_CONF_HAVE_ADVANCED_TRIGGER, so advanced and serial triggers
+//! are refused here (configNotSupported); their ds_trigger_* paths are
+//! checked on hardware (docs/hardware-verification.md). One test, because
 //! the core is one per process.
 use futures_executor::block_on;
 use pxstudio_core::{
@@ -39,7 +42,8 @@ fn demo_trigger_configuration_and_status() {
         let caps = &state.capabilities;
         println!("{caps:?}");
         assert!(caps.present && caps.editable && caps.logic && !caps.dso);
-        assert!(caps.advanced && !caps.stream);
+        // PXTOOL's demo has no advanced trigger (its option list lacks the key).
+        assert!(!caps.advanced && !caps.stream);
         assert_eq!((caps.channels, caps.max_stages, caps.min_position), (16, 16, 1));
         assert!(caps.max_position >= 1 && caps.max_position <= 90);
         let n = caps.channels as usize;
@@ -81,8 +85,9 @@ fn demo_trigger_configuration_and_status() {
             stages: vec![stage(&[(1, 'F')], 1), stage(&[(2, '0'), (5, 'C')], 4)],
             ..simple.clone()
         };
-        api::set_logic_trigger(advanced.clone()).await.expect("advanced trigger");
-        assert_eq!(api::trigger_state().await.unwrap().logic, advanced);
+        let error = api::set_logic_trigger(advanced.clone()).await.unwrap_err();
+        assert_eq!(error.code, PxErrorCode::ConfigNotSupported, "{error:?}");
+        assert_eq!(api::trigger_state().await.unwrap().logic, simple, "a refused advanced trigger changed it");
 
         // ---- serial ----
         let mut serial = advanced.clone();
@@ -93,8 +98,9 @@ fn demo_trigger_configuration_and_status() {
         serial.serial.data_channel = 2;
         serial.serial.data = pattern(&[(2, '1')], n);
         serial.serial.bits = 8;
-        api::set_logic_trigger(serial.clone()).await.expect("serial trigger");
-        assert_eq!(api::trigger_state().await.unwrap().logic, serial);
+        let error = api::set_logic_trigger(serial.clone()).await.unwrap_err();
+        assert_eq!(error.code, PxErrorCode::ConfigNotSupported, "{error:?}");
+        assert_eq!(api::trigger_state().await.unwrap().logic, simple, "a refused serial trigger changed it");
 
         // ---- refused input leaves the trigger as it was ----
         let refuse = |mut t: LogicTrigger, change: &dyn Fn(&mut LogicTrigger)| {
@@ -102,23 +108,19 @@ fn demo_trigger_configuration_and_status() {
             t
         };
         let bad: Vec<(&str, LogicTrigger, PxErrorCode)> = vec![
-            ("symbol", refuse(advanced.clone(), &|t| t.stages[0].value0 = "Z".repeat(n)), PxErrorCode::InvalidRequest),
-            ("position 0", refuse(advanced.clone(), &|t| t.position = 0), PxErrorCode::InvalidRequest),
-            ("position 100", refuse(advanced.clone(), &|t| t.position = 100), PxErrorCode::InvalidRequest),
-            ("no stage", refuse(advanced.clone(), &|t| t.stages.clear()), PxErrorCode::InvalidRequest),
-            ("17 stages", refuse(advanced.clone(), &|t| t.stages = vec![stage(&[], 1); 17]), PxErrorCode::InvalidRequest),
-            ("count 0", refuse(advanced.clone(), &|t| t.stages[0].count = 0), PxErrorCode::InvalidRequest),
-            ("serial channel", refuse(serial.clone(), &|t| t.serial.data_channel = 16), PxErrorCode::ChannelNotFound),
-            ("serial bits", refuse(serial.clone(), &|t| t.serial.bits = 17), PxErrorCode::InvalidRequest),
+            ("symbol", refuse(simple.clone(), &|t| t.simple = "Z".repeat(n)), PxErrorCode::InvalidRequest),
+            ("position 0", refuse(simple.clone(), &|t| t.position = 0), PxErrorCode::InvalidRequest),
+            ("position 100", refuse(simple.clone(), &|t| t.position = 100), PxErrorCode::InvalidRequest),
+            ("advanced stages", refuse(advanced.clone(), &|t| t.stages.clear()), PxErrorCode::ConfigNotSupported),
+            ("serial channel", refuse(serial.clone(), &|t| t.serial.data_channel = 16), PxErrorCode::ConfigNotSupported),
         ];
         for (what, trigger, code) in bad {
             let error = api::set_logic_trigger(trigger).await.unwrap_err();
             assert_eq!(error.code, code, "{what}: {error:?}");
-            assert_eq!(api::trigger_state().await.unwrap().logic, serial, "{what} changed the trigger");
+            assert_eq!(api::trigger_state().await.unwrap().logic, simple, "{what} changed the trigger");
         }
 
         // ---- a capture with a trigger; the trigger cannot change meanwhile ----
-        api::set_logic_trigger(simple.clone()).await.expect("simple trigger again");
         api::start_capture(false).await.expect("start");
         let status = api::capture_status().await.unwrap();
         if status.state.is_running() {
@@ -245,12 +247,39 @@ fn demo_trigger_configuration_and_status() {
         assert_eq!(state.logic.position, 1, "{:?}", state.logic);
         assert!(!state.logic.enabled && state.logic.simple.chars().all(|c| c == 'X'));
 
-        // An advanced trigger of two stages round-trips too.
-        api::start_capture(true).await.expect("instant capture");
-        api::wait_for_capture(TIMEOUT).await.expect("capture ends");
-        api::set_logic_trigger(advanced.clone()).await.expect("advanced trigger");
-        let path = save_open("advanced.dsl").await;
-        api::open_file(path).await.expect("open the advanced file");
+        // An advanced trigger of two stages is read back from a file too. The demo cannot
+        // set one, so the saved file's trigger entry is rewritten as a device with it saves it.
+        let advanced_file = dir.join("advanced.dsl");
+        std::fs::copy(&path, &advanced_file).unwrap();
+        let session = std::process::Command::new("unzip").arg("-p").arg(&advanced_file).arg("session").output().expect("unzip");
+        assert!(session.status.success());
+        let mut session: serde_json::Value = serde_json::from_slice(&session.stdout).expect("the session entry");
+        let stages: Vec<serde_json::Value> = advanced
+            .stages
+            .iter()
+            .map(|s| {
+                serde_json::json!({
+                    "value0": s.value0, "value1": s.value1, "inv0": s.inv0, "inv1": s.inv1,
+                    "logic": if s.logic == TriggerLogic::Or { 0 } else { 1 },
+                    "contiguous": s.contiguous, "count": s.count,
+                })
+            })
+            .collect();
+        let logic = &mut session["pxstudioTrigger"]["logic"];
+        assert!(logic.is_object(), "{session}");
+        logic["mode"] = 1.into();
+        logic["position"] = advanced.position.into();
+        logic["enabled"] = advanced.enabled.into();
+        logic["stages"] = stages.into();
+        let entry = dir.join("session");
+        std::fs::write(&entry, serde_json::to_vec(&session).unwrap()).unwrap();
+        let zipped = std::process::Command::new("zip")
+            .current_dir(&dir)
+            .args(["-q", "advanced.dsl", "session"])
+            .status()
+            .expect("zip");
+        assert!(zipped.success());
+        api::open_file(advanced_file.to_string_lossy().into_owned()).await.expect("open the advanced file");
         api::wait_for_capture(TIMEOUT).await.expect("the file is read");
         let state = api::trigger_state().await.unwrap();
         assert!(!state.capabilities.editable);

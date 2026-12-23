@@ -21,3 +21,16 @@ test("a disabled item is not chosen", async () => {
   await app.press("role:option[Gamma]").catch(() => undefined);
   expect(app.texts()).toContain("Value: b");
 });
+test("a long title is cut short and the chevron stays inside the box", async () => {
+  const app = await fixture();
+  await app.waitFor("label:Device");
+  const box = app.layout("id:long")!;
+  const chevron = app.layout("id:long:chevron")!;
+  // The class gives the width: w-28 is 112pt.
+  expect(box.width).toBe(112);
+  expect(chevron.x).toBeGreaterThanOrEqual(box.x);
+  expect(chevron.x + chevron.width).toBeLessThanOrEqual(box.x + box.width);
+  // The title stays on one line and is cut short.
+  expect(chevron.y).toBeGreaterThanOrEqual(box.y);
+  expect(chevron.y + chevron.height).toBeLessThanOrEqual(box.y + box.height);
+});

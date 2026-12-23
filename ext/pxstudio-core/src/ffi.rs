@@ -434,6 +434,8 @@ pub mod ffi {
         running: bool,
         progress: i32,
         error: String,
+        /// The decode ran out of memory.
+        out_of_memory: bool,
         missing_channels: bool,
         /// The channels it runs with (channel id, index).
         channels: Vec<ChannelBinding>,
