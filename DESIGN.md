@@ -57,7 +57,7 @@ when its screen is built.
 | "Save captured data?" message box on the first open after a hardware capture | An alert dialog with Save, Don't Save and Cancel | Same behaviour, with the three outcomes named in the buttons (PXTOOL's box had Yes/No only, and No lost the data without saying so). |
 | Save and Save As both open the same dialog (`sc_save`, `sc_save_as`) | One Save Data command | Two commands with one behaviour. |
 | Save and export stop a running capture first | Save and Export are disabled while a capture runs | Stopping a capture by saving it is a side effect the user did not ask for; Stop is one click away. Needs no core change. |
-| Simple trigger set per channel by clicking trigger icons in the waveform's signal headers (`LogicSignal::set_trig`), with no overview | A channel list in the Trigger panel: one condition Select per channel (Any, Low, High, Rising, Falling, Either edge), a count of the conditions set, and Clear | The whole trigger is visible and editable in one place; the headers had no keyboard model and no summary |
+| Simple trigger set per channel by clicking trigger icons in the waveform's signal headers (`LogicSignal::set_trig`), with no overview | A channel list in the Trigger panel: one condition Select per channel (Any, Low, High, Rising, Falling, Either edge), a count of the conditions set, and Clear | The whole trigger is visible and editable in one place; the headers had no keyboard model and no summary | **Reversed (P6):** the user asked for the header icons back; the headers carry the five toggles with PXTOOL's click logic and the Trigger panel keeps its list (see "P6 parity").
 | Simple / Advanced radio buttons, then a Stages combo box and a vertical tab per stage (16 tabs, disabled past the count), then Stage / Serial tabs | One `Tabs` control: Simple, Advanced, Serial. Advanced is a list of stage cards with Add and Remove; Serial is one form | Three nested selectors collapse to one; only the stages in use are shown; the trigger mode is the tab that is shown (PXTOOL's tab index decided ADV vs SERIAL implicitly) |
 | `PopupLineEdit` patterns with an input mask, MSB first (`15 ---- 8 7 ---- 0`), a 32-channel second line | A pattern field per pattern, channel 0 first (the order of the channel list), any length up to the channel count, padded with `X`; invalid symbols show an inline error; one line for 16 or 32 channels | Same order as every other channel list in the app; no mask fighting the cursor; the error says which symbols are allowed |
 | Inv combo boxes `==` / `!=` | A "Not" checkbox per pattern | A yes/no choice is a checkbox; `!=` read as a comparison |
@@ -735,7 +735,7 @@ PXTOOL reference: `PXTOOL/pv/view/edge_nav_button.*`, `PXTOOL/pv/view/viewport.c
 - With a marker, a step starts from it; the Search panel's Previous / Next now also start from the marker, so both step on from each other.
 - An edge outside the view or within 10% of a side scrolls the view at the same zoom: a quarter in going forward, three quarters in going back (PXTOOL's numbers).
 - Each arrow is off when there is no edge that way; the check is two `search` calls while the pointer rests (a drag keeps the last answer, since the view moves every frame).
-- A new capture ends the marker and the Search panel's answers for good: `src/features/search/state.ts` counts captures in its scope. Before, the scope was only "device | running", so the old marker came back on the new data once the capture stopped (and `Marker.test.tsx` passed only by catching the running moment).
+- A new capture ends the marker and the Search panel's answers for good: the search scope in `src/features/search/state.ts` includes the core's per-session capture count (`CaptureStatus.captures`, added in P6; a first version counted in TSX and missed captures under load). Before, the scope was only "device | running", so the old marker came back on the new data once the capture stopped (and `Marker.test.tsx` passed only by catching the running moment).
 
 | Change | Motion | Reduced motion |
 |---|---|---|
@@ -2578,3 +2578,297 @@ channel colours come from trace data.
 - The renderer queries samples on its own thread. It takes the core's render lock shared, with
   try-lock; while the core thread dispatches an event, the query reports busy, and the renderer
   keeps the last frame and draws again on the next frame.
+
+## P6 parity: trace headers, capture toolbar and demo decoders
+
+Two parallel workflows (p6-header-toolbar, p6-demo-decoders), merged into nsh-build. Their notes follow as they were written, with the edits outside each branch's files that the orchestrator allowed (Shell.tsx toolbar order, WaveformPanel.tsx scroll-bar spacer, RemoveDecoders.test.tsx moved to src/features/decoder).
+
+### Trace headers and capture toolbar (p6-header-toolbar)
+
+This workflow (`p6-header-toolbar`) cannot edit DESIGN.md or docs/parity-matrix.md, so this file holds the
+following: the parity table, the motion inventory, the redesign and reversal notes, the decisions on the open
+points, and the edits made outside the files this workflow owns. Fold them into DESIGN.md and the parity matrix
+at merge.
+
+#### Parity table
+
+Reference sources: `DSView/PXTOOL/pv/view/logicsignal.cpp`, `view/header.cpp`, `view/trace.cpp`, `view/trace.h`,
+`view/decodetrace.cpp`, `view/view.cpp`, `toolbars/samplingbar.cpp`, `dock/triggerdock.cpp`, `mainwindow.cpp`.
+
+| PXTOOL function | What it does | PXStudio | Status |
+|---|---|---|---|
+| `LogicSignal::paint_type_options` (logicsignal.cpp:224-300) | Five 20px squares right of the name on every logic trace: rising, high, falling, low, either edge; the set one filled blue, the hovered one lighter | `TraceHeaders.tsx` `TriggerToggles`: five `IconToggle`s in the same order on each logic lane; the set one filled `primary`, hover `accent` wash | done (glyphs redesigned, see below) |
+| `LogicSignal::mouse_press` (logicsignal.cpp:495-518) | A press on a square sets that condition; a press on the set one clears it (`NONTRIG`). One condition per channel | A press sets channel `i` of the simple pattern to `R`/`1`/`F`/`0`/`C`; a press on the set one sets `X` | done |
+| `LogicSignal::commit_trig` + `TriggerDock::try_commit_trigger` (triggerdock.cpp:998-1048), called at `DSV_MSG_START_COLLECT_WORK_PREV` | The header conditions are the simple trigger: committed at start with `ds_trigger_set_en(true)` when any is set; ignored when the dock is on Advanced/Serial | The header writes the Rust simple pattern at once (`setLogicTrigger({...logic, enabled: true, simple})`, mode unchanged). The Trigger panel's Simple list reads the same pattern, so both always agree; on Advanced/Serial the simple pattern is kept and unused, as in PXTOOL | done |
+| `Header::mousePressEvent` (header.cpp:284-287), `mouseMoveEvent` (header.cpp:473-477) | No trigger presses and no hover while a capture runs | The toggles are disabled while a capture runs, for a file (no trigger) and outside logic mode | done |
+| `TriggerDock` warning "Trigger setted on multiple channels" (triggerdock.cpp:1018-1046) | A modal at start when more than one header condition is set | Not shown: the Trigger panel's count ("2 set") says it | redesigned (no modal, as DESIGN.md's trigger redesigns) |
+| `paint_type_options` loop-mode grey (logicsignal.cpp:240-243) | Squares drawn grey in loop mode | Not done: the colour only; loop mode keeps the same toggles | not done |
+| `Trace::paint_label` (trace.cpp:202-309) | A label at each trace's right: the channel index, `D` for a decoder, `M` for math, in the trace colour | `TraceBadge` at every row's right: the index, `D`, `M`; outlined in the trace (or decoder) colour | done |
+| `DecodeTrace::paint_label` + `decoder_display_name` (decodetrace.cpp:99-115, 247-262) | The decoder's name (`1:I²C`) | The first row of each decoder shows `DecoderState.name` | done |
+| `DecodeTrace::paint_type_options` (decodetrace.cpp:733-755) | The bound channel indexes right-aligned in the trigger area, as `0,1` / `3-0` | `decoderChannels()`: the same string algorithm (ported, including its order), over the channels in the decoder's own channel order (`Decoders.list()`) | done |
+| `DecodeTrace` colour swatch (`DecodeColours`, decodetrace.cpp:139-143) | A swatch in the decoder colour | A swatch in the decoder's `decode-N` token | done |
+| `SamplingBar::on_triggers_toggle` / `update_triggers_toggle_btn` (samplingbar.cpp:1854-1869), `View::set_triggers_visible` (view.cpp:1788-1797), `View::headerWidth` (view.cpp:1008-1013), `Trace::paint_label` collapsed branch | Leftmost toolbar button (`trigger-eye.svg` / `trigger-eye-off.svg`, "Show/Hide trigger settings"). Off: the header column collapses to the label strip (no swatch, name or trigger squares), the work-mode corner hides; saved in `AppConfig.appOptions.triggersVisible` (default on) | Leftmost toggle of the toolbar (`eye` / `eye-off`), the column collapses to the badge strip; saved in `Storage` (`waveform.triggersVisible`, default on). The work mode Select stays in the toolbar | done (work-mode corner: redesigned, it is not in the header here) |
+| `LogicSignal::paint_type_options` collapsed dot (logicsignal.cpp:226-233) | A blue dot when a condition is set and the squares are hidden | Not drawn: in PXTOOL it lands at x = −8 of a 36px column, so it never shows | not done (invisible in PXTOOL too) |
+| `SamplingBar` `_lbl_device`, `_lbl_smplrate`, `_lbl_buffer`, `_lbl_mode` (samplingbar.cpp:182-245, 329-338; `text-transform: uppercase` in themes/*.qss) | A caption left of each combo: DEVICE, SAMPLE RATE, BUFFER, MODE (设备, 采样率, 缓存, 模式) | A caption left of each Select (`t()`, upper case in English): Device, Work mode, Sample rate (Time/div in DSO), Buffer, Mode | done |
+| `SamplingBar::_device_selector` (samplingbar.cpp:211-221) | Device combo in the toolbar | A Device Select in the Sampling group; switching asks to save first (`guard.requestDeviceSwitch`, as the title bar's device menu) | done |
+| `_lbl_mode` visibility (samplingbar.cpp:1474-1500, 1689-1690) | MODE (and its combo) only in logic mode on a device (not a file) | Mode Select and caption shown in logic mode only, not for a file | done |
+| `_instant_button`, `on_instant_stop` / `action_instant_stop` (samplingbar.cpp:259-274, 1342-1398) | "Instant" next to Start; in DSO "Single"; while its capture runs it reads "Stop" and stops it; disabled while a normal capture runs; hidden in analog mode | An Instant button after Start that runs `capture.instant` (shared with the menu and `i` / `mod+shift+r`). It reads Instant, Single in DSO, and Stop while its own capture runs, with the same enabled rules. It is left out in analog mode | done |
+| Run/Instant button styles (samplingbar.cpp:397-424, 1747-1778: purple Start, red Stop, green Instant, grey disabled) | Coloured by state | Theme variants: primary Start, destructive Stop, secondary Instant, spinner while starting or stopping | redesigned (theme tokens) |
+| `retranslateUi` Start label while an instant capture runs (samplingbar.cpp:380-387), `update_view_status` (1738-1746) | Start keeps "Start" and is disabled during an instant capture | Start/Stop stays the one Stop for any capture | redesigned (one Stop control; both stop the same capture) |
+| Start/Instant at the right end of the capture strip (`lay->addStretch(1)` before them) | Right-aligned | Right after the settings (Sampling group), before File and View | redesigned (see "Toolbar order") |
+
+#### Redesign and reversal notes (for DESIGN.md)
+
+- **Reversal of DESIGN.md line 60** ("Simple trigger set per channel by clicking trigger icons ... A channel list
+  in the Trigger panel"). The user asked for PXTOOL's header trigger icons back (2025-12, "左边栏 ... 颜色块的右边会有对应的边缘
+  icon，同时要对齐它的点击逻辑"). The headers now carry the five toggles with PXTOOL's click logic, and the Trigger
+  panel keeps its per-channel Select list. Both write the same Rust simple pattern, so the panel's overview and
+  Clear stay. The old objection ("no keyboard model") is gone: every toggle is a focusable toggle button with a
+  name ("Rising edge on D0") and a pressed state.
+- **Header trigger glyphs.** PXTOOL draws step lines. Lucide has no step glyphs. An edge is a bare arrow and a
+  level is an arrow against its rail: rising `arrow-up`, high `arrow-up-to-line`, falling `arrow-down`, low
+  `arrow-down-to-line`, either edge `arrow-up-down`. Every toggle has a hint with the condition's name.
+- **Collapsed headers keep the badge strip** as PXTOOL does. PXTOOL's work-mode corner overlay is not in the
+  header column here (it is the toolbar's Work mode Select), so it does not hide.
+- **Capture buttons with state** (the user asked for richer styling than black icon actions). Start and Instant
+  are labelled `Button`s in the toolbar's Capture group (`CaptureButtons.tsx`), not icon actions:
+  - Start is `default` (primary fill) while idle.
+  - While a capture starts it shows a spinner and "Starting…", and it can still stop the capture. While the
+    capture records it is "Stop" in `destructive`. While the capture stops it shows a spinner and "Stopping…" and
+    is disabled.
+  - Instant is `secondary` ("Instant", "Single" in DSO). While its own capture runs it becomes a destructive
+    "Stop".
+  - The busy states set `accessibilityState.busy` (Starting). A disabled nsh-shadcn Button reports only that it is
+    disabled, so Stopping is announced by its text. The screen reader names stay the commands' names ("Start
+    Capture", "Stop Capture", "Instant Capture"), so the menu, the hint and the button agree.
+  - Disabled buttons use shadcn's 50% opacity over the same variant, so they keep their meaning.
+  - `src/ui` `Button` gained `busy` and `hint`. No new colour token was needed: primary, secondary and
+    destructive are NSH's default theme tokens.
+- **Toolbar order** (the user said placement need not follow PXTOOL): eye, Device, Work mode, Sample rate, Buffer,
+  Mode | Start, Instant | File | View. The eye stays leftmost, as the user asked. The run buttons come right after
+  the settings they use, so the toolbar reads left to right as configure, then run. They are the first labelled
+  buttons, so the bar's one primary action is easy to find, and they stay put when the window narrows (File and
+  View fold into More first). PXTOOL's right-aligned Start/Instant would need a spacer that `ui/Toolbar` does not
+  have. At the left end of the toolbar they would sit far from the settings they run with.
+- **Toolbar captions** are `text-xs uppercase text-muted-foreground`, PXTOOL's
+  `device_bar_label` look. Chinese is not transformed.
+
+#### Open points decided
+
+1. **Icon drawing (AGENTS.md icon rule).** Lucide glyphs from `nsh-icon-lucide`, listed in `src/ui/icons.ts`
+   (`arrow-up-to-line`, `arrow-down-to-line`, `arrow-up-down`, `eye`, `eye-off` added) and drawn through `Icon`.
+   They sit inside a new `src/ui` `IconToggle`: nsh/base `Toggle` with the toolbar toggle's classes, in two looks,
+   `accent` (toolbar) and `primary` (the header's set condition, PXTOOL's blue fill). Drawing step lines out of
+   bordered Views would be an app-made icon set, which the rule excludes.
+2. **Where the eye state lives.** PXTOOL keeps it in the view and saves it in the app config
+   (`View::set_triggers_visible` → `AppConfig::appOptions.triggersVisible`, `SaveApp()`; default `true`,
+   appconfig.cpp:129). It belongs to the app, not to a session, a device or a session file, and the core never
+   reads it. AGENTS.md's state-ownership rule covers device, session, capture, traces, viewport and cursors. This
+   is a view preference like the row heights (`rows.ts`), so it is TSX state in `Storage`
+   (`src/waveform/headers.ts`, key `waveform.triggersVisible`). No bridge call is needed.
+
+#### Motion inventory (written before the code)
+
+| Change | Motion | Reduced motion |
+|---|---|---|
+| Header trigger toggle hover | `accent` wash, `instant` (`motionClass.wash`) | Instant |
+| Header trigger toggle press | Scale 0.95 on the soft settle, `fast` (`pressClass.icon`) | No scale |
+| Header trigger toggle set / cleared | `primary` fill fades in or out, `fast` (`motionClass.press` covers colours) | Instant |
+| Same condition set from the Trigger panel | The header toggle's fill fades the same way (it reads the same Rust pattern) | Instant |
+| Eye toggle on/off | `accent` fill fades, `fast`; glyph `eye` ↔ `eye-off` replaced in place | Instant |
+| Header column collapse / expand | No motion: the width changes in one frame with the waveform (an animated width would re-lay out the renderer every frame) | Same |
+| Instant ↔ Stop Instant glyph and label | Replaced in place, as Start ↔ Stop | Instant |
+| Instant appearing / leaving with the work mode (analog) | No motion: it follows a mode switch that re-lays the whole toolbar | Same |
+| Toolbar captions | Static | Same |
+| Device Select | nsh-shadcn Select popup, as the other Selects | NSH skips it |
+| Start (primary) → Starting (spinner) → Stop (destructive) → Stopping (spinner, disabled) → Start | Fill and text colours cross-fade, `fast` (`motionClass.press`); label and glyph replaced in place; the spinner turns while starting or stopping | Colours change at once; the spinner's turn is shadcn's, which NSH stops under reduced motion |
+| Instant (secondary) ↔ Stop instant (destructive) | Same cross-fade, `fast` | Instant |
+| Capture buttons disabled ↔ enabled | Opacity 50% ↔ 100%, `fast` | Instant |
+| Capture button press | Scale 0.97 on the soft settle, `fast` (`pressClass.button`) | No scale |
+
+#### Edits outside the owned files (allowed by the orchestrator, check at merge)
+
+- `src/shell/Shell.tsx`: the toolbar groups are now Sampling first (eye leftmost), then Capture
+  (`CaptureButtons`: Start/Stop and Instant over `capture.toggle` and `capture.instant`), then File and View.
+- `src/features/waveform/WaveformPanel.tsx`: the horizontal scroll bar's spacer is `traceHeaderWidth(...)` wide
+  instead of a fixed `w-40`.
+- `src/ui/`: `IconToggle`, and `busy` and `hint` on `Button` (Button.tsx; `IconToggle` is exported from
+  index.ts, and both are shown in the Gallery's Buttons section). Five icons were added to icons.ts.
+- `src/i18n/en.ts`, `src/i18n/zh-CN.ts`: new keys appended.
+
+#### Requests (files this workflow does not own)
+
+- `docs/parity-matrix.md` row 11: done (toolbar button, label follows the mode).
+- `DESIGN.md` line 60: replace with the reversal note above.
+
+#### Behaviour changes other tests see
+
+- The Mode (collect mode) Select is hidden outside logic mode and for a file, as PXTOOL hides MODE. Capture.test's
+  DSO lock check now looks at the Sample depth Select and checks that Capture mode is absent.
+- The header column is 248pt wide with trigger toggles, 184pt without them (DSO, analog) and 36pt collapsed. Before
+  this change it was always 160pt.
+- Every header row ends in a badge (the index, `D`, `M`).
+
+#### Tests
+
+- `src/waveform/TraceHeaders.test.tsx`: the five toggles set, replace and clear the channel's condition, and the
+  Trigger panel shows the same condition both ways (a); a decoder's header shows its name, "0,1" for I²C and a `D`
+  badge, and the badge stays when collapsed (b); the eye collapses the column to its badges, is stored, and is
+  read back at start (c). There are also unit checks of `channelList` / `decoderChannels` / `parseVisible`.
+- `src/features/capture/Capture.test.tsx`: each caption sits left of its Select on the same line, the eye comes
+  first, the Chinese captions are 设备 / 采样率 / 缓存 / 模式, and File and View still fit at 1280pt (d). Instant
+  runs a capture, reads Single in DSO and is absent in analog (e). Start/Stop changes look while a DSO capture
+  runs, and Instant waits during a normal capture.
+- `src/features/capture/CaptureButtons.test.tsx` (fixture with a set capture state, because the demo's captures end
+  too fast to be seen running): primary Start, busy Starting that can still stop, destructive Stop, disabled
+  Stopping, secondary Instant, the Stop of an instant capture with Start waiting, Single in DSO, none in analog.
+
+### Demo decoders and Decoders panel (p6-demo-decoders)
+
+Working notes of the p6-demo-decoders workflow: what PXTOOL (`../DSView/PXTOOL`) does, what PXStudio does
+instead, and what is left. DESIGN.md and docs/parity-matrix.md belong to another workflow while this one runs;
+the orchestrator folds these notes into them.
+
+#### Demo decoders
+
+PXTOOL's `MainWindow::load_demo_decoder_config(pattern)` (`pv/mainwindow.cpp:3987`) opens
+`<AppData>/demo/logic/<pattern>.demo`, hands its `decoders` entry to `StoreSession::load_decoders`
+(`pv/storesession.cpp:1738`) and sets the channels' view order from the `session` entry
+(`load_channel_view_indexs`). The `protocol` pattern brings `1:I²C` (sda 0, scl 1) with a stacked 24xx EEPROM,
+`1:UART` (rx 5), `1:SPI` (clk 12, cs 13, miso 15, mosi 14) and `CAN-FD` (can_rx 9).
+
+PXStudio does the same in the bridge: `load_demo_decoders()` in `ext/pxstudio-core/cpp/bridge.cpp` reads
+`<resources>/demo/logic/<pattern>.demo` and goes through `load_decoder_array`, like `open_file`. The Rust and
+TS APIs did not change: the decoders appear in `decoders()`.
+
+#### When PXTOOL loads them
+
+| # | Message / caller | When it fires | What runs for the demo |
+|---|---|---|---|
+| a | `DSV_MSG_CURRENT_DEVICE_CHANGED` (`mainwindow.cpp:3694-3705`), from `SigSession::set_device` | startup default device, device selection, a new tab on the demo, detach fallback to the demo (never on a tab switch) | logic mode: `del_all_protocol()`, `auto_set_max_scale()`, load unless `"random"` |
+| b | `DSV_MSG_DEVICE_MODE_CHANGED` (`:3746-3757`), from `SigSession::switch_work_mode` | work-mode switch | `del_all_protocol()` in every mode; logic and not random: `update()`, load |
+| c | `DSV_MSG_DEMO_OPERATION_MODE_CHNAGED` / `DSV_MSG_END_DEVICE_OPTIONS` (`:3869-3907`) | collect-mode change in the sampling bar (Single → `protocol`, Repeat/Loop → `random`) / Device Options dialog closed | only when the pattern differs from the last one: rebuild the channels, `del_all_protocol()`; unless random: collect mode Single, load, and for END_DEVICE_OPTIONS only `start_capture(false)` |
+| d | File > Default (`filebar.cpp:268`) | Default | `del_all_protocol()`, then the demo has no default file: no reload |
+| e | File > Load (`load_config_from_json`) | session configuration | the pattern is set without the broadcast: the file's decoders only |
+| f | File device (`:3669-3693`) | a `.dsl` opened | the file's `decoders` entry |
+
+#### Parity
+
+| PXTOOL function | Status | PXStudio | Note |
+|---|---|---|---|
+| `load_demo_decoder_config`: `demo/logic/<pattern>.demo` `decoders` → `StoreSession::load_decoders` | done | `load_demo_decoders()` → `load_decoder_array` (`bridge.cpp`) | `<resources>/demo/logic` |
+| Device changed (startup, device selection, new demo tab): demo, logic, not random | done | `slot_message` on `DSV_MSG_CURRENT_DEVICE_CHANGED` | core `set_device` clears decoders first |
+| Mode changed: decoders go in every mode; back in logic the demo's load | done | `set_work_mode` | |
+| Pattern changed (only when different): decoders go; not random: Single, load | done | `set_demo_pattern` (Device panel) | the pattern it has: nothing runs (channels, data and decoders stay) |
+| END_DEVICE_OPTIONS auto `start_capture(false)` | not done | – | open point: no dialog close in PXStudio |
+| Collect mode flips the demo pattern (Single → protocol, Repeat/Loop → random) | not done | – | capture UI (p6-header-toolbar); `set_demo_pattern` already loads once wired |
+| Default on the demo | done (unchanged) | `default_config` removes decoders | |
+| Session config Load: the file's decoders only | done | `apply_device_options` uses the internal `switch_demo_pattern` | |
+| File open: the file's `decoders` | done (unchanged) | `open_file` | |
+| Tab switch: no reload | done (unchanged) | `activate_slot` | |
+| Legacy ids `1:i2c`, `1:uart`, `1:spi`, `eeprom24xx`, `can-fd` → C ports | done (core) | `resolve_decoder_id` (`can-fd` → `can_fd_c` new) | |
+| Channels, options, stacked decoders with options, label | done (core) | `load_decoders`; DSView `rxtx` → `uart_c` `rx` (new, `legacy_channel_id`) | options the C port lacks (`frame`, `parity_check`, `anno_startstop`, `num_*`) are ignored |
+| Decoder `show` and row `show` flags | done (core, new) | saved-id keys matched by row title (`key_with_saved_id`) | rows whose title differs in the C port (`Address/Data` vs `Address/data`) keep their default (shown) |
+| `view_index` of decoders and channels, `update_all_trace_postion` | needs core | values stored in the core (and saved); lanes not ordered | see below |
+
+#### Trace order from `view_index` (decision: recorded, not built)
+
+Evidence: the core stores the order (`model/trace.h:70-71` `get/set_view_index`; `storesession.cpp` sets a
+decoder's on load and saves it; the bridge restores a channel's from a `.dsc` and saves it; `sigsession.cpp`
+renumbers channels in `init_signals`). Nothing reads it for display: `TraceRaw` and `DecoderRaw` (`ffi.rs`) carry
+no view index, no bridge call reorders traces, and `layoutLanes` (`src/waveform/lanes.ts`) puts enabled traces in
+index order, then the math lane, then every decoder's rows.
+
+PXStudio applies the `view_index` values to the core only, as `load_channel_view_indexs` does, so a stored `.dsc`
+keeps PXTOOL's order. Building the order needs:
+
+- the bridge: `TraceRaw.view_index`, `DecoderRaw.view_index` and a reorder call;
+- the Rust model fields;
+- `layoutLanes` merging traces, the math lane and decoder lanes by view index;
+- renumbering decoders together with channels (PXTOOL `View::update_all_trace_postion`);
+- drag reorder in `src/waveform/TraceHeaders.tsx` (p6-header-toolbar's file).
+
+#### Open points
+
+- No automatic `start_capture(false)` after a pattern change (PXTOOL does it only when the Device Options dialog
+  closes; PXStudio's pattern Select applies at once and has no dialog close).
+- The collect-mode → pattern flip (Single → `protocol`, Repeat/Loop → `random`) is not done; it belongs to the
+  capture UI (DESIGN.md row "Demo pattern flips…").
+
+#### Decoders panel
+PXTOOL's decode dock (`pv/dock/protocoldock.cpp`, `protocolitemlayer.cpp`) and its options dialog
+(`pv/dialogs/decoderoptionsdlg.cpp`, `pv/widgets/decodergroupbox.cpp`), against the Decoders panel
+(`DecodersPanel.tsx`) and the Protocol panel (`ProtocolPanel.tsx`).
+#### Parity
+| PXTOOL function | Status | PXStudio | Note |
+|---|---|---|---|
+| Add decoder (+, keyword list, Both/C/Py filter) | redesigned (existing) | Command popover | no Python |
+| Remove all with confirmation | done (existing) | | |
+| Item gear / delete | redesigned (existing) | card settings and trash buttons | |
+| Item format combo | redesigned (existing) | Protocol panel's Number format, shown when it changes text | |
+| Item progress `NN%` green/red | redesigned (existing) | state badge and progress bar | |
+| `Out of Memory` on the item | done (new) | card error from `DecoderState.error` | the bridge reports `out_of_memory()`; the text is the bridge's English |
+| Item label = top-of-stack name | redesigned | card title = decoder label (`1:I²C`), layers listed under it | the stack reads bottom-up |
+| Channels only in the dialog | redesigned (new) | channel line on the card (`decoder:<id>:channels`) | the user asked to see the decoder's info |
+| Options dialog: root channels and options | redesigned (existing) | inline editor | |
+| Options of stacked layers (`DecoderGroupBox`) | done (new) | layer settings on the card, `Session.updateStackedDecoder` | |
+| Layer show/hide eye, per-row show/hide eyes (gshow) | redesigned (new) | Rows popover on the card: a Switch per layer, a Checkbox per row, applied at once | visibility is a view setting, not a decoder setting |
+| Decode range from cursors | done (existing) | | |
+| Translate parameter names | not done | | row 70 |
+| Waveform rows: shown gshow rows with annotations; hidden layer = "Unshown" row | done (new) | lanes from `DecoderState.lanes` | hidden layer lane is empty, no text |
+| Protocol table, decoder chooser, lshow rows (`ProtocolList`) | redesigned (existing) | Protocol panel decoder Select and row filter | |
+| Table click → show region | done (existing) | | no mark index |
+| Nav: jump to the row at the view's left edge | done (new) | Protocol panel Locate button (`protocol:locate`) | the view does not move |
+| Search prev/next with count; export | done (existing) | | |
+| Map zoom (fixed / fit) | not done | | row 76 |
+#### Redesigns and why
+- Channel line: PXTOOL shows a decoder's channels only inside its options dialog. The card lists them under its
+  title (`SDA → 0 · SDA`, in the decoder's channel order), so what a decoder reads is visible without opening
+  anything; the user asked for the decoder's information in the panel.
+- Rows popover instead of eye buttons in the options dialog: showing a row is a view setting that applies at once,
+  so it does not belong in a dialog with Apply. A `list-filter` button on the card opens a popover with a section
+  per layer (a Switch for the layer, a Checkbox per waveform row with its annotation count). A hidden layer's rows
+  are disabled, as PXTOOL draws a hidden layer as one row whatever its rows' flags are. There is no `eye` icon in
+  `src/ui/icons.ts` (owned by the other workflow), and a switch and checkboxes say on/off more plainly than eyes.
+  Its trigger is a `DropdownMenuTrigger` drawn like the card's icon buttons, as every popover trigger in the app is.
+- Stacked layer settings: PXTOOL stacks one `DecoderGroupBox` per layer in the dialog. Each layer row on the card
+  has its own settings button that opens the same inline editor as the decoder's, under that row, with Cancel and
+  Apply. One editor is open per card: opening a layer's closes the decoder's and the other way round; while a
+  required channel is missing the decoder's editor stays open and the layer buttons are off.
+- Locate: PXTOOL's nav button scrolls the protocol table to the row at the view's left edge. Locate selects the
+  first annotation that starts at or after the left edge (in the list's order: time for All rows, the row's own
+  order for one row) and scrolls the table to it; it does not move the waveform (`DataTable.select` does not call
+  `onSelectionChange`, so the row's show-region does not run).
+#### Motion inventory
+| What moves | Motion |
+|---|---|
+| Rows popover opens and closes | nsh-shadcn's popup transition; NSH skips it with reduced motion |
+| Switch and Checkbox toggles | the controls' own state transitions |
+| Lanes appearing and disappearing on the waveform | none: the lanes relayout at once |
+| Layer settings editor appears and leaves | in place, no height animation |
+| Locate | the table scrolls at once and the selection fills without animation |
+| Channel line text | replaced without animation |
+#### Requests for the orchestrator
+
+- `src/shell/RemoveDecoders.test.tsx` moved to `src/features/decoder/RemoveDecoders.test.tsx` and rewritten for
+  the demo's four starting decoders. Its old header said it lived in `src/shell` only because the decoder folder
+  was not editable then. This is the only `src/shell` change of this workflow.
+- FEAT-002 makes small planned edits to `src/waveform/lanes.ts` (`shownRows` reads the decoders' waveform lanes)
+  and to the `DecoderState` stand-in of `src/waveform/TraceHeaders.test.tsx`.
+- Tests elsewhere that assumed the demo starts without decoders may need the same fix as the Rust tests
+  (remove the demo's decoders first); a failing one in a file this workflow does not own is listed here.
+- Integration run (`nsh test`, all files), iteration 1: `src/shell/Shell.test.tsx` aborted with `Assertion failed:
+  (list_empty(&rt->gc_obj_list)), function JS_FreeRuntime, file quickjs.c` and reported 0 tests. Fixed in
+  iteration 2 without touching `src/shell`: the cause is the Protocol panel (mounted at startup, now with the demo's
+  decoders) reading signals in its `DataTable`'s `onVisibleRowsChange`. nsh/base's DataTable calls that handler from
+  inside its own reactive effect (`data_table/controller.rs` `report`); any signal read there (even `untracked`, even
+  a module signal) leaves a JS object alive when the window is closed right after, and QuickJS asserts when the
+  engine is freed. Bisection: no decoders in the store, no `DataTable`, no `onVisibleRowsChange`, or a handler that
+  reads no signal all pass; `() => { page(); }` alone aborts; the same read in a `queueMicrotask` passes. The panel
+  now does its page check in a microtask after the report (`ProtocolPanel.tsx` `follow`). The engine bug itself is
+  in nsh 0.10 (nsh-base DataTable / nsh-js), worth reporting upstream; `src/shell/Shell.test.tsx` needs no change.
+- `src/features/waveform/EdgeNav.test.tsx` failed once in three full runs of iteration 1 (it passes alone): after the
+  second capture the waveform still showed the old "Search hit at sample …". `src/features/search/state.ts` counted a
+  capture only when a reader saw `core.running()` true; under the full run's load the app could read the capture
+  only after it stopped. Fixed in iteration 2: the core counts the captures it starts (`CaptureStatus.captures`, from
+  `DSV_MSG_START_COLLECT_WORK_PREV` per session) and the search scope uses that count.
