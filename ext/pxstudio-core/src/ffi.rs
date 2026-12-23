@@ -145,6 +145,7 @@ pub mod ffi {
         received_bytes: u64,
         /// 0 none, 1 waiting, 2 triggered, 3 auto (DSO).
         trigger_phase: i32,
+        captures: u64,
     }
 
     #[derive(Debug, Clone)]
@@ -407,11 +408,23 @@ pub mod ffi {
         count: u64,
     }
 
+    /// A decoder's row on the waveform (PXTOOL's gshow rows), every layer's.
+    #[derive(Debug, Clone)]
+    struct LaneRaw {
+        index: i32,
+        /// 0 is the decoder, 1.. its stacked decoders.
+        layer: i32,
+        title: String,
+        shown: bool,
+        count: u64,
+    }
+
     #[derive(Debug, Clone)]
     struct StackedRaw {
         decoder_id: String,
         name: String,
         options_json: String,
+        shown: bool,
     }
     #[derive(Debug, Clone)]
     struct DecoderRaw {
@@ -429,6 +442,9 @@ pub mod ffi {
         rows: Vec<RowRaw>,
         /// The decoders stacked on it, bottom first.
         stack: Vec<StackedRaw>,
+        /// Its own rows are drawn on the waveform.
+        shown: bool,
+        lanes: Vec<LaneRaw>,
         has_range: bool,
         range_start: u64,
         range_end: u64,
@@ -865,6 +881,9 @@ pub mod ffi {
         ) -> Result<()>;
         fn remove_decoder(instance_id: &str) -> Result<()>;
         fn remove_stacked_decoder(instance_id: &str, index: u32) -> Result<()>;
+        fn update_stacked_decoder(instance_id: &str, index: u32, options: Vec<KeyValue>) -> Result<()>;
+        fn set_decoder_lane_shown(instance_id: &str, lane: i32, shown: bool) -> Result<()>;
+        fn set_decoder_layer_shown(instance_id: &str, layer: u32, shown: bool) -> Result<()>;
         fn set_decode_range(instance_id: &str, has_range: bool, start: u64, end: u64) -> Result<()>;
         fn set_annotation_format(instance_id: &str, format: &str) -> Result<()>;
         fn decoders() -> Vec<DecoderRaw>;

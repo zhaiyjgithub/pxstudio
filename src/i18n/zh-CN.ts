@@ -762,4 +762,10 @@ export const zhCN: Record<keyof typeof en, string> = {
   "command.capture.instantStop": "停止立即采集",
   "wave.triggerOf": "%{name} 的触发",
   "wave.triggerCondition": "%{name} 触发：%{condition}",
+  // 解码器面板对齐：通道行、波形行、叠加层设置、定位
+  "decoder.binding": "%{channel} → %{index} · %{trace}",
+  "decoder.rowsOf": "%{name} 的波形行",
+  "decoder.showLayer": "显示 %{name}",
+  "decoder.showRow": "显示行 %{name}",
+  "protocol.locate": "在列表中定位到视图位置",
 };

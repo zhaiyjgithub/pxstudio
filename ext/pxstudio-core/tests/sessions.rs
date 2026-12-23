@@ -11,6 +11,13 @@ use pxstudio_core::{
     model::{DecoderSpec, LogicTrigger, TriggerMode},
 };
 const TIMEOUT: u64 = 90_000;
+
+/// Removes the decoders the demo's pattern file loads, so the test sees only its own.
+async fn clear_decoders() {
+    for d in api::decoders().await.unwrap() {
+        api::remove_decoder(d.instance_id).await.unwrap();
+    }
+}
 fn scratch(name: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("pxstudio-core-sessions-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -35,6 +42,7 @@ fn tabs_keep_their_own_state() {
         let demo = devices.iter().find(|d| d.name == "Demo Device").expect("demo device");
         api::open_device(demo.id.clone()).await.expect("open the demo");
         api::set_demo_pattern("protocol".into()).await.expect("pattern");
+        clear_decoders().await;
 
         // ---- a capture with a decoder, saved ----
         api::start_capture(false).await.expect("start");
@@ -114,13 +122,15 @@ fn tabs_keep_their_own_state() {
         assert!(api::current_device().await.unwrap().unwrap().is_file);
         assert_eq!(api::decoders().await.unwrap().len(), 1);
 
-        // ---- a new tab on the demo is empty ----
+        // ---- a new tab on the demo has the demo's decoders only ----
         let (third, _) = api::create_session(String::new()).await.expect("a demo tab");
         let list = api::sessions().await.unwrap();
         assert_eq!(list.len(), 3, "{list:?}");
         assert!(list[2].active && list[2].id == third && list[2].kind == "device", "{list:?}");
         assert!(!api::capture_status().await.unwrap().have_data);
-        assert!(api::decoders().await.unwrap().is_empty());
+        let demo_ids: Vec<String> = api::decoders().await.unwrap().into_iter().map(|d| d.decoder_id).collect();
+        assert_eq!(demo_ids, ["i2c_c", "uart_c", "spi_c", "can_fd_c"], "the demo's pattern decoders");
+        clear_decoders().await;
         assert!(!api::trigger_state().await.unwrap().logic.enabled);
 
         // ---- a capture running in a tab stops when another is activated ----

@@ -27,6 +27,8 @@
 
 #include "../pv/data/decode/decoderid.h"
 
+using pv::data::decode::key_with_saved_id;
+using pv::data::decode::legacy_channel_id;
 using pv::data::decode::resolve_decoder_id;
 
 namespace {
@@ -34,6 +36,7 @@ namespace {
 // The ids PXStudio loads: C ports only, plus one stacked decoder.
 const std::set<std::string> kLoaded = {
     "i2c_c", "uart_c", "spi_c", "spiflash_c", "onewire_link_c", "can_c",
+    "can_fd_c", "eeprom24xx_c",
 };
 
 std::string resolve(const std::string &id)
@@ -56,6 +59,31 @@ BOOST_AUTO_TEST_CASE(python_ids_and_layer_prefixes_map_to_c_ports)
     BOOST_CHECK_EQUAL(resolve("1:spi"), "spi_c");
     BOOST_CHECK_EQUAL(resolve("spiflash"), "spiflash_c");
     BOOST_CHECK_EQUAL(resolve("onewire_link"), "onewire_link_c");
+}
+
+// The demo's protocol.demo stores "can-fd" and the stacked "eeprom24xx".
+BOOST_AUTO_TEST_CASE(dashed_and_stacked_python_ids_map_to_c_ports)
+{
+    BOOST_CHECK_EQUAL(resolve("can-fd"), "can_fd_c");
+    BOOST_CHECK_EQUAL(resolve("eeprom24xx"), "eeprom24xx_c");
+}
+
+// Row show flags were written under the saved id, row titles use the C id.
+BOOST_AUTO_TEST_CASE(show_keys_use_the_saved_id)
+{
+    BOOST_CHECK_EQUAL(key_with_saved_id("spi_c: MOSI bits", "spi_c", "1:spi"), "1:spi: MOSI bits");
+    BOOST_CHECK_EQUAL(key_with_saved_id("eeprom24xx_c", "eeprom24xx_c", "eeprom24xx"), "eeprom24xx");
+    BOOST_CHECK_EQUAL(key_with_saved_id("spi_c: MOSI bits", "spi_c", "spi_c"), "spi_c: MOSI bits");
+    BOOST_CHECK_EQUAL(key_with_saved_id("spi_c: MOSI bits", "spi_c", ""), "spi_c: MOSI bits");
+    BOOST_CHECK_EQUAL(key_with_saved_id("uart_c: RX/TX", "spi_c", "1:spi"), "uart_c: RX/TX");
+}
+
+// DSView's one-line UART saved its channel as "rxtx".
+BOOST_AUTO_TEST_CASE(one_line_uart_channel_maps_to_rx)
+{
+    BOOST_CHECK_EQUAL(std::string(legacy_channel_id("uart_c", "rx")), "rxtx");
+    BOOST_CHECK(legacy_channel_id("uart_c", "tx") == nullptr);
+    BOOST_CHECK(legacy_channel_id("i2c_c", "rx") == nullptr);
 }
 
 BOOST_AUTO_TEST_CASE(current_ids_resolve_to_themselves)

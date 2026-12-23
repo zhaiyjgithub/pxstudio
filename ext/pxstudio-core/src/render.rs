@@ -446,8 +446,9 @@ pub struct AnnSpan {
     pub texts: Vec<String>,
 }
 
-/// Decoder `instance_id`'s row `row` over the columns, at most `max` spans.
-/// `Ok(None)`: no such decoder or row.
+/// Decoder `instance_id`'s lane `row` (`DecoderState.lanes[].index`) over
+/// the columns, at most `max` spans. `Ok(None)`: no such decoder or lane, or
+/// the lane or its layer is hidden.
 pub fn decode_spans(
     instance_id: &str,
     row: i32,

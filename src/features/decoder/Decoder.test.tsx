@@ -1,10 +1,11 @@
 // The Decoders panel and the Protocol list, on the demo device's "protocol"
-// pattern (I²C, UART and SPI traffic). The core is one per process: tests
-// run in order and put back what they change.
+// pattern (I²C, UART, SPI and CAN-FD traffic, and the pattern's four decoders
+// at start). The core is one per process: tests run in order and put back
+// what they change.
 import { expect, open, test } from "nsh/test";
 import { App } from "pxstudio-core";
 import { defaultRows, protocolFileName } from "./ProtocolExport";
-import { plain } from "./spec";
+import { formatSample, plain } from "./spec";
 // A removal made here is not an event the app's own copy of the decoder list hears (the app is one realm, and its
 // own calls settle its state), so tests remove decoders through the app's buttons, and a leftover from a failed
 // test is removed before the app opens.
@@ -17,6 +18,9 @@ const shell = async () => {
   }
   return open("../../../App.tsx", { platform: "macos", width: 1280, height: 800 });
 };
+// The app as it starts, for the first test: asking for the session (shell's cleanup) starts the core and would
+// remove the demo's own decoders before the app opens.
+const fresh = () => open("../../../App.tsx", { platform: "macos", width: 1280, height: 800 });
 type Session = Awaited<ReturnType<typeof App.session>>;
 const ready = async (app: Awaited<ReturnType<typeof shell>>) => {
   await app.waitFor("id:status-bar", { timeout: 150000 });
@@ -47,11 +51,161 @@ const choose = async (app: Awaited<ReturnType<typeof shell>>, name: string) => {
   await app.press(`role:option[${name}]`);
   await app.waitFor("id:decoder:new");
 };
-test("the Decoders panel starts empty and the add popover lists decoders without C/Py tags", async () => {
+test("the demo starts with its four decoders, and a capture decodes every one", async () => {
+  const app = await fresh();
+  const { session, decoders } = await ready(app);
+  await openDecoders(app);
+  const names = ["1:I²C", "1:UART", "1:SPI", "CAN-FD"];
+  await app.waitUntil(() => decoders().length === 4, { timeout: 10000 });
+  expect(decoders().map((d) => plain(d.name))).toEqual(names);
+  for (const d of decoders()) await app.waitFor(`id:decoder:${d.instanceId}`);
+  expect(decoders().map((d) => app.accessibility(`id:decoder:${d.instanceId}`)?.label)).toEqual(names);
+  expect(app.texts()).toContain("4 added");
+  const i2c = decoders()[0].instanceId;
+  expect(app.shows(`id:decoder:${i2c}:stack >> text:24xx EEPROM`)).toBe(true);
+  const pattern = await capture(session);
+  await session.waitForDecoders();
+  const count = (id: string) => {
+    const match = /^(\d+) annotations?$/.exec(app.accessibility(`id:decoder:${id}:state`)?.name ?? "");
+    return match ? Number(match[1]) : 0;
+  };
+  await app.waitUntil(() => decoders().every((d) => count(d.instanceId) > 0), { timeout: 20000 });
+  await session.setDemoPattern(pattern);
+}, 240000);
+// ---- the demo's decoders on their cards: channels, waveform rows, layer settings, Locate ----
+// These run right after the first test, which leaves the demo's four decoders and a decoded capture; the app opens
+// without the cleanup of shell(). Should an earlier test have changed them, a pattern switch brings them back.
+const DEMO = ["1:I²C", "1:UART", "1:SPI", "CAN-FD"];
+const demo = async () => {
+  const app = await fresh();
+  const r = await ready(app);
+  if (r.decoders().map((d) => plain(d.name)).join() !== DEMO.join()) {
+    await r.session.setDemoPattern("random");
+    await r.session.setDemoPattern("protocol");
+    await app.waitUntil(() => r.decoders().length === 4, { timeout: 10000 });
+  }
+  // A pattern call keeps the decoders and their annotations but drops the samples; a capture brings them back, so a
+  // change decodes again (and the test's copy of the decoder list hears it).
+  if (!(await r.session.waitForCapture()).haveData) {
+    await r.session.start();
+    await r.session.waitForCapture();
+  }
+  await r.session.waitForDecoders();
+  return { app, ...r };
+};
+test("the demo's cards show the channels each decoder runs with", async () => {
+  const { app, decoders } = await demo();
+  await openDecoders(app);
+  const line = (n: number) => app.accessibility(`id:decoder:${decoders()[n].instanceId}:channels`)?.name ?? "";
+  await app.waitUntil(() => line(0) !== "", { timeout: 10000 });
+  expect(line(0)).toBe("SCL → 1 · SCL, SDA → 0 · SDA");
+  expect(line(1)).toBe("RX → 5 · UART");
+  expect(line(3)).toBe("CAN FD → 9 · CAN-FD");
+  expect(app.texts()).toContain("SCL → 1 · SCL, SDA → 0 · SDA");
+}, 240000);
+test("the I²C Rows popover has a section per layer with the demo's row flags", async () => {
+  const { app, decoders } = await demo();
+  await openDecoders(app);
+  const i2c = decoders()[0];
+  await app.press("label:Rows of 1:I²C");
+  await app.waitFor(`id:decoder:${i2c.instanceId}:rows`);
+  expect(app.shows(`id:decoder:${i2c.instanceId}:rows >> text:24xx EEPROM`)).toBe(true);
+  const lane = (layer: number, name: string) => i2c.lanes.find((l) => l.layer === layer && l.title.endsWith(`: ${name}`))!;
+  const checked = (index: number) => app.accessibility(`id:decoder:${i2c.instanceId}:lane:${index}`)?.checked;
+  expect(checked(lane(1, "Fields").index)).toBe("false");
+  expect(checked(lane(1, "Operations").index)).toBe("true");
+  expect(app.count("label:Show row Fields")).toBe(1);
+  expect(app.accessibility(`id:decoder:${i2c.instanceId}:layer:0`)?.checked).toBe("true");
+  expect(app.accessibility(`id:decoder:${i2c.instanceId}:layer:1`)?.checked).toBe("true");
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => app.count(`id:decoder:${i2c.instanceId}:rows`) === 0);
+}, 240000);
+test("a row's checkbox and a layer's switch show and hide them on the waveform", async () => {
+  const { app, decoders } = await demo();
+  await openDecoders(app);
+  const id = decoders()[0].instanceId;
+  const shown = decoders()[0].lanes.find((l) => l.layer === 0 && l.shown)!;
+  const laneShown = () => decoders()[0].lanes.find((l) => l.index === shown.index)?.shown;
+  await app.press("label:Rows of 1:I²C");
+  await app.waitFor(`id:decoder:${id}:rows`);
+  try {
+    await app.press(`id:decoder:${id}:lane:${shown.index}`);
+    await app.waitUntil(() => laneShown() === false, { timeout: 10000 });
+    await app.waitUntil(() => app.accessibility(`id:decoder:${id}:lane:${shown.index}`)?.checked === "false");
+    await app.press(`id:decoder:${id}:lane:${shown.index}`);
+    await app.waitUntil(() => laneShown() === true, { timeout: 10000 });
+    // The 24xx EEPROM layer: hidden, its rows' checkboxes are off.
+    const eeprom = decoders()[0].lanes.find((l) => l.layer === 1)!;
+    await app.press(`id:decoder:${id}:layer:1`);
+    await app.waitUntil(() => decoders()[0].stack[0].shown === false, { timeout: 10000 });
+    await app.waitUntil(() => app.accessibility(`id:decoder:${id}:lane:${eeprom.index}`)?.disabled === true);
+    expect(decoders()[0].shown).toBe(true);
+    await app.press(`id:decoder:${id}:layer:1`);
+    await app.waitUntil(() => decoders()[0].stack[0].shown === true, { timeout: 10000 });
+    await app.waitUntil(() => app.accessibility(`id:decoder:${id}:lane:${eeprom.index}`)?.disabled !== true);
+  } finally {
+    if (laneShown() === false) await (await App.session()).setDecoderLaneShown(id, shown.index, true);
+    if (decoders()[0].stack[0].shown === false) await (await App.session()).setDecoderLayerShown(id, 1, true);
+    await app.keyboard.press("escape");
+  }
+}, 240000);
+test("a stacked layer's settings are edited on the card and applied", async () => {
+  const { app, session, decoders } = await demo();
+  await openDecoders(app);
+  const id = decoders()[0].instanceId;
+  expect(decoders()[0].stack[0].options.addr_counter).toBe(0);
+  try {
+    await app.press("label:Settings of 24xx EEPROM");
+    await app.waitFor(`id:decoder:${id}:layer:1:edit:editor`);
+    // One editor per card: the decoder's own is closed.
+    expect(app.count(`id:decoder:${id}:edit:editor`)).toBe(0);
+    const field = `id:decoder:${id}:layer:1:edit:option:addr_counter`;
+    expect(app.value(field)).toBe("0");
+    await app.clear(field);
+    await app.type(field, "16");
+    await app.submit(field);
+    await app.press(`id:decoder:${id}:layer:1:apply`);
+    await app.waitUntil(() => app.count(`id:decoder:${id}:layer:1:edit:editor`) === 0);
+    await app.waitUntil(() => decoders()[0].stack[0].options.addr_counter === 16, { timeout: 10000 });
+    await session.waitForDecoders();
+    expect(decoders()[0].stack[0].options.addr_counter).toBe(16);
+    expect(decoders()[0].error ?? null).toBeNull();
+  } finally {
+    await session.updateStackedDecoder(id, 0, { addr_counter: 0 });
+    await session.waitForDecoders();
+  }
+  expect(decoders()[0].stack[0].options.addr_counter).toBe(0);
+}, 240000);
+test("Locate selects the annotation at the view's left edge in the list and leaves the view where it is", async () => {
+  const { app, session, decoders, view } = await demo();
+  const id = decoders()[0].instanceId;
+  const rate = (await session.waitForCapture()).sampleRate;
+  await app.press("label:Lists");
+  await app.press("role:tab[Protocol]");
+  await app.waitFor("role:grid[Annotations]", { timeout: 10000 });
+  await app.press("id:protocol:row");
+  await app.press("role:option[All rows]");
+  const total = (await session.annotations({ instanceId: id, order: "time", limit: 1 })).total;
+  expect(total).toBeGreaterThan(100);
+  const target = (await session.annotations({ instanceId: id, order: "time", offset: Math.floor(total * 0.8), limit: 1 })).items[0];
+  const start = formatSample(target.start, rate);
+  await app.waitFor(`${total} annotations`, { timeout: 10000 });
+  expect(app.texts()).not.toContain(start);
+  const pad = Math.max((target.end - target.start) * 0.25, 4);
+  await session.showRegion(Math.max(0, target.start - pad), target.end + pad);
+  await app.waitUntil(() => view().offsetSamples > 0 && view().offsetSamples <= target.start, { timeout: 5000 });
+  const offset = view().offsetSamples;
+  await app.waitUntil(() => app.enabled("id:protocol:locate"), { timeout: 5000 });
+  await app.press("id:protocol:locate");
+  await app.waitUntil(() => app.texts().includes(start), { timeout: 10000 });
+  expect(view().offsetSamples).toBe(offset);
+  await session.zoomFit(false);
+  await app.press("role:tab[Decoders]");
+}, 240000);
+test("the add popover lists decoders without C/Py tags", async () => {
   const app = await shell();
   await ready(app);
   await openDecoders(app);
-  await app.waitFor("No decoders");
   await app.press("id:decoder:add");
   await app.waitFor("role:listbox[Decoder list]");
   expect(app.count("role:option")).toBeGreaterThan(5);

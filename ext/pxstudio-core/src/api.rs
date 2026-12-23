@@ -3,7 +3,10 @@
 //! [`crate::model`] types. Executor-agnostic and free of NSH's runtime, so
 //! `cargo test` drives the same code the exports use.
 
+use std::collections::BTreeMap;
+
 use futures_util::{FutureExt, StreamExt, future};
+use nsh_core::JsonValue;
 
 use crate::{
     core::{self, CoreEvent},
@@ -563,6 +566,26 @@ pub async fn annotations(query: AnnotationQuery) -> Result<AnnotationPage, PxErr
 /// first above it) and the layers above that one.
 pub async fn remove_stacked_decoder(instance_id: String, index: u32) -> Result<(), PxError> {
     core::try_call(move || cxx(ffi::remove_stacked_decoder(&instance_id, index))).await
+}
+/// Sets options of stacked layer `index` of `instance_id` (0 is the first
+/// above it); options left out keep their value. It decodes again.
+pub async fn update_stacked_decoder(
+    instance_id: String,
+    index: u32,
+    options: BTreeMap<String, JsonValue>,
+) -> Result<(), PxError> {
+    let pairs = DecoderSpec { options: Some(options), ..Default::default() }.option_pairs();
+    core::try_call(move || cxx(ffi::update_stacked_decoder(&instance_id, index, pairs))).await
+}
+/// Shows or hides lane `lane` (`DecoderLane.index`) of `instance_id` on the
+/// waveform.
+pub async fn set_decoder_lane_shown(instance_id: String, lane: i32, shown: bool) -> Result<(), PxError> {
+    core::try_call(move || cxx(ffi::set_decoder_lane_shown(&instance_id, lane, shown))).await
+}
+/// Shows or hides the rows of layer `layer` of `instance_id` on the waveform
+/// (0 is the decoder, 1.. its stacked decoders).
+pub async fn set_decoder_layer_shown(instance_id: String, layer: u32, shown: bool) -> Result<(), PxError> {
+    core::try_call(move || cxx(ffi::set_decoder_layer_shown(&instance_id, layer, shown))).await
 }
 /// Decodes samples `range` (first, last) of the capture only; `None` for the
 /// whole capture. It decodes again.

@@ -15,6 +15,13 @@ use pxstudio_core::{
 
 const TIMEOUT: u64 = 60_000;
 
+/// Removes the decoders the demo's pattern file loads, so the test sees only its own.
+async fn clear_decoders() {
+    for d in api::decoders().await.unwrap() {
+        api::remove_decoder(d.instance_id).await.unwrap();
+    }
+}
+
 fn scratch(name: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("pxstudio-core-chain-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -31,6 +38,7 @@ fn demo_capture_decode_save_export_reopen() {
             .find(|d| d.name == "Demo Device")
             .unwrap_or_else(|| panic!("no demo device in {devices:?}"));
         api::open_device(demo.id.clone()).await.expect("open the demo");
+        clear_decoders().await;
         let device = api::current_device().await.unwrap().expect("a device");
         assert!(device.is_demo);
 

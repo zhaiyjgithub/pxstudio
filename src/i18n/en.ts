@@ -762,4 +762,10 @@ export const en = {
   "command.capture.instantStop": "Stop Instant Capture",
   "wave.triggerOf": "Trigger of %{name}",
   "wave.triggerCondition": "%{condition} trigger on %{name}",
+  // Decoders panel parity: channel line, waveform rows, layer settings, Locate
+  "decoder.binding": "%{channel} → %{index} · %{trace}",
+  "decoder.rowsOf": "Rows of %{name}",
+  "decoder.showLayer": "Show %{name}",
+  "decoder.showRow": "Show row %{name}",
+  "protocol.locate": "Find the view's position in the list",
 } as const;

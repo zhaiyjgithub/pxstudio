@@ -180,6 +180,9 @@ void remove_decoder(rust::Str instance_id);
 /* Removes the stacked layer `index` (0 is the first above the decoder) and
  * the layers above it. */
 void remove_stacked_decoder(rust::Str instance_id, uint32_t index);
+void update_stacked_decoder(rust::Str instance_id, uint32_t index, rust::Vec<KeyValue> options);
+void set_decoder_lane_shown(rust::Str instance_id, int32_t lane, bool shown);
+void set_decoder_layer_shown(rust::Str instance_id, uint32_t layer, bool shown);
 void set_decode_range(rust::Str instance_id, bool has_range, uint64_t start, uint64_t end);
 void set_annotation_format(rust::Str instance_id, rust::Str format);
 rust::Vec<DecoderRaw> decoders();

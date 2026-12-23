@@ -134,6 +134,9 @@ public:
 
     bool list_annotation(decode::Annotation *ann,
                         uint16_t row_index, uint64_t col_index);
+    uint64_t row_annotation_size(const decode::Row &row);
+    bool row_annotation(const decode::Row &row, uint64_t index,
+                        decode::Annotation *ann);
 
 
     bool list_row_title(int row, std::string &title);
