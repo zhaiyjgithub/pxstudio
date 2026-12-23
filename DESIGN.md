@@ -2773,6 +2773,8 @@ TS APIs did not change: the decoders appear in `decoders()`.
 
 #### Trace order from `view_index` (decision: recorded, not built)
 
+**Decision (user, P6):** keep PXStudio's lane order (channels by index, then math, then every decoder's rows). The `view_index` order and drag reorder below are not planned for now.
+
 Evidence: the core stores the order (`model/trace.h:70-71` `get/set_view_index`; `storesession.cpp` sets a
 decoder's on load and saves it; the bridge restores a channel's from a `.dsc` and saves it; `sigsession.cpp`
 renumbers channels in `init_signals`). Nothing reads it for display: `TraceRaw` and `DecoderRaw` (`ffi.rs`) carry
