@@ -3,7 +3,7 @@
 // inline card, never a modal; a required channel left empty is a state of
 // the decoder shown on its card.
 import { resource, signal, Text, View } from "nsh";
-import { type DecoderInfo, Decoders, type DecoderState } from "pxstudio-core";
+import { type DecoderInfo, Decoders, type DecoderState, type StackedDecoder } from "pxstudio-core";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -15,6 +15,7 @@ import {
   AlertDialogTitle,
   Badge,
   Button,
+  Checkbox,
   Command,
   DropdownMenuTrigger,
   Empty,
@@ -27,6 +28,7 @@ import {
   PopoverContent,
   Progress,
   ScrollArea,
+  Switch,
 } from "../../ui";
 import { t } from "../../i18n";
 import { act } from "../../store/act";
@@ -53,19 +55,152 @@ function stateBadge(d: DecoderState) {
   const n = total(d.rows);
   return { label: t(n === 1 ? "decoder.annotationOne" : "decoder.annotationMany", { count: n }), variant: "secondary" as const };
 }
-function DecoderCard(props: { core: Core; state: DecoderState; info: DecoderInfo | undefined }) {
+/** A waveform lane's title without the decoder name the core puts before it: `"24xx EEPROM: Fields"` → `"Fields"`. */
+function laneName(title: string): string {
+  const at = title.indexOf(": ");
+  return plain(at < 0 ? title : title.slice(at + 2));
+}
+/** A stacked layer on its decoder's card (index 0 is the first above the decoder), and its settings while open. */
+function LayerRow(props: {
+  core: Core;
+  scope: string;
+  layer: StackedDecoder;
+  index: number;
+  parent: string;
+  info: DecoderInfo | undefined;
+  /** The decoder's own editor has to stay open (a required channel is missing). */
+  locked: boolean;
+  /** The settings being edited, `null` while they are closed. */
+  draft: Draft | null;
+  onEdit: () => void;
+  onChange: (draft: Draft) => void;
+  onCancel: () => void;
+  onApply: () => void;
+  onRemove: () => void;
+}) {
+  const name = () => plain(props.layer.name);
+  const layerScope = () => `${props.scope}:layer:${props.index + 1}`;
+  return (
+    <View class="gap-1">
+      <View class="h-7 flex-row items-center gap-1 pl-2" testID={`${props.scope}:stack:${props.index}`}>
+        <Icon name="chevron-right" size="sm" class="text-muted-foreground" />
+        <Text class="flex-1 text-xs line-clamp-1">{name()}</Text>
+        <IconButton
+          icon="sliders-horizontal"
+          label={t("decoder.settingsOf", { name: name() })}
+          size="sm"
+          disabled={!props.info || props.locked}
+          onPress={props.onEdit}
+        />
+        <IconButton
+          icon="x"
+          label={t("decoder.removeLayer", { name: name(), parent: props.parent })}
+          size="sm"
+          onPress={props.onRemove}
+        />
+      </View>
+      <If when={props.draft ? props.info : undefined}>
+        {(info) => (
+          <View class="gap-3 pl-2">
+            <DecoderEditor
+              info={info()}
+              traces={props.core.traces()}
+              scope={`${layerScope()}:edit`}
+              draft={props.draft ?? { channels: {}, options: {} }}
+              onChange={props.onChange}
+            />
+            <View class="flex-row justify-end gap-2">
+              <Button label={t("common.cancel")} variant="ghost" onPress={props.onCancel} />
+              <Button label={t("decoder.apply")} testID={`${layerScope()}:apply`} onPress={props.onApply} />
+            </View>
+          </View>
+        )}
+      </If>
+    </View>
+  );
+}
+function DecoderCard(props: {
+  core: Core;
+  state: DecoderState;
+  info: DecoderInfo | undefined;
+  infoOf: (decoderId: string) => DecoderInfo | undefined;
+}) {
   const core = props.core;
   const id = () => props.state.instanceId;
   const scope = () => `decoder:${id()}`;
   const open = signal(false);
   const draft = signal<Draft | null>(null);
+  // The stacked layer whose settings are open (1 is the first above the decoder), with its edit in progress.
+  const layerEdit = signal<{ layer: number; draft: Draft } | null>(null);
+  const rowsOpen = signal(false);
   const editing = () => open() || props.state.missingChannels;
   const toggle = () => {
     if (!props.info) return;
     if (!open()) draft.set(draftOf(props.info, props.state, core.traces()));
     else draft.set(null);
+    layerEdit.set(null);
     open.set(!open());
   };
+  // The channels it runs with, in the decoder's channel order: `SDA → 0 · SDA`.
+  const bindings = () => {
+    const channels = props.state.channels;
+    const order = props.info
+      ? props.info.channels.map((c) => ({ id: c.id, name: c.name }))
+      : Object.keys(channels).map((c) => ({ id: c, name: c }));
+    return order
+      .filter((c) => channels[c.id] !== undefined)
+      .map((c) => {
+        const index = channels[c.id];
+        const trace = core.traces().find((tr) => tr.index === index);
+        return t("decoder.binding", { channel: c.name, index, trace: trace?.name ?? String(index) });
+      })
+      .join(", ");
+  };
+  // Layer 0 is the decoder, n the stacked decoder n - 1; each with its waveform lanes.
+  const layers = () => [
+    { layer: 0, name: plain(props.state.name), shown: props.state.shown },
+    ...props.state.stack.map((l, i) => ({ layer: i + 1, name: plain(l.name), shown: l.shown })),
+  ];
+  const lanesOf = (layer: number) => props.state.lanes.filter((l) => l.layer === layer);
+  const editLayer = (layer: number) => {
+    if (layerEdit()?.layer === layer) {
+      layerEdit.set(null);
+      return;
+    }
+    const stacked = props.state.stack[layer - 1];
+    const info = stacked ? props.infoOf(stacked.decoderId) : undefined;
+    if (!stacked || !info) return;
+    draft.set(null);
+    open.set(false);
+    layerEdit.set({ layer, draft: { channels: {}, options: { ...initialDraft(info, []).options, ...stacked.options } } });
+  };
+  const applyLayer = () => {
+    const edit = layerEdit();
+    const session = core.session();
+    if (!edit || !session) return;
+    act(session.updateStackedDecoder(id(), edit.layer - 1, edit.draft.options));
+    layerEdit.set(null);
+  };
+  const layerRow = (layer: () => StackedDecoder, i: () => number) => (
+    <LayerRow
+      core={core}
+      scope={scope()}
+      layer={layer()}
+      index={i()}
+      parent={plain(props.state.name)}
+      info={props.infoOf(layer().decoderId)}
+      locked={props.state.missingChannels}
+      draft={layerEdit()?.layer === i() + 1 ? layerEdit()!.draft : null}
+      onEdit={() => editLayer(i() + 1)}
+      onChange={(d) => layerEdit.set({ layer: i() + 1, draft: d })}
+      onCancel={() => layerEdit.set(null)}
+      onApply={applyLayer}
+      onRemove={() => {
+        layerEdit.set(null);
+        act(core.session()?.removeStackedDecoder(id(), i()));
+      }}
+    />
+  );
   // What the editor shows: the edit in progress, else what the decoder runs with. A decoder from a session file
   // arrives with its saved values, and with a channel missing its editor opens at once.
   const current = () => draft() ?? (props.info ? draftOf(props.info, props.state, core.traces()) : null);
@@ -99,6 +234,61 @@ function DecoderCard(props: { core: Core; state: DecoderState; info: DecoderInfo
       <View class="h-7 flex-row items-center gap-1">
         <Text class="flex-1 text-sm font-medium line-clamp-1">{plain(props.state.name)}</Text>
         <Badge testID={`${scope()}:state`} label={stateBadge(props.state).label} variant={stateBadge(props.state).variant} />
+        <Popover
+          open={rowsOpen()}
+          onOpenChange={({ open: o }) => rowsOpen.set(o)}
+          align="end"
+          trigger={
+            // A popover's trigger is a DropdownMenuTrigger in this app; this one looks like the card's icon buttons.
+            <DropdownMenuTrigger
+              variant="ghost"
+              size="icon-xs"
+              accessibilityLabel={t("decoder.rowsOf", { name: plain(props.state.name) })}
+              role="button"
+            >
+              <Icon name="list-filter" size="sm" />
+            </DropdownMenuTrigger>
+          }
+        >
+          <PopoverContent class="w-72 gap-3" testID={`${scope()}:rows`}>
+            <Text class="text-sm font-medium">{t("decoder.rowsOf", { name: plain(props.state.name) })}</Text>
+            <Each of={layers()} key={(l) => l.layer}>
+              {(l) => (
+                <View class="gap-1">
+                  <View class="h-7 flex-row items-center gap-2">
+                    <Switch
+                      size="sm"
+                      testID={`${scope()}:layer:${l().layer}`}
+                      accessibilityLabel={t("decoder.showLayer", { name: l().name })}
+                      checked={l().shown}
+                      onCheckedChange={({ checked }) =>
+                        act(core.session()?.setDecoderLayerShown(id(), l().layer, checked))
+                      }
+                    />
+                    <Text class="min-w-0 flex-1 text-sm font-medium line-clamp-1">{l().name}</Text>
+                  </View>
+                  <Each of={lanesOf(l().layer)} key={(lane) => lane.index}>
+                    {(lane) => (
+                      <View class="h-7 flex-row items-center gap-2 pl-6">
+                        <Checkbox
+                          testID={`${scope()}:lane:${lane().index}`}
+                          accessibilityLabel={t("decoder.showRow", { name: laneName(lane().title) })}
+                          checked={lane().shown}
+                          disabled={!l().shown}
+                          onCheckedChange={({ checked }) =>
+                            act(core.session()?.setDecoderLaneShown(id(), lane().index, checked))
+                          }
+                        />
+                        <Text class="min-w-0 flex-1 text-sm line-clamp-1">{laneName(lane().title)}</Text>
+                        <Text class="text-xs tabular-nums text-muted-foreground">{String(lane().count)}</Text>
+                      </View>
+                    )}
+                  </Each>
+                </View>
+              )}
+            </Each>
+          </PopoverContent>
+        </Popover>
         <IconButton
           icon="sliders-horizontal"
           label={t("decoder.settingsOf", { name: plain(props.state.name) })}
@@ -108,6 +298,9 @@ function DecoderCard(props: { core: Core; state: DecoderState; info: DecoderInfo
         />
         <IconButton icon="trash-2" label={t("decoder.remove", { name: plain(props.state.name) })} size="sm" onPress={remove} />
       </View>
+      <If when={bindings()}>
+        <Text class="text-xs text-muted-foreground" testID={`${scope()}:channels`}>{bindings()}</Text>
+      </If>
       <If when={props.state.running}>
         <Progress value={props.state.progress * 100} accessibilityLabel={t("decoder.decoding", { name: plain(props.state.name) })} />
       </If>
@@ -125,18 +318,7 @@ function DecoderCard(props: { core: Core; state: DecoderState; info: DecoderInfo
       <If when={props.state.stack.length > 0}>
         <View class="gap-0.5" testID={`${scope()}:stack`} accessibilityLabel={t("decoder.stackLayers", { name: plain(props.state.name) })}>
           <Each of={props.state.stack} key={(layer, i) => `${i}:${layer.decoderId}`}>
-            {(layer, i) => (
-              <View class="h-7 flex-row items-center gap-1 pl-2" testID={`${scope()}:stack:${i()}`}>
-                <Icon name="chevron-right" size="sm" class="text-muted-foreground" />
-                <Text class="flex-1 text-xs line-clamp-1">{plain(layer().name)}</Text>
-                <IconButton
-                  icon="x"
-                  label={t("decoder.removeLayer", { name: plain(layer().name), parent: plain(props.state.name) })}
-                  size="sm"
-                  onPress={() => act(core.session()?.removeStackedDecoder(id(), i()))}
-                />
-              </View>
-            )}
+            {(layer, i) => layerRow(layer, i)}
           </Each>
         </View>
       </If>
@@ -331,7 +513,7 @@ export function DecodersPanel(props: { core: Core }) {
             {(info) => <NewDecoder core={core} info={info()} infos={list() ?? []} onDone={() => drafting.set(null)} />}
           </If>
           <Each of={core.decoders()} key={(d) => d.instanceId}>
-            {(d) => <DecoderCard core={core} state={d()} info={infoOf(d().decoderId)} />}
+            {(d) => <DecoderCard core={core} state={d()} info={infoOf(d().decoderId)} infoOf={infoOf} />}
           </Each>
           <If when={core.decoders().length === 0 && !drafting()}>
             <Empty>

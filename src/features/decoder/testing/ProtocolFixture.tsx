@@ -70,6 +70,7 @@ const core = {
   decoders: () => decoders(),
   session: () => session,
   capture: () => undefined,
+  viewState: () => undefined,
   activeSessionId: () => undefined,
   sessions: () => [],
   device: () => null,

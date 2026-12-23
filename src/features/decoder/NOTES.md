@@ -69,7 +69,64 @@ keeps PXTOOL's order. Building the order needs:
   closes; PXStudio's pattern Select applies at once and has no dialog close).
 - The collect-mode → pattern flip (Single → `protocol`, Repeat/Loop → `random`) is not done; it belongs to the
   capture UI (DESIGN.md row "Demo pattern flips…").
+- `set_demo_pattern` with the pattern already set still rebuilds the channels and drops the samples
+  (`switch_demo_pattern` runs before the "pattern changed" check); PXTOOL does nothing then. The decoders and their
+  annotations stay, so the waveform shows annotations over no data until the next capture. Found by the FEAT-003
+  tests (they capture again when there is no data); not changed here.
 
+## Decoders panel
+PXTOOL's decode dock (`pv/dock/protocoldock.cpp`, `protocolitemlayer.cpp`) and its options dialog
+(`pv/dialogs/decoderoptionsdlg.cpp`, `pv/widgets/decodergroupbox.cpp`), against the Decoders panel
+(`DecodersPanel.tsx`) and the Protocol panel (`ProtocolPanel.tsx`).
+### Parity
+| PXTOOL function | Status | PXStudio | Note |
+|---|---|---|---|
+| Add decoder (+, keyword list, Both/C/Py filter) | redesigned (existing) | Command popover | no Python |
+| Remove all with confirmation | done (existing) | | |
+| Item gear / delete | redesigned (existing) | card settings and trash buttons | |
+| Item format combo | redesigned (existing) | Protocol panel's Number format, shown when it changes text | |
+| Item progress `NN%` green/red | redesigned (existing) | state badge and progress bar | |
+| `Out of Memory` on the item | done (new) | card error from `DecoderState.error` | the bridge reports `out_of_memory()`; the text is the bridge's English |
+| Item label = top-of-stack name | redesigned | card title = decoder label (`1:I²C`), layers listed under it | the stack reads bottom-up |
+| Channels only in the dialog | redesigned (new) | channel line on the card (`decoder:<id>:channels`) | the user asked to see the decoder's info |
+| Options dialog: root channels and options | redesigned (existing) | inline editor | |
+| Options of stacked layers (`DecoderGroupBox`) | done (new) | layer settings on the card, `Session.updateStackedDecoder` | |
+| Layer show/hide eye, per-row show/hide eyes (gshow) | redesigned (new) | Rows popover on the card: a Switch per layer, a Checkbox per row, applied at once | visibility is a view setting, not a decoder setting |
+| Decode range from cursors | done (existing) | | |
+| Translate parameter names | not done | | row 70 |
+| Waveform rows: shown gshow rows with annotations; hidden layer = "Unshown" row | done (new) | lanes from `DecoderState.lanes` | hidden layer lane is empty, no text |
+| Protocol table, decoder chooser, lshow rows (`ProtocolList`) | redesigned (existing) | Protocol panel decoder Select and row filter | |
+| Table click → show region | done (existing) | | no mark index |
+| Nav: jump to the row at the view's left edge | done (new) | Protocol panel Locate button (`protocol:locate`) | the view does not move |
+| Search prev/next with count; export | done (existing) | | |
+| Map zoom (fixed / fit) | not done | | row 76 |
+### Redesigns and why
+- Channel line: PXTOOL shows a decoder's channels only inside its options dialog. The card lists them under its
+  title (`SDA → 0 · SDA`, in the decoder's channel order), so what a decoder reads is visible without opening
+  anything; the user asked for the decoder's information in the panel.
+- Rows popover instead of eye buttons in the options dialog: showing a row is a view setting that applies at once,
+  so it does not belong in a dialog with Apply. A `list-filter` button on the card opens a popover with a section
+  per layer (a Switch for the layer, a Checkbox per waveform row with its annotation count). A hidden layer's rows
+  are disabled, as PXTOOL draws a hidden layer as one row whatever its rows' flags are. There is no `eye` icon in
+  `src/ui/icons.ts` (owned by the other workflow), and a switch and checkboxes say on/off more plainly than eyes.
+  Its trigger is a `DropdownMenuTrigger` drawn like the card's icon buttons, as every popover trigger in the app is.
+- Stacked layer settings: PXTOOL stacks one `DecoderGroupBox` per layer in the dialog. Each layer row on the card
+  has its own settings button that opens the same inline editor as the decoder's, under that row, with Cancel and
+  Apply. One editor is open per card: opening a layer's closes the decoder's and the other way round; while a
+  required channel is missing the decoder's editor stays open and the layer buttons are off.
+- Locate: PXTOOL's nav button scrolls the protocol table to the row at the view's left edge. Locate selects the
+  first annotation that starts at or after the left edge (in the list's order: time for All rows, the row's own
+  order for one row) and scrolls the table to it; it does not move the waveform (`DataTable.select` does not call
+  `onSelectionChange`, so the row's show-region does not run).
+### Motion inventory
+| What moves | Motion |
+|---|---|
+| Rows popover opens and closes | nsh-shadcn's popup transition; NSH skips it with reduced motion |
+| Switch and Checkbox toggles | the controls' own state transitions |
+| Lanes appearing and disappearing on the waveform | none: the lanes relayout at once |
+| Layer settings editor appears and leaves | in place, no height animation |
+| Locate | the table scrolls at once and the selection fills without animation |
+| Channel line text | replaced without animation |
 ## Requests for the orchestrator
 
 - `src/shell/RemoveDecoders.test.tsx` moved to `src/features/decoder/RemoveDecoders.test.tsx` and rewritten for

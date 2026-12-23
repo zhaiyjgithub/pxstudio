@@ -200,6 +200,29 @@ export function ProtocolPanel(props: { core: Core }) {
     const pad = Math.max((a.end - a.start) * 0.25, 4);
     act(core.session()?.showRegion(Math.max(0, a.start - pad), a.end + pad));
   };
+  // PXTOOL's nav: select the first annotation at or after the view's left edge, without moving the view
+  // (`select` does not call `onSelectionChange`, so `show` does not run).
+  const locate = async () => {
+    const d = decoder();
+    const session = core.session();
+    const view = core.viewState();
+    if (!d || !session || !view) return;
+    const left = Math.floor(view.offsetSamples);
+    const index =
+      left <= 0
+        ? 0
+        : (
+            await session.annotations({
+              instanceId: d.instanceId,
+              row: row() === ALL ? null : Number(row()),
+              start: 0,
+              end: left - 1,
+              limit: 1,
+              order: row() === ALL ? "time" : "row",
+            })
+          ).total;
+    table?.select({ row: Math.min(index, count() - 1) });
+  };
   const show = (index: number) => {
     const p = page();
     const a = p.items[index - p.start];
@@ -298,6 +321,14 @@ export function ProtocolPanel(props: { core: Core }) {
                   onPress={() => step(1)}
                 />
               </View>
+              <IconButton
+                icon="locate-fixed"
+                label={t("protocol.locate")}
+                testID="protocol:locate"
+                size="sm"
+                disabled={count() === 0 || d().running || !core.viewState()}
+                onPress={() => act(locate())}
+              />
               <Text class="flex-1 text-right text-xs tabular-nums text-muted-foreground" testID="protocol:count">
                 {d().running ? t("protocol.countDecoding", { count: count() }) : t("protocol.count", { count: count() })}
               </Text>

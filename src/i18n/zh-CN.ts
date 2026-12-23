@@ -743,4 +743,10 @@ export const zhCN: Record<keyof typeof en, string> = {
   "protocol.searchNone": "没有匹配",
   "protocol.searchPosition": "%{current} / %{count}",
   "protocol.searchPositionMore": "%{current} / %{count}+",
+  // 解码器面板对齐：通道行、波形行、叠加层设置、定位
+  "decoder.binding": "%{channel} → %{index} · %{trace}",
+  "decoder.rowsOf": "%{name} 的波形行",
+  "decoder.showLayer": "显示 %{name}",
+  "decoder.showRow": "显示行 %{name}",
+  "protocol.locate": "在列表中定位到视图位置",
 };
