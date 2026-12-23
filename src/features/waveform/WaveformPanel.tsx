@@ -10,7 +10,7 @@ import { timeOriginOf } from "../measure/state";
 import { searchHit } from "../search/state";
 import { defaultLaneSizes, layoutLanes } from "../../waveform/lanes";
 import { channelHeights, rowHeights } from "../../waveform/rows";
-import { TraceHeaders } from "../../waveform/TraceHeaders";
+import { headerColumnWidth, TraceHeaders } from "../../waveform/TraceHeaders";
 import { type WaveContextMenu, Waveform } from "../../waveform/Waveform";
 import { WaveScrollBar, wavePalette } from "../../ui";
 import { EdgeNav, type EdgeNavPointer } from "./EdgeNav";
@@ -108,7 +108,7 @@ export function WaveformPanel(props: { core: Core }) {
               </View>
             </View>
             <View class="flex-row">
-              <View class="w-40 shrink-0" />
+              <View class="shrink-0" style={{ width: headerColumnWidth(core, lanes()) }} />
               <If when={hBar()}>
                 {(b) => (
                   <WaveScrollBar

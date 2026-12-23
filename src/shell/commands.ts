@@ -147,6 +147,8 @@ export function createCommands(core: Core, shell: ShellActions): Record<string, 
   };
   // The oscilloscope's zoom steps the time per division and fit shows its ten divisions.
   const dso = () => core.sampleConfig()?.workMode === "dso";
+  // An instant (single) capture is running: the Instant command stops it.
+  const instantRunning = () => core.running() && core.capture()?.instant === true;
   const defs: Def[] = [
     { id: "file.open", shortcut: "mod+o", icon: "folder-open", enabled: files.canOpen, run: files.showOpen },
     { id: "file.save", shortcut: "mod+s", icon: "save", enabled: files.canWrite, run: files.showSave },
@@ -251,11 +253,24 @@ export function createCommands(core: Core, shell: ShellActions): Record<string, 
       },
     },
     {
+      // PXTOOL's Instant button: Single in oscilloscope mode, none in analog mode; it stops its own capture
+      // and waits while a normal one runs (samplingbar.cpp `retranslateUi`, `update_view_status`).
       id: "capture.instant",
+      get label() {
+        if (instantRunning()) return t("command.capture.instantStop");
+        return dso() ? t("command.capture.single") : t("command.capture.instant");
+      },
+      get icon(): IconName {
+        return instantRunning() ? "square" : "step-forward";
+      },
       shortcut: "i",
       extraShortcuts: ["mod+shift+r"],
-      enabled: () => ready() && !core.running(),
+      enabled: () => ready() && core.sampleConfig()?.workMode !== "analog" && (!core.running() || instantRunning()),
       run: () => {
+        if (core.running()) {
+          if (instantRunning()) core.toggleCapture();
+          return;
+        }
         files.captureStarted();
         act(core.session()?.start(true));
       },

@@ -47,6 +47,8 @@ import {
   EmptyTitle,
   Icon,
   IconButton,
+  IconToggle,
+  type IconToggleTone,
   type IconName,
   icons,
   Input,
@@ -253,6 +255,26 @@ function Buttons() {
           )}
         </Each>
       </Section>
+      <Section title="Button: busy, with a hint">
+        <Row label="busy">
+          <Button label="Starting…" icon="play" busy hint="Start Capture" shortcut="S" />
+          <Button label="Stopping…" variant="destructive" icon="square" busy disabled />
+          <Button label="Instant" variant="secondary" icon="step-forward" hint="Instant Capture" />
+        </Row>
+      </Section>
+      <Section title="IconToggle: tones × sizes">
+        <Each of={["accent", "primary"] as IconToggleTone[]}>
+          {(tone) => (
+            <Row label={tone()}>
+              <Each of={sizes}>
+                {(s) => <GalleryToggle tone={tone()} size={s()} />}
+              </Each>
+              <IconToggle icon="arrow-up" label={`Rising ${tone()} disabled`} tone={tone()} pressed={false} disabled />
+              <IconToggle icon="arrow-up" label={`Rising ${tone()} on, disabled`} tone={tone()} pressed disabled />
+            </Row>
+          )}
+        </Each>
+      </Section>
       <Section title="ButtonGroup">
         <Row label="Joined">
           <ButtonGroup accessibilityLabel="Zoom">
@@ -267,6 +289,20 @@ function Buttons() {
         </Row>
       </Section>
     </View>
+  );
+}
+
+function GalleryToggle(props: { tone: IconToggleTone; size: ControlSize }) {
+  const on = signal(props.tone === "primary");
+  return (
+    <IconToggle
+      icon={on() ? "eye" : "eye-off"}
+      label={`Show ${props.tone} ${props.size}`}
+      tone={props.tone}
+      size={props.size}
+      pressed={on()}
+      onPressedChange={(p) => on.set(p)}
+    />
   );
 }
 

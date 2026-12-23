@@ -5,8 +5,11 @@
 import {
   Activity,
   ArrowDown,
+  ArrowDownToLine,
   ArrowRightLeft,
   ArrowUp,
+  ArrowUpDown,
+  ArrowUpToLine,
   AudioWaveform,
   Binary,
   Check,
@@ -26,6 +29,8 @@ import {
   Ellipsis,
   EllipsisVertical,
   Expand,
+  Eye,
+  EyeOff,
   FileDown,
   FileUp,
   FlagTriangleRight,
@@ -84,8 +89,14 @@ import {
 export const icons = {
   activity: Activity,
   "arrow-down": ArrowDown,
+  /** A low level (trigger). */
+  "arrow-down-to-line": ArrowDownToLine,
   "arrow-right-left": ArrowRightLeft,
   "arrow-up": ArrowUp,
+  /** Either edge (trigger). */
+  "arrow-up-down": ArrowUpDown,
+  /** A high level (trigger). */
+  "arrow-up-to-line": ArrowUpToLine,
   "audio-waveform": AudioWaveform,
   binary: Binary,
   check: Check,
@@ -106,6 +117,9 @@ export const icons = {
   ellipsis: Ellipsis,
   "ellipsis-vertical": EllipsisVertical,
   expand: Expand,
+  /** The header trigger settings shown, and hidden. */
+  eye: Eye,
+  "eye-off": EyeOff,
   "file-down": FileDown,
   "file-up": FileUp,
   /** The trigger. */

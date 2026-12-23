@@ -126,7 +126,16 @@ export {
 } from "nsh-shadcn";
 
 // nsh-shadcn at the desktop density, with the app's icons.
-export { Button, IconButton, type ButtonProps, type ButtonVariant, type IconButtonProps } from "./Button";
+export {
+  Button,
+  IconButton,
+  IconToggle,
+  type ButtonProps,
+  type ButtonVariant,
+  type IconButtonProps,
+  type IconToggleProps,
+  type IconToggleTone,
+} from "./Button";
 export { ColorPicker, parseHex, tracePalette, type ColorPickerProps } from "./ColorPicker";
 export { Input, type InputProps } from "./Input";
 export { WaveScrollBar, type WaveScrollBarProps } from "./WaveScrollBar";

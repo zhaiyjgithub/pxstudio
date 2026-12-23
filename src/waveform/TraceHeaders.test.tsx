@@ -6,6 +6,8 @@ import { App, type DecoderState, type TraceInfo } from "pxstudio-core";
 import { parseHex } from "../ui";
 import { defaultLaneSizes, layoutLanes } from "./lanes";
 import { channelHeights, parseChoices } from "./rows";
+import { headerWidths, parseVisible } from "./headers";
+import { channelList, decoderChannels } from "./TraceHeaders";
 
 const trace = (index: number, extra: Partial<TraceInfo> = {}): TraceInfo => ({
   index,
@@ -71,6 +73,9 @@ test("stored heights and hex colors are parsed strictly", () => {
   expect(parseHex("0090ff")).toBe("#0090ff");
   expect(parseHex("#0090ff80")).toBe("#0090ff");
   expect(parseHex("#09f")).toBeNull();
+  expect(parseVisible(null)).toBe(true);
+  expect(parseVisible("false")).toBe(false);
+  expect(parseVisible("true")).toBe(true);
 });
 
 const shell = () => open("../../App.tsx", { platform: "macos", width: 1280, height: 800 });
@@ -129,4 +134,121 @@ test("headers line up with the lanes; rename, color and height reach the session
     await app.rightClick(`id:trace-header:${a.index}`);
     await app.chooseMenuItem("Reset All Heights");
   }
+  // The first start of a freshly built core takes up to a minute.
+}, 180000);
+test("PXTOOL's decoder channel list: runs of indexes and commas, in the decoder's channel order", () => {
+  expect(channelList([1, 0])).toBe("0,1");
+  expect(channelList([0, 1])).toBe("1-0");
+  expect(channelList([0, 1, 2, 3])).toBe("3-0");
+  expect(channelList([5])).toBe("5");
+  expect(channelList([])).toBe("");
+  const d = { channels: { scl: 1, sda: 0 } };
+  expect(decoderChannels(d, { channels: [{ id: "scl" }, { id: "sda" }, { id: "x" }] as never })).toEqual([1, 0]);
+  expect(decoderChannels(d)).toEqual([1, 0]);
 });
+/** The simple trigger with no condition, as the tests found it. */
+const clearTrigger = async (session: Awaited<ReturnType<typeof App.session>>) => {
+  const state = (await session.trigger())();
+  const n = state.capabilities.channels;
+  await session.setLogicTrigger({ ...state.logic, enabled: false, mode: "simple", simple: "X".repeat(n) });
+};
+test("a header trigger toggle sets the channel's condition as PXTOOL does, and the Trigger panel shows the same", async () => {
+  const app = await shell();
+  await app.waitFor("id:status-bar", { timeout: 150000 });
+  const session = await App.session();
+  const trigger = await session.trigger();
+  await app.waitUntil(() => trigger().capabilities.logic && app.count("id:trace-header:2:trigger") === 1, { timeout: 10000 });
+  await clearTrigger(session);
+  const toggle = (c: string) => `id:trace-header:2:trigger:${c}`;
+  const pressed = (c: string) => app.accessibility(toggle(c))?.pressed;
+  try {
+    // Five toggles in PXTOOL's order, none set.
+    expect(["R", "1", "F", "0", "C"].map((c) => app.count(toggle(c)))).toEqual([1, 1, 1, 1, 1]);
+    expect(pressed("R")).toBe("false");
+    // A press sets the condition (and turns the trigger on); another condition replaces it.
+    await app.press(toggle("R"));
+    await app.waitUntil(() => trigger().logic.simple[2] === "R", { timeout: 5000 });
+    expect(trigger().logic.enabled).toBe(true);
+    await app.waitUntil(() => pressed("R") === "true", { timeout: 5000 });
+    await app.press(toggle("0"));
+    await app.waitUntil(() => trigger().logic.simple[2] === "0", { timeout: 5000 });
+    await app.waitUntil(() => pressed("0") === "true" && pressed("R") === "false", { timeout: 5000 });
+    // The Trigger panel lists it, and a change there shows in the header.
+    await app.press("role:tab[Trigger]");
+    await app.waitFor("id:trigger:panel");
+    await app.waitFor("1 set");
+    await app.press("label:Trigger condition of channel 2");
+    await app.press("role:option[Either edge]");
+    await app.waitUntil(() => pressed("C") === "true" && pressed("0") === "false", { timeout: 5000 });
+    // A press on the set condition clears it (PXTOOL's NONTRIG).
+    await app.press(toggle("C"));
+    await app.waitUntil(() => trigger().logic.simple[2] === "X", { timeout: 5000 });
+    await app.waitFor("None: captures start at once");
+    expect(pressed("C")).toBe("false");
+  } finally {
+    await clearTrigger(session);
+  }
+}, 180000);
+test("the toolbar's eye collapses the headers to their badges and is remembered", async () => {
+  const app = await shell();
+  await app.waitFor("id:status-bar", { timeout: 150000 });
+  await app.waitUntil(() => app.count("id:trace-header:0:trigger") === 1, { timeout: 10000 });
+  const eye = "id:capture:triggers-visible";
+  expect(app.accessibility(eye)?.pressed).toBe("true");
+  expect(app.layout("id:trace-headers")!.width).toBe(headerWidths.triggers);
+  try {
+    await app.press(eye);
+    await app.waitUntil(() => app.count("id:trace-header:0:trigger") === 0, { timeout: 5000 });
+    expect(app.accessibility(eye)?.pressed).toBe("false");
+    expect(app.layout("id:trace-headers")!.width).toBe(headerWidths.collapsed);
+    // Only the badge stays: no color, no name.
+    expect(app.count("id:trace-header:0:badge")).toBe(1);
+    expect(app.count("label:Color of D0")).toBe(0);
+    expect(app.storage()["waveform.triggersVisible"]).toBe("false");
+    // The waveform's horizontal scroll bar lines up with the narrower column.
+    const scroll = app.layout("id:wave-scroll");
+    if (scroll) expect(Math.abs(scroll.x - app.layout("id:waveform")!.x)).toBeLessThan(1.5);
+    await app.press(eye);
+    await app.waitUntil(() => app.count("id:trace-header:0:trigger") === 1, { timeout: 5000 });
+    expect(app.layout("id:trace-headers")!.width).toBe(headerWidths.triggers);
+    expect(app.storage()["waveform.triggersVisible"]).toBe("true");
+  } finally {
+    if (app.accessibility(eye)?.pressed === "false") await app.press(eye);
+  }
+  // A start with the setting stored off starts collapsed.
+  const again = await open("../../App.tsx", { platform: "macos", width: 1280, height: 800, storage: { "waveform.triggersVisible": "false" } });
+  await again.waitFor("id:status-bar", { timeout: 150000 });
+  await again.waitUntil(() => again.layout("id:trace-headers")?.width === headerWidths.collapsed, { timeout: 10000 });
+  expect(again.accessibility(eye)?.pressed).toBe("false");
+}, 240000);
+test("a decoder's header shows its name, its channels as PXTOOL lists them and a D badge", async () => {
+  const app = await shell();
+  await app.waitFor("id:status-bar", { timeout: 150000 });
+  const session = await App.session();
+  const decoders = await session.decoders();
+  // The decoder binds its channels to a capture's: capture the demo's protocol pattern first.
+  const config = await session.sampleConfig();
+  const pattern = config().pattern ?? "";
+  await session.setDemoPattern("protocol");
+  await session.start();
+  await session.waitForCapture();
+  const id = await session.addDecoder({ id: "i2c_c", channels: { sda: 0, scl: 1 } });
+  try {
+    const header = `id:trace-header:decoder:${id}`;
+    await app.waitFor(header, { timeout: 10000 });
+    const d = decoders().find((x) => x.instanceId === id)!;
+    expect(app.accessibility(header)?.label).toBe(`Trace header ${d.name}`);
+    // I²C's channels are SCL then SDA: [1, 0] reads "0,1", as in PXTOOL's demo.
+    await app.waitUntil(() => app.texts().includes("0,1"), { timeout: 10000 });
+    expect(app.count(`${header}:badge`)).toBe(1);
+    expect(app.texts()).toContain("D");
+    // Collapsed, the D badge stays.
+    await app.press("id:capture:triggers-visible");
+    await app.waitUntil(() => !app.texts().includes("0,1"), { timeout: 5000 });
+    expect(app.count(`${header}:badge`)).toBe(1);
+    await app.press("id:capture:triggers-visible");
+  } finally {
+    await session.removeDecoder(id);
+    if (pattern) await session.setDemoPattern(pattern);
+  }
+}, 180000);

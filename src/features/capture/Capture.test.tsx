@@ -3,6 +3,7 @@
 // what they change.
 import { expect, open, test } from "nsh/test";
 import { App } from "pxstudio-core";
+import { zhCN } from "../../i18n/zh-CN";
 import { formatDepth } from "./options";
 const shell = () => open("../../../App.tsx", { platform: "macos", width: 1280, height: 800 });
 // The test's own copy of a core signal follows the core's events; a sample
@@ -74,7 +75,9 @@ test("the work mode switches and the controls lock while capturing", async () =>
   await app.waitFor("label:Stop Capture", { timeout: 10000 });
   // The time per division changes while the scope runs; the rest locks.
   expect(app.accessibility("label:Time per division")?.disabled).toBe(false);
-  expect(app.accessibility("label:Capture mode")?.disabled).toBe(true);
+  expect(app.accessibility("label:Sample depth")?.disabled).toBe(true);
+  // How captures repeat is a logic mode choice (PXTOOL hides MODE in DSO).
+  expect(app.count("label:Capture mode")).toBe(0);
   await app.press("label:Stop Capture");
   await app.waitUntil(() => app.accessibility("label:Start Capture")?.disabled === false, { timeout: 20000 });
   await session.setWorkMode("logic");
@@ -189,4 +192,113 @@ test("the option controls lock while capturing", async () => {
   await app.waitUntil(() => app.accessibility("label:Start Capture")?.disabled === false, { timeout: 20000 });
   await session.setWorkMode("logic");
   await app.waitUntil(() => config().workMode === "logic", { timeout: 10000 });
+}, 180000);
+test("each sampling Select has its caption on its left, PXTOOL's DEVICE, SAMPLE RATE, BUFFER and MODE", async () => {
+  const app = await shell();
+  await ready(app);
+  for (const [caption, control] of [
+    ["device", "id:capture:device"],
+    ["workMode", "label:Work mode"],
+    ["sampleRate", "label:Sample rate"],
+    ["buffer", "label:Sample depth"],
+    ["mode", "label:Capture mode"],
+  ]) {
+    const c = app.layout(`id:capture:caption:${caption}`);
+    const s = app.layout(control);
+    expect(c).not.toBeNull();
+    expect(c!.x + c!.width).toBeLessThanOrEqual(s!.x);
+    // On the same line: the caption's middle is inside the Select's height.
+    expect(Math.abs(c!.y + c!.height / 2 - (s!.y + s!.height / 2))).toBeLessThan(4);
+  }
+  // The eye is the toolbar's first control.
+  const eye = app.layout("id:capture:triggers-visible")!;
+  expect(eye.x).toBeLessThan(app.layout("id:capture:caption:device")!.x);
+  // Upper case in English, as PXTOOL's toolbar labels.
+  for (const text of ["DEVICE", "SAMPLE RATE", "BUFFER", "MODE"]) expect(app.texts()).toContain(text);
+  // PXTOOL's Chinese captions.
+  expect([zhCN["capture.caption.device"], zhCN["capture.caption.sampleRate"], zhCN["capture.caption.buffer"], zhCN["capture.caption.mode"]]).toEqual([
+    "设备",
+    "采样率",
+    "缓存",
+    "模式",
+  ]);
+  // The device Select names the open device; File and View still fit beside the run buttons.
+  await app.waitFor("Demo Device");
+  expect(app.count("label:Open…")).toBe(1);
+  expect(app.count("label:Zoom In")).toBe(1);
+}, 180000);
+test("Instant starts an instant capture; it reads Single in DSO and stops its own capture", async () => {
+  const app = await shell();
+  const { session, config } = await ready(app);
+  const status = await session.capture();
+  await app.waitUntil(() => app.accessibility("label:Instant Capture")?.disabled === false, { timeout: 10000 });
+  expect(app.texts()).toContain("Instant");
+  // A logic capture of the demo ends before its status can be seen running: a new depth shows it ran
+  // (on a generated pattern; the protocol pattern has a fixed length).
+  const depth = config().sampleLimit;
+  const pattern = config().pattern;
+  const generated = config().patterns.find((p) => p !== "protocol")!;
+  await session.setDemoPattern(generated);
+  const other = config().sampleDepths.find((d) => d !== depth)!;
+  await session.setSampleLimit(other);
+  await app.waitUntil(() => app.accessibility("label:Instant Capture")?.disabled === false, { timeout: 10000 });
+  await app.press("label:Instant Capture");
+  await app.waitUntil(() => status().samples === other && status().state === "stopped", { timeout: 30000 });
+  await session.setSampleLimit(depth);
+  if (pattern) await session.setDemoPattern(pattern);
+  try {
+    await session.setWorkMode("dso");
+    await app.waitUntil(() => config().workMode === "dso", { timeout: 10000 });
+    await app.waitFor("label:Single Capture", { timeout: 10000 });
+    expect(app.texts()).toContain("Single");
+    // A single capture of the scope: data comes, the scope does not keep running.
+    // (The demo's ends too fast to see it running; ButtonsFixture covers the running looks.)
+    expect(status().haveData).toBe(false);
+    await app.press("label:Single Capture");
+    await app.waitUntil(() => status().haveData && status().state === "stopped", { timeout: 30000 });
+    await app.waitFor("label:Single Capture", { timeout: 20000 });
+    expect(app.accessibility("id:capture:start")?.disabled).toBe(false);
+    // PXTOOL has no Instant in analog mode.
+    if (config().workModes.includes("analog")) {
+      await session.setWorkMode("analog");
+      await app.waitUntil(() => config().workMode === "analog", { timeout: 10000 });
+      await app.waitUntil(() => app.count("id:capture:instant") === 0, { timeout: 5000 });
+    }
+  } finally {
+    await session.setWorkMode("logic");
+    await app.waitUntil(() => config().workMode === "logic", { timeout: 10000 });
+  }
+  await app.waitFor("label:Instant Capture", { timeout: 5000 });
+}, 240000);
+test("the run buttons show the capture state: primary Start, destructive Stop, secondary Instant", async () => {
+  const app = await shell();
+  const { session, config } = await ready(app);
+  const status = await session.capture();
+  const bg = (id: string) => app.viewStyle(`id:capture:${id}`)?.backgroundColor;
+  await app.waitUntil(() => app.accessibility("label:Start Capture")?.disabled === false, { timeout: 10000 });
+  const idle = bg("start");
+  expect(idle).toBeDefined();
+  expect(bg("instant")).toBeDefined();
+  expect(bg("instant")).not.toBe(idle);
+  expect(app.accessibility("id:capture:start")?.busy).toBe(false);
+  try {
+    // The oscilloscope demo captures until it is stopped.
+    await session.setWorkMode("dso");
+    await app.waitUntil(() => config().workMode === "dso", { timeout: 10000 });
+    await app.press("label:Start Capture");
+    await app.waitUntil(() => status().state === "recording", { timeout: 20000 });
+    await app.waitFor("label:Stop Capture");
+    expect(app.texts()).toContain("Stop");
+    expect(bg("start")).not.toBe(idle);
+    expect(app.accessibility("id:capture:start")?.busy).toBe(false);
+    // A normal capture runs: Instant waits.
+    expect(app.accessibility("id:capture:instant")?.disabled).toBe(true);
+    await app.press("label:Stop Capture");
+    await app.waitUntil(() => app.accessibility("label:Start Capture")?.disabled === false, { timeout: 20000 });
+    expect(bg("start")).toBe(idle);
+    expect(app.accessibility("id:capture:start")?.busy).toBe(false);
+  } finally {
+    await session.setWorkMode("logic");
+    await app.waitUntil(() => config().workMode === "logic", { timeout: 10000 });
+  }
 }, 180000);

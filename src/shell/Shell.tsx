@@ -19,6 +19,7 @@ import {
 } from "../ui";
 import { t } from "../i18n";
 import { loadLanguage } from "../i18n/language";
+import { CaptureButtons } from "../features/capture/CaptureButtons";
 import { CaptureControls } from "../features/capture/CaptureControls";
 import { QuitGuard } from "../features/capture/QuitGuard";
 import { FilesHost } from "../features/files/FilesHost";
@@ -146,8 +147,13 @@ function ShellBody(props: { core: Core; prefs: Prefs }) {
         label={t("toolbar.capture")}
         class="h-10 shrink-0 border-b border-border px-2"
         groups={[
-          { id: "capture", label: t("toolbar.capture"), priority: 3, actions: [toolbarAction(commands["capture.toggle"])] },
+          // The eye and the sampling settings first, then the buttons that run with them (NOTES.md in features/capture).
           { id: "sampling", label: t("toolbar.sampling"), content: () => <CaptureControls core={core} /> },
+          {
+            id: "capture",
+            label: t("toolbar.capture"),
+            content: () => <CaptureButtons core={core} toggle={commands["capture.toggle"]} instant={commands["capture.instant"]} />,
+          },
           {
             // PXTOOL's FileBar; the first group to collapse into More.
             id: "file",
