@@ -145,6 +145,7 @@ pub mod ffi {
         received_bytes: u64,
         /// 0 none, 1 waiting, 2 triggered, 3 auto (DSO).
         trigger_phase: i32,
+        captures: u64,
     }
 
     #[derive(Debug, Clone)]

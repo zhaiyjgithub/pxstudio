@@ -223,6 +223,13 @@ export function ProtocolPanel(props: { core: Core }) {
           ).total;
     table?.select({ row: Math.min(index, count() - 1) });
   };
+  // Loads the page around the rows in view when the one held is for another list or misses them. The table
+  // reports them from inside its own reactive run; a signal read there, with the window closed right after,
+  // leaves a JS object alive when the engine is freed (nsh 0.10 aborts in JS_FreeRuntime), so this runs after.
+  const follow = (range: { start: number; end: number }) => {
+    const p = page();
+    if (p.key !== key() || range.start < p.start || range.end > p.start + p.items.length) void load();
+  };
   const show = (index: number) => {
     const p = page();
     const a = p.items[index - p.start];
@@ -348,8 +355,7 @@ export function ProtocolPanel(props: { core: Core }) {
                 onVisibleRowsChange={({ range }) => {
                   visible.start = range.start;
                   visible.end = range.end;
-                  const p = page();
-                  if (p.key !== key() || range.start < p.start || range.end > p.start + p.items.length) void load();
+                  queueMicrotask(() => follow(range));
                 }}
                 onSelectionChange={({ selection }) => {
                   if (selection?.row != null) show(selection.row);

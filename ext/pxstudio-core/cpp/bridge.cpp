@@ -333,6 +333,8 @@ struct Slot
     std::unique_ptr<pv::api::SessionService> service;
     // The bridge-side trigger copy while the session is in the background.
     std::shared_ptr<TriggerSlotState> trigger;
+    // Captures started in this session (DSV_MSG_START_COLLECT_WORK_PREV).
+    uint64_t captures = 0;
 };
 
 Slot *find_slot(int id)
@@ -364,6 +366,7 @@ void slot_message(int id, int msg)
     DeviceAgent *dev = session->get_device();
     switch (msg) {
     case DSV_MSG_START_COLLECT_WORK_PREV:
+        slot->captures++;
         if (live)
             g_core->received_bytes = 0;
         vs->capture_init();
@@ -1101,6 +1104,7 @@ CaptureRaw capture_status()
     r.samples = n > 0 ? static_cast<uint64_t>(n) : 0;
     r.sample_rate = s->cur_snap_samplerate();
     r.received_bytes = core().received_bytes.load();
+    r.captures = core().active->captures;
     // Where the trigger is (PXTOOL's "Waiting for Trigger!", "Trig'd",
     // "Auto"): only while a triggered capture runs.
     r.trigger_phase = 0;
@@ -1358,6 +1362,10 @@ void set_demo_pattern(rust::Str pattern)
         fail(ErrorCode::ConfigNotSupported, "only the demo device has patterns");
     const std::string before = dev->get_demo_operation_mode();
     const std::string name(pattern);
+    // PXTOOL's DSV_MSG_DEMO_OPERATION_MODE_CHNAGED does nothing for the
+    // pattern it has: the channels, the data and the decoders stay.
+    if (name == before)
+        return;
     switch_demo_pattern(name);
     // PXTOOL: only a pattern that differs from the last one swaps the
     // decoders; a protocol pattern collects once and brings its decoders.

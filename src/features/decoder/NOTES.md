@@ -34,7 +34,7 @@ TS APIs did not change: the decoders appear in `decoders()`.
 | `load_demo_decoder_config`: `demo/logic/<pattern>.demo` `decoders` → `StoreSession::load_decoders` | done | `load_demo_decoders()` → `load_decoder_array` (`bridge.cpp`) | `<resources>/demo/logic` |
 | Device changed (startup, device selection, new demo tab): demo, logic, not random | done | `slot_message` on `DSV_MSG_CURRENT_DEVICE_CHANGED` | core `set_device` clears decoders first |
 | Mode changed: decoders go in every mode; back in logic the demo's load | done | `set_work_mode` | |
-| Pattern changed (only when different): decoders go; not random: Single, load | done | `set_demo_pattern` (Device panel) | |
+| Pattern changed (only when different): decoders go; not random: Single, load | done | `set_demo_pattern` (Device panel) | the pattern it has: nothing runs (channels, data and decoders stay) |
 | END_DEVICE_OPTIONS auto `start_capture(false)` | not done | – | open point: no dialog close in PXStudio |
 | Collect mode flips the demo pattern (Single → protocol, Repeat/Loop → random) | not done | – | capture UI (p6-header-toolbar); `set_demo_pattern` already loads once wired |
 | Default on the demo | done (unchanged) | `default_config` removes decoders | |
@@ -69,10 +69,6 @@ keeps PXTOOL's order. Building the order needs:
   closes; PXStudio's pattern Select applies at once and has no dialog close).
 - The collect-mode → pattern flip (Single → `protocol`, Repeat/Loop → `random`) is not done; it belongs to the
   capture UI (DESIGN.md row "Demo pattern flips…").
-- `set_demo_pattern` with the pattern already set still rebuilds the channels and drops the samples
-  (`switch_demo_pattern` runs before the "pattern changed" check); PXTOOL does nothing then. The decoders and their
-  annotations stay, so the waveform shows annotations over no data until the next capture. Found by the FEAT-003
-  tests (they capture again when there is no data); not changed here.
 
 ## Decoders panel
 PXTOOL's decode dock (`pv/dock/protocoldock.cpp`, `protocolitemlayer.cpp`) and its options dialog
@@ -136,21 +132,18 @@ PXTOOL's decode dock (`pv/dock/protocoldock.cpp`, `protocolitemlayer.cpp`) and i
   and to the `DecoderState` stand-in of `src/waveform/TraceHeaders.test.tsx`.
 - Tests elsewhere that assumed the demo starts without decoders may need the same fix as the Rust tests
   (remove the demo's decoders first); a failing one in a file this workflow does not own is listed here.
-- Integration run (`nsh test`, all files): every test passes except `src/shell/Shell.test.tsx` (not owned here).
-  Its runner aborts with `Assertion failed: (list_empty(&rt->gc_obj_list)), function JS_FreeRuntime, file
-  quickjs.c` and reports 0 tests; with `--filter` only its first test, "the shell shows the title bar, toolbar,
-  waveform and status bar", does it. That test ends right after `waitFor("id:waveform")`, a few milliseconds
-  after "Demo Device" shows, while the core is still starting ("Starting", "0 channels") and is now also loading
-  the demo's four decoders. The engine is freed with objects still alive. Checked on a copy of 7c0ac95 (this
-  branch's base): with base TSX and this branch's core the abort happens; with the decoder load turned off it
-  does not, and a test that waits 5 ms or more after the waveform shows, or until the decoder lanes show, passes.
-  So the leak is in the engine teardown while startup state arrives, which the decoder load makes reachable.
-  Request for the owner of `src/shell`: let that test wait for the started core before it ends, as the next test
-  does (`await app.waitUntil(() => app.texts().some((t) => /^[1-9]\d* channels$/.test(t)), { timeout: 150000 })`
-  after `waitFor("id:waveform")`).
-- `src/features/waveform/EdgeNav.test.tsx` failed once in two full runs (it passes alone): after the second
-  capture the waveform still showed the old "Search hit at sample …". `src/features/search/state.ts` ends the
-  marker only when a reader sees `core.running()` true; under the full run's load the app can read the capture
-  only after it stopped, so no new capture is counted. The demo's decoders add decode events in that window.
-  Not changed here (the search state is outside this workflow); a capture counter in `CaptureStatus` would let
-  the scope follow captures without seeing the running state.
+- Integration run (`nsh test`, all files), iteration 1: `src/shell/Shell.test.tsx` aborted with `Assertion failed:
+  (list_empty(&rt->gc_obj_list)), function JS_FreeRuntime, file quickjs.c` and reported 0 tests. Fixed in
+  iteration 2 without touching `src/shell`: the cause is the Protocol panel (mounted at startup, now with the demo's
+  decoders) reading signals in its `DataTable`'s `onVisibleRowsChange`. nsh/base's DataTable calls that handler from
+  inside its own reactive effect (`data_table/controller.rs` `report`); any signal read there (even `untracked`, even
+  a module signal) leaves a JS object alive when the window is closed right after, and QuickJS asserts when the
+  engine is freed. Bisection: no decoders in the store, no `DataTable`, no `onVisibleRowsChange`, or a handler that
+  reads no signal all pass; `() => { page(); }` alone aborts; the same read in a `queueMicrotask` passes. The panel
+  now does its page check in a microtask after the report (`ProtocolPanel.tsx` `follow`). The engine bug itself is
+  in nsh 0.10 (nsh-base DataTable / nsh-js), worth reporting upstream; `src/shell/Shell.test.tsx` needs no change.
+- `src/features/waveform/EdgeNav.test.tsx` failed once in three full runs of iteration 1 (it passes alone): after the
+  second capture the waveform still showed the old "Search hit at sample …". `src/features/search/state.ts` counted a
+  capture only when a reader saw `core.running()` true; under the full run's load the app could read the capture
+  only after it stopped. Fixed in iteration 2: the core counts the captures it starts (`CaptureStatus.captures`, from
+  `DSV_MSG_START_COLLECT_WORK_PREV` per session) and the search scope uses that count.

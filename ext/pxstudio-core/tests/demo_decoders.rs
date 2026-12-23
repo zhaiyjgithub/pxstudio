@@ -211,7 +211,14 @@ fn demo_loads_its_pattern_decoders() {
         api::set_demo_pattern("protocol".into()).await.expect("protocol");
         let loaded = demo_decoders().await;
         assert_eq!(ids(&loaded), IDS);
+        api::start_capture(false).await.expect("start again");
+        let captured = api::wait_for_capture(TIMEOUT).await.expect("capture ends again");
+        assert!(captured.samples > 0.0 && captured.captures >= 2.0, "{captured:?}");
+        api::wait_for_decoders(TIMEOUT).await.expect("decoders finish again");
         api::set_demo_pattern("protocol".into()).await.expect("protocol again");
+        let after = api::capture_status().await.unwrap();
+        assert_eq!(after.samples, captured.samples, "the same pattern keeps the data");
+        assert_eq!(after.captures, captured.captures);
         let kept = demo_decoders().await;
         let instances = |s: &[DecoderState]| s.iter().map(|d| d.instance_id.clone()).collect::<Vec<_>>();
         assert_eq!(instances(&kept), instances(&loaded), "the same pattern keeps its decoders");

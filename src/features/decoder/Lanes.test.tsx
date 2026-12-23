@@ -68,8 +68,11 @@ test("a hidden stacked layer is one empty lane titled with its name", () => {
   ]);
 });
 
-test("a decoder with no lane to draw keeps its first lane", () => {
+test("a decoder with no lane to draw keeps its first shown lane, else its name", () => {
   const d = decoder([lane(0, 0, "I²C: Bits", false, 0), lane(1, 0, "I²C: Address/data", true, 0)]);
-  expect(decodeLanes(d)).toEqual([["decode", "i2c-1", 0, "I²C: Bits"]]);
+  expect(decodeLanes(d)).toEqual([["decode", "i2c-1", 1, "I²C: Address/data"]]);
+  // Every lane hidden: one empty lane named after the decoder, not a row the user turned off.
+  const hidden = decoder([lane(0, 0, "I²C: Bits", false, 0), lane(1, 0, "I²C: Address/data", false, 5)]);
+  expect(decodeLanes(hidden)).toEqual([["decode", "i2c-1", -1, "1:I²C"]]);
   expect(decodeLanes(decoder([]))).toEqual([]);
 });

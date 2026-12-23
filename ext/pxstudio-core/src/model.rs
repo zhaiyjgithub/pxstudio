@@ -213,6 +213,9 @@ pub struct CaptureStatus {
     pub received_bytes: f64,
     /// Where the trigger of the running capture is.
     pub trigger_phase: TriggerPhase,
+    /// Captures started in this session: it changes with each new one, even
+    /// when a reader sees only the stopped states before and after it.
+    pub captures: f64,
 }
 
 /// Where the trigger of a running capture is.
@@ -253,6 +256,7 @@ impl From<ffi::CaptureRaw> for CaptureStatus {
             sample_rate: c.sample_rate as f64,
             received_bytes: c.received_bytes as f64,
             trigger_phase: TriggerPhase::from_raw(c.trigger_phase),
+            captures: c.captures as f64,
         }
     }
 }

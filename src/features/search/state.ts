@@ -42,18 +42,11 @@ const working = signal(false);
 // The match the view shows, for every state at once (the waveform's hit marker),
 // with the scope it belongs to: another device or a new capture ends it.
 const hit = signal<{ scope: string; sample: number | null }>({ scope: "", sample: null });
-// Captures counted as they start, so the scope after a new capture stops is
-// not the one before it (the old hit would come back on the new data). Every
-// reader of the scope sees `running` change: the waveform reads the hit all
-// the time.
-let captures = 0;
-let wasRunning = false;
-const scopeOf = (core: Core) => {
-  const running = core.running();
-  if (running && !wasRunning) captures++;
-  wasRunning = running;
-  return `${core.device()?.id ?? ""}|${captures}|${running}`;
-};
+// The core counts the captures it starts, so the scope after a new capture
+// stops is not the one before it (the old hit would come back on the new
+// data), even when the app only reads the stopped states around a short one.
+const scopeOf = (core: Core) =>
+  `${core.device()?.id ?? ""}|${core.capture()?.captures ?? 0}|${core.running()}`;
 
 /** The search hit the waveform marks; `null` for none. Reactive. */
 export function searchHit(core: Core): number | null {

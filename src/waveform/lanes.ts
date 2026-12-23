@@ -65,7 +65,9 @@ export const defaultLaneSizes: LaneSizes = { top: 24, logic: 28, analog: 96, dec
  * (DecodeTrace::paint_mid): for each layer (the decoder, then its stacked
  * decoders) that is shown, its shown lanes that have annotations; a hidden
  * layer is one empty row (index `-(layer + 1)`) titled with its name. When
- * nothing comes out, its first lane. `index` is `DecoderState.lanes[].index`. */
+ * nothing comes out (no annotations yet), its first shown lane, else one
+ * empty row titled with the decoder's name, so no hidden row is named.
+ * `index` is `DecoderState.lanes[].index`. */
 export function shownRows(d: DecoderState): { index: number; title: string }[] {
   const rows: { index: number; title: string }[] = [];
   const layers = [{ name: d.name, shown: d.shown }, ...d.stack];
@@ -78,7 +80,11 @@ export function shownRows(d: DecoderState): { index: number; title: string }[] {
       if (l.layer === n && l.shown && l.count > 0) rows.push({ index: l.index, title: l.title });
     }
   });
-  if (rows.length === 0 && d.lanes.length > 0) rows.push({ index: d.lanes[0].index, title: d.lanes[0].title });
+  if (rows.length === 0 && d.lanes.length > 0) {
+    // Every layer is shown here (a hidden one gave a row).
+    const first = d.lanes.find((l) => l.shown);
+    rows.push(first ? { index: first.index, title: first.title } : { index: -1, title: d.name });
+  }
   return rows;
 }
 
