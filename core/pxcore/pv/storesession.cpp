@@ -1854,6 +1854,8 @@ bool StoreSession::load_decoders(const util::Json &dec_array,
         const util::Json &dec_obj = util::json_object(dec_value);
         std::vector<model::DecodeTrace*> &pre_dsigs = _session->get_decode_signals();
         std::list<pv::data::decode::Decoder*> sub_decoders;
+        // Resolved decoder id -> id in the file, for show keys written with the saved id.
+        std::map<std::string, std::string> saved_ids;
 
         //get sub decoders
         if (util::json_contains(dec_obj, "stacked decoders")) {
@@ -1865,9 +1867,11 @@ bool StoreSession::load_decoders(const util::Json &dec_array,
                         const srd_decoder *const d = (srd_decoder*)dl->data;
                         assert(d);
 
-                        const std::string stacked_id = data::decode::resolve_decoder_id(
-                            util::json_string(util::json_member(stacked_obj, "id")));
+                        const std::string saved_stacked_id =
+                            util::json_string(util::json_member(stacked_obj, "id"));
+                        const std::string stacked_id = data::decode::resolve_decoder_id(saved_stacked_id);
                         if (stacked_id == d->id) {
+                            saved_ids[stacked_id] = saved_stacked_id;
                             sub_decoders.push_back(new data::decode::Decoder(d));
                             break;
                         }
@@ -1892,6 +1896,8 @@ bool StoreSession::load_decoders(const util::Json &dec_array,
 
             continue; //protocol is not exists;
         }
+
+        saved_ids[load_result.resolved_id] = load_result.saved_id;
 
         dec_index++;
 
@@ -1941,8 +1947,14 @@ bool StoreSession::load_decoders(const util::Json &dec_array,
 
                         for (const util::Json &value : util::json_array(util::json_member(dec_obj, "channel"))) {
                             const util::Json &ch_obj = util::json_object(value);
-                            if (util::json_contains(ch_obj, pdch->id)) {
-                                int bind_chan = util::json_int(util::json_member(ch_obj, pdch->id));
+                            const char *ch_key = pdch->id;
+                            if (!util::json_contains(ch_obj, ch_key)) {
+                                const char *legacy = data::decode::legacy_channel_id(d->id, pdch->id);
+                                if (legacy != NULL)
+                                    ch_key = legacy;
+                            }
+                            if (util::json_contains(ch_obj, ch_key)) {
+                                int bind_chan = util::json_int(util::json_member(ch_obj, ch_key));
                                 probe_map[pdch] = bind_chan;
 
                                 auto fd_it = find(bind_indexs.begin(), bind_indexs.end(), bind_chan);
@@ -1959,8 +1971,14 @@ bool StoreSession::load_decoders(const util::Json &dec_array,
 
                         for (const util::Json &value : util::json_array(util::json_member(dec_obj, "channel"))) {
                             const util::Json &ch_obj = util::json_object(value);
-                            if (util::json_contains(ch_obj, pdch->id)) {
-                                int bind_chan = util::json_int(util::json_member(ch_obj, pdch->id));
+                            const char *ch_key = pdch->id;
+                            if (!util::json_contains(ch_obj, ch_key)) {
+                                const char *legacy = data::decode::legacy_channel_id(d->id, pdch->id);
+                                if (legacy != NULL)
+                                    ch_key = legacy;
+                            }
+                            if (util::json_contains(ch_obj, ch_key)) {
+                                int bind_chan = util::json_int(util::json_member(ch_obj, ch_key));
                                 probe_map[pdch] = bind_chan;
 
                                 auto fd_it = find(bind_indexs.begin(), bind_indexs.end(), bind_chan);
@@ -2053,8 +2071,14 @@ bool StoreSession::load_decoders(const util::Json &dec_array,
 
                 if (util::json_contains(dec_obj, "show")) {
                     const util::Json &show_obj = util::json_object(util::json_member(dec_obj, "show"));
-                    if (util::json_contains(show_obj, d->id)) {
-                        dec->show(util::json_bool(util::json_member(show_obj, d->id)));
+                    std::string show_key = d->id;
+                    if (!util::json_contains(show_obj, show_key)) {
+                        auto saved = saved_ids.find(d->id);
+                        if (saved != saved_ids.end())
+                            show_key = saved->second;
+                    }
+                    if (util::json_contains(show_obj, show_key)) {
+                        dec->show(util::json_bool(util::json_member(show_obj, show_key)));
                     }
                 }
             }
@@ -2081,8 +2105,15 @@ bool StoreSession::load_decoders(const util::Json &dec_array,
 
                     if (decoder_cfg_version == -1)
                         key = (*i).first.title();
-                    else
+                    else {
                         key = (*i).first.title_id();
+                        const srd_decoder *row_dec = (*i).first.decoder();
+                        if (row_dec != NULL && !util::json_contains(show_obj, key)) {
+                            auto saved = saved_ids.find(row_dec->id);
+                            if (saved != saved_ids.end())
+                                key = data::decode::key_with_saved_id(key, row_dec->id, saved->second);
+                        }
+                    }
 
                     if (util::json_contains(show_obj, key)) {
                         bool bShow = util::json_bool(util::json_member(show_obj, key));

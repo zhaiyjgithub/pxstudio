@@ -181,6 +181,8 @@ std::atomic<int> g_active_id{-1};
 // Defined once Slot is: the callbacks reach their own session by id.
 pv::SigSession *slot_session(int id);
 void slot_message(int id, int msg);
+// Defined after load_decoder_array below.
+void load_demo_decoders();
 double step_timebase(int dir);
 
 class SessionDataGetter : public ISessionDataGetter
@@ -207,6 +209,8 @@ struct Core
 Core *g_core = nullptr;
 // The firmware folder (`<resources>/res`): shipped default profiles are there.
 std::string g_firmware_dir;
+// The resource folder (`core/resources`): the demo's pattern files are in `demo/`.
+std::string g_resource_dir;
 char g_arg0[] = "pxstudio-core";
 
 Core &core()
@@ -365,6 +369,13 @@ void slot_message(int id, int msg)
         vs->capture_init();
         break;
     case DSV_MSG_CURRENT_DEVICE_CHANGED:
+        if (dev->have_instance() && dev->get_work_mode() == LOGIC && !dev->is_file())
+            vs->auto_set_max_scale();
+        // PXTOOL's MainWindow loads the demo pattern's decoders here
+        // (load_demo_decoder_config); set_device removed the old ones.
+        if (live && dev->have_instance() && dev->is_demo())
+            load_demo_decoders();
+        break;
     case DSV_MSG_DEVICE_MODE_CHANGED:
         if (dev->have_instance() && dev->get_work_mode() == LOGIC && !dev->is_file())
             vs->auto_set_max_scale();
@@ -432,6 +443,7 @@ void trigger_device_opened();
 
 // Defined in the session configuration section below.
 void gen_config_json(pv::util::Json &root);
+void remove_all_decoders();
 
 bool SessionDataGetter::genSessionData(std::string &str)
 {
@@ -548,6 +560,52 @@ rust::Vec<DecoderLoadRaw> load_decoder_array(const pv::util::Json &array)
         out.push_back(std::move(raw));
     }
     return out;
+}
+
+/* PXTOOL's MainWindow::load_demo_decoder_config: the demo pattern file's
+ * `decoders` entry, and the view order its `session` entry gives the
+ * channels (load_channel_view_indexs). Logic mode only, not for "random". */
+void load_demo_decoders()
+{
+    pv::SigSession *s = core().session.get();
+    DeviceAgent *dev = s->get_device();
+    if (!dev->have_instance() || !dev->is_demo() || dev->get_work_mode() != LOGIC)
+        return;
+    const std::string pattern = dev->get_demo_operation_mode();
+    if (pattern.empty() || pattern == "random")
+        return;
+    const std::string file = g_resource_dir + "/demo/logic/" + pattern + ".demo";
+    ZipReader reader(file.c_str());
+    if (!reader.HaveArchive())
+        return;
+
+    if (ZipInnerFileData *data = reader.GetInnterFileData("decoders")) {
+        pv::util::Json doc;
+        const bool parsed = pv::util::parse(std::string(data->data(), data->size()), doc);
+        reader.ReleaseInnerFileData(data);
+        if (parsed && doc.is_array())
+            load_decoder_array(doc);
+    }
+
+    if (ZipInnerFileData *data = reader.GetInnterFileData("session")) {
+        pv::util::Json doc;
+        const bool parsed = pv::util::parse(std::string(data->data(), data->size()), doc);
+        reader.ReleaseInnerFileData(data);
+        if (parsed && doc.is_object() && pv::util::json_contains(doc, "channel")) {
+            std::vector<int> view_indexes;
+            for (const pv::util::Json &value :
+                 pv::util::json_array(pv::util::json_member(doc, "channel"))) {
+                const pv::util::Json &ch = pv::util::json_object(value);
+                if (pv::util::json_contains(ch, "view_index"))
+                    view_indexes.push_back(pv::util::json_int(pv::util::json_member(ch, "view_index")));
+            }
+            auto &signals = s->get_signals();
+            const size_t n = std::min(view_indexes.size(), signals.size());
+            for (size_t i = 0; i < n; i++)
+                if (signals[i])
+                    signals[i]->set_view_index(view_indexes[i]);
+        }
+    }
 }
 
 GVariant *config_list(int key)
@@ -726,6 +784,7 @@ void init_core(const CoreOptions &options)
     // bridge knows where the resources really are.
     const std::string firmware_dir = resource_dir + "/res";
     g_firmware_dir = firmware_dir;
+    g_resource_dir = resource_dir;
     ds_set_firmware_resource_dir(firmware_dir.c_str());
 
     if (srd_init(lib_dir.c_str()) != SRD_OK)
@@ -1237,6 +1296,16 @@ void set_work_mode(int32_t mode)
     if (mode < 0 || mode > 2)
         fail(ErrorCode::InvalidRequest, "unknown work mode");
     check(core().service->switch_work_mode(static_cast<pv::api::WorkMode>(mode)));
+    // PXTOOL's DSV_MSG_DEVICE_MODE_CHANGED handling for the demo: the
+    // decoders go in every mode; back in logic the pattern's are loaded.
+    DeviceAgent *dev = core().session->get_device();
+    if (dev->have_instance() && dev->is_demo()) {
+        remove_all_decoders();
+        if (dev->get_work_mode() == LOGIC && dev->get_demo_operation_mode() != "random") {
+            dev->update();
+            load_demo_decoders();
+        }
+    }
 }
 
 void set_collect_mode(int32_t mode)
@@ -1261,14 +1330,13 @@ void set_repeat_interval(double seconds)
         fail(ErrorCode::InvalidRequest, "the repeat interval is 0.1 to 10 seconds");
     check(core().service->set_repeat_interval(std::round(seconds * 10.0) / 10.0));
 }
-void set_demo_pattern(rust::Str pattern)
+namespace {
+/* Sets the demo's pattern and rebuilds its channels; decoders are left alone
+ * (a loaded configuration brings its own, as PXTOOL's load_config_from_json). */
+void switch_demo_pattern(const std::string &name)
 {
-    require_idle();
     pv::SigSession *s = core().session.get();
     DeviceAgent *dev = s->get_device();
-    if (!dev->have_instance() || !dev->is_demo())
-        fail(ErrorCode::ConfigNotSupported, "only the demo device has patterns");
-    const std::string name(pattern);
     if (!dev->set_config_string(SR_CONF_PATTERN_MODE, name.c_str()))
         fail(ErrorCode::ConfigInvalid, "the demo has no pattern " + name);
     // The demo frees and recreates its channels (PXTOOL's
@@ -1278,6 +1346,28 @@ void set_demo_pattern(rust::Str pattern)
     s->init_signals();
     s->on_load_config_end();
     s->notify_signals_changed();
+}
+} // namespace
+
+void set_demo_pattern(rust::Str pattern)
+{
+    require_idle();
+    pv::SigSession *s = core().session.get();
+    DeviceAgent *dev = s->get_device();
+    if (!dev->have_instance() || !dev->is_demo())
+        fail(ErrorCode::ConfigNotSupported, "only the demo device has patterns");
+    const std::string before = dev->get_demo_operation_mode();
+    const std::string name(pattern);
+    switch_demo_pattern(name);
+    // PXTOOL: only a pattern that differs from the last one swaps the
+    // decoders; a protocol pattern collects once and brings its decoders.
+    if (dev->get_work_mode() == LOGIC && dev->get_demo_operation_mode() != before) {
+        remove_all_decoders();
+        if (dev->get_demo_operation_mode() != "random") {
+            check(core().service->set_collect_mode(pv::api::CollectMode::Single));
+            load_demo_decoders();
+        }
+    }
 }
 
 // ===========================================================================
@@ -4132,7 +4222,7 @@ void apply_device_options(const pv::util::Json &root, ConfigLoadRaw &r)
                 any = true;
             } else if (info->key == SR_CONF_PATTERN_MODE && dev->is_demo()) {
                 const std::string pattern = pv::util::json_string(jv);
-                set_demo_pattern(rust::Str(pattern));
+                switch_demo_pattern(pattern);
                 any = true;
             } else if (dev->set_config(info->key, value)) {
                 // set_config sinks and releases one reference; ours stays to drop.

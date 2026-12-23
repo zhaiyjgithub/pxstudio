@@ -12,6 +12,13 @@ use pxstudio_core::{
 
 const TIMEOUT: u64 = 60_000;
 
+/// Removes the decoders the demo's pattern file loads, so the test sees only its own.
+async fn clear_decoders() {
+    for d in api::decoders().await.unwrap() {
+        api::remove_decoder(d.instance_id).await.unwrap();
+    }
+}
+
 fn scratch(name: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("pxstudio-core-stack-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -46,6 +53,7 @@ fn stack_range_format_order_and_search() {
         let demo = devices.iter().find(|d| d.name == "Demo Device").expect("the demo device");
         api::open_device(demo.id.clone()).await.expect("open the demo");
         api::set_demo_pattern("protocol".into()).await.expect("pattern");
+        clear_decoders().await;
         api::start_capture(false).await.expect("start");
         let status = api::wait_for_capture(TIMEOUT).await.expect("capture ends");
         assert!(status.have_data, "{status:?}");

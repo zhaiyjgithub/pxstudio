@@ -14,6 +14,13 @@ use pxstudio_core::{
 
 const TIMEOUT: u64 = 60_000;
 
+/// Removes the decoders the demo's pattern file loads, so the test sees only its own.
+async fn clear_decoders() {
+    for d in api::decoders().await.unwrap() {
+        api::remove_decoder(d.instance_id).await.unwrap();
+    }
+}
+
 /// Retries a query while the core thread is busy.
 fn query<T>(mut f: impl FnMut() -> Result<T, render::Busy>) -> T {
     for _ in 0..2000 {
@@ -48,6 +55,7 @@ fn render_queries_on_a_demo_capture() {
         let devices = api::devices().await.unwrap();
         let demo = devices.iter().find(|d| d.name == "Demo Device").expect("demo");
         api::open_device(demo.id.clone()).await.unwrap();
+        clear_decoders().await;
         api::set_demo_pattern("protocol".into()).await.unwrap();
         api::start_capture(false).await.unwrap();
         api::wait_for_capture(TIMEOUT).await.unwrap();

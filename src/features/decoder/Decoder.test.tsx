@@ -1,6 +1,7 @@
 // The Decoders panel and the Protocol list, on the demo device's "protocol"
-// pattern (I²C, UART and SPI traffic). The core is one per process: tests
-// run in order and put back what they change.
+// pattern (I²C, UART, SPI and CAN-FD traffic, and the pattern's four decoders
+// at start). The core is one per process: tests run in order and put back
+// what they change.
 import { expect, open, test } from "nsh/test";
 import { App } from "pxstudio-core";
 import { defaultRows, protocolFileName } from "./ProtocolExport";
@@ -17,6 +18,9 @@ const shell = async () => {
   }
   return open("../../../App.tsx", { platform: "macos", width: 1280, height: 800 });
 };
+// The app as it starts, for the first test: asking for the session (shell's cleanup) starts the core and would
+// remove the demo's own decoders before the app opens.
+const fresh = () => open("../../../App.tsx", { platform: "macos", width: 1280, height: 800 });
 type Session = Awaited<ReturnType<typeof App.session>>;
 const ready = async (app: Awaited<ReturnType<typeof shell>>) => {
   await app.waitFor("id:status-bar", { timeout: 150000 });
@@ -47,11 +51,31 @@ const choose = async (app: Awaited<ReturnType<typeof shell>>, name: string) => {
   await app.press(`role:option[${name}]`);
   await app.waitFor("id:decoder:new");
 };
-test("the Decoders panel starts empty and the add popover lists decoders without C/Py tags", async () => {
+test("the demo starts with its four decoders, and a capture decodes every one", async () => {
+  const app = await fresh();
+  const { session, decoders } = await ready(app);
+  await openDecoders(app);
+  const names = ["1:I²C", "1:UART", "1:SPI", "CAN-FD"];
+  await app.waitUntil(() => decoders().length === 4, { timeout: 10000 });
+  expect(decoders().map((d) => plain(d.name))).toEqual(names);
+  for (const d of decoders()) await app.waitFor(`id:decoder:${d.instanceId}`);
+  expect(decoders().map((d) => app.accessibility(`id:decoder:${d.instanceId}`)?.label)).toEqual(names);
+  expect(app.texts()).toContain("4 added");
+  const i2c = decoders()[0].instanceId;
+  expect(app.shows(`id:decoder:${i2c}:stack >> text:24xx EEPROM`)).toBe(true);
+  const pattern = await capture(session);
+  await session.waitForDecoders();
+  const count = (id: string) => {
+    const match = /^(\d+) annotations?$/.exec(app.accessibility(`id:decoder:${id}:state`)?.name ?? "");
+    return match ? Number(match[1]) : 0;
+  };
+  await app.waitUntil(() => decoders().every((d) => count(d.instanceId) > 0), { timeout: 20000 });
+  await session.setDemoPattern(pattern);
+}, 240000);
+test("the add popover lists decoders without C/Py tags", async () => {
   const app = await shell();
   await ready(app);
   await openDecoders(app);
-  await app.waitFor("No decoders");
   await app.press("id:decoder:add");
   await app.waitFor("role:listbox[Decoder list]");
   expect(app.count("role:option")).toBeGreaterThan(5);
