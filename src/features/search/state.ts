@@ -42,18 +42,35 @@ const working = signal(false);
 // The match the view shows, for every state at once (the waveform's hit marker),
 // with the scope it belongs to: another device or a new capture ends it.
 const hit = signal<{ scope: string; sample: number | null }>({ scope: "", sample: null });
-const scopeOf = (core: Core) => `${core.device()?.id ?? ""}|${core.running()}`;
+// Captures counted as they start, so the scope after a new capture stops is
+// not the one before it (the old hit would come back on the new data). Every
+// reader of the scope sees `running` change: the waveform reads the hit all
+// the time.
+let captures = 0;
+let wasRunning = false;
+const scopeOf = (core: Core) => {
+  const running = core.running();
+  if (running && !wasRunning) captures++;
+  wasRunning = running;
+  return `${core.device()?.id ?? ""}|${captures}|${running}`;
+};
 
 /** The search hit the waveform marks; `null` for none. Reactive. */
 export function searchHit(core: Core): number | null {
   const h = hit();
   return h.scope === scopeOf(core) ? h.sample : null;
 }
+/** Moves the search hit to `sample` from outside the Search panel (the
+ * waveform's edge arrows): the marker shows it, and the panel's Previous and
+ * Next step on from it. */
+export function markSearchHit(core: Core, sample: number) {
+  hit.set({ scope: scopeOf(core), sample });
+}
 
 export function createSearchState(core: Core): SearchState {
   const device = () => core.device()?.id ?? "";
   // A running capture ends the answers' scope; so does a change of device.
-  const scope = () => `${device()}|${core.running()}`;
+  const scope = () => scopeOf(core);
   const pattern = linkedSignal(() => (kept.device === device() ? kept.pattern : ""));
   const answers = linkedSignal<Answers>(() => (kept.scope === scope() ? kept.answers : none));
   const answer = (patch: Partial<Answers>) => {

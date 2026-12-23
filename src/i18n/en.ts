@@ -628,6 +628,8 @@ export const en = {
   "wave.xyPlot": "XY plot",
   "wave.outOfRange": "Out of range",
   "wave.searchHit": "Search hit at sample %{sample}",
+  "wave.previousEdge": "Previous edge on channel %{channel}",
+  "wave.nextEdge": "Next edge on channel %{channel}",
   "scope.channel": "Channel %{index}",
   "scope.channelOff": "The channel is off. Turn it on in the Device panel.",
   "scope.vdiv": "Volts per division",

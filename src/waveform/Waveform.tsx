@@ -6,7 +6,7 @@
 // forwards intents (wheel, drag, hover, context menu) to `Session` methods
 // and passes the renderer what TSX owns: the lane layout, the theme's
 // colors and the pointer's position.
-import { type ContextMenuEvent, gpuView, PanResponder, type Point, resource, signal, View } from "nsh";
+import { type ContextMenuEvent, gpuView, type JSX, PanResponder, type Point, resource, signal, View } from "nsh";
 import type { Session } from "pxstudio-core";
 
 import { type WaveLane, yLanes } from "./lanes";
@@ -94,6 +94,10 @@ export interface WaveformProps {
   onCursorPick?: (key: number) => void;
   /** A drag started on the Y cursor with this key. */
   onYCursorPick?: (key: number) => void;
+  /** Where the mouse is over the waveform (points), `null` once it leaves. A drag reports `dragging`. */
+  onPointer?: (p: { x: number; y: number; dragging: boolean } | null) => void;
+  /** Controls drawn over the waveform (absolutely placed); the pointer over them still counts as over the waveform. */
+  children?: JSX.Element;
   class?: string;
   testID?: string;
   /** What screen readers call it ("Waveform" when left out). */
@@ -191,8 +195,14 @@ export function Waveform(props: WaveformProps) {
       }}
       onPress={(e) => view() === "spectrum" && e.clickCount === 2 && void props.session.fftZoomFit().catch(() => {})}
       onWheel={(e) => (view() === "time" ? timeWheel(e) : view() === "spectrum" ? spectrumWheel(e) : undefined)}
-      onMouseMove={(e) => hoverX.set(e.position.x)}
-      onMouseLeave={() => hoverX.set(null)}
+      onMouseMove={(e) => {
+        hoverX.set(e.position.x);
+        props.onPointer?.({ x: e.position.x, y: e.position.y, dragging: e.pressedButton != null });
+      }}
+      onMouseLeave={() => {
+        hoverX.set(null);
+        props.onPointer?.(null);
+      }}
       onContextMenu={(e) => view() === "time" && contextMenu(e)}
       {...responder.panHandlers}
     >
@@ -213,6 +223,7 @@ export function Waveform(props: WaveformProps) {
         timeOrigin={props.timeOrigin ?? "start"}
         onFrame={(s) => props.onFrame?.(s)}
       />
+      {props.children}
     </View>
   );
 }

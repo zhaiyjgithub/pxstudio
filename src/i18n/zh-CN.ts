@@ -624,6 +624,8 @@ export const zhCN: Record<keyof typeof en, string> = {
   "wave.zoomRegion": "缩放至选区",
   "wave.outOfRange": "超出量程",
   "wave.searchHit": "搜索命中，样本 %{sample}",
+  "wave.previousEdge": "通道 %{channel} 的上一个边沿",
+  "wave.nextEdge": "通道 %{channel} 的下一个边沿",
   "wave.lanesScrollBar": "通道滚动条",
   "wave.waveScrollBar": "波形滚动条",
   "wave.spectrum": "频谱",

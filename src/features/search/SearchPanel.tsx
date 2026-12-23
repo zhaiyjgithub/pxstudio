@@ -29,7 +29,7 @@ import {
   withCondition,
 } from "../trigger/pattern";
 import { jumpTo } from "./jump";
-import { createSearchState } from "./state";
+import { createSearchState, searchHit } from "./state";
 import { registerStep } from "./steps";
 
 /** The most matches Search All lists (PXTOOL's limit). */
@@ -90,7 +90,8 @@ export function SearchPanel(props: { core: Core }) {
     run(async () => {
       const session = core.session();
       if (!session) return;
-      const from = answers().current ?? Math.max(0, Math.floor(core.viewState()?.offsetSamples ?? 0));
+      // The marker, wherever it was put (here or by the waveform's edge arrows).
+      const from = searchHit(core) ?? answers().current ?? Math.max(0, Math.floor(core.viewState()?.offsetSamples ?? 0));
       const hit = await session.search(from, forward, pattern());
       if (hit === null) answer({ note: forward ? t("search.noLater") : t("search.noEarlier") });
       else await show(hit);

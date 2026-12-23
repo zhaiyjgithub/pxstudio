@@ -727,6 +727,30 @@ No number here changes at the sample rate; hit times are shown as text and never
 - Mixed patterns (an edge and a level together) search backwards with the level checked one sample before the edge's sample, as PXTOOL's core does; forwards it is checked at the edge's sample. The panel does not hide this; it matters only for patterns that mix both kinds.
 - Search runs for as long as one pass over the capture takes and cannot be cancelled (a large capture with a pattern that never matches). A cancel needs an interruptible `pattern_search`.
 
+### Edge arrows in the waveform
+
+PXTOOL reference: `PXTOOL/pv/view/edge_nav_button.*`, `PXTOOL/pv/view/viewport.cpp` (`update_edge_nav_buttons`, `navigate_to_edge`), `PXTOOL/pv/view/sampleconversion.h`. Code: `src/features/waveform/EdgeNav.tsx`, drawn as children of `Waveform`.
+
+- While the mouse is over a logic lane of a stopped logic capture, a 24 pt outline `IconButton` (chevron left / right) sits at each side of the waveform, level with the lane. Previous / Next move the search marker to that channel's previous or next edge (either direction: pattern `X…XC` through `Session.search`), so no bridge change was needed.
+- With a marker, a step starts from it; the Search panel's Previous / Next now also start from the marker, so both step on from each other.
+- An edge outside the view or within 10% of a side scrolls the view at the same zoom: a quarter in going forward, three quarters in going back (PXTOOL's numbers).
+- Each arrow is off when there is no edge that way; the check is two `search` calls while the pointer rests (a drag keeps the last answer, since the view moves every frame).
+- A new capture ends the marker and the Search panel's answers for good: `src/features/search/state.ts` counts captures in its scope. Before, the scope was only "device | running", so the old marker came back on the new data once the capture stopped (and `Marker.test.tsx` passed only by catching the running moment).
+
+| Change | Motion | Reduced motion |
+|---|---|---|
+| Arrows appear / follow the lane under the pointer / go | None: they are placed at once, as a hover affordance (PXTOOL's show/hide too) | Same |
+| Arrow press | `IconButton` press scale and wash | No scale |
+| Step to an edge | The marker moves; the view jumps when it scrolls (`setScaleOffset`, no glide), as the Search panel's steps | Same |
+
+| PXTOOL function | PXStudio status | Note |
+| --- | --- | --- |
+| Previous / next edge buttons on the hovered logic trace, stopped capture only | done | `IconButton` outline, chevrons; token colors instead of PXTOOL's fixed ones |
+| Step from the search cursor | done | The marker is the Search panel's hit |
+| Step without a search cursor | redesigned | PXTOOL looked past the view's sides (Next after the right side, Previous before the left), so in a fitted view both buttons were off. Here Next finds the first edge from the left side and Previous the last one before the right side |
+| Disabled when there is no edge that way | done | |
+| Scroll when the edge is within 10% of a side: 25% / 75% in | done | |
+
 ## Core gaps (P5, step 8)
 
 Bridge additions: `App.pickOpenPath(options)`; `SampleConfig.sampleDepths` and `hardwareDepth` (RLE set on `setSampleLimit` past the hardware depth); `Session.deviceOptions` and `setDeviceOption(id, value)` (one plain list from `SR_CONF_DEVICE_OPTIONS`, a `kind` per option); trigger settings in the `.dsl` session entry.

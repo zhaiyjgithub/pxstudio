@@ -163,7 +163,7 @@ All rows confirmed against `src/features/trigger/*`, `bridge.cpp` and PXTOOL `tr
 | 81 | Previous / Next | redesigned | `Session.search`, F3 / Shift+F3 | – | See B5 for the F3 clash. |
 | 82 | Search All, ≤10000, count, table of #, time, sample | done | `searchAll` | – | Limit matches (`searchdock.cpp:346` vs DESIGN). |
 | 83 | Jump to result, zoom ~5 samples/px | done | `jump.ts` | – | |
-| 84 | Search cursor marker in the waveform | not done | none | UI+renderer | | **Update:** done (P5 polish): hit marker.
+| 84 | Search cursor marker in the waveform | not done | none | UI+renderer | | **Update:** done (P5 polish): hit marker. **Update:** the matrix had missed PXTOOL's edge arrows on the hovered logic trace (`edge_nav_button.cpp`, `viewport.cpp navigate_to_edge`); now done: previous/next edge arrows that move this marker (DESIGN "Edge arrows in the waveform").
 | 85 | Pattern kept per session | redesigned | `state.ts` | – | |
 | 86 | Search keywords in Log panel (prev/next/exact) | not done | none | UI | With the log panel (p5-app). | **Update:** done (P5 polish): exact toggle, previous/next.
 

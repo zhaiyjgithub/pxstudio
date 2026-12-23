@@ -13,6 +13,7 @@ import { channelHeights, rowHeights } from "../../waveform/rows";
 import { TraceHeaders } from "../../waveform/TraceHeaders";
 import { type WaveContextMenu, Waveform } from "../../waveform/Waveform";
 import { WaveScrollBar, wavePalette } from "../../ui";
+import { EdgeNav, type EdgeNavPointer } from "./EdgeNav";
 export function WaveformPanel(props: { core: Core }) {
   const core = props.core;
   // The lanes' area (the ruler and the lanes, without the scroll bar below).
@@ -21,6 +22,8 @@ export function WaveformPanel(props: { core: Core }) {
   const panelHeight = signal(0);
   const spectrumHeight = () => Math.max(160, Math.round(panelHeight() * 0.4));
   const scrollTop = signal(0);
+  // The mouse over the waveform: the edge arrows follow the lane under it.
+  const pointer = signal<EdgeNavPointer | null>(null);
   const lanes = () => {
     const traces = core.traces();
     const decoders = core.decoders();
@@ -86,7 +89,10 @@ export function WaveformPanel(props: { core: Core }) {
                 onContextMenu={contextMenu}
                 onCursorPick={(key) => selectCursor(key)}
                 onYCursorPick={(key) => selectYCursor(key)}
-              />
+                onPointer={(p) => pointer.set(p)}
+              >
+                <EdgeNav core={core} session={s()} lanes={lanes()} scrollY={scrollY()} ruler={ruler} pointer={pointer()} />
+              </Waveform>
               <View class="shrink-0">
                 <View style={{ height: ruler }} />
                 <WaveScrollBar
