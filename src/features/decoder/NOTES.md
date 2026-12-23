@@ -136,3 +136,21 @@ PXTOOL's decode dock (`pv/dock/protocoldock.cpp`, `protocolitemlayer.cpp`) and i
   and to the `DecoderState` stand-in of `src/waveform/TraceHeaders.test.tsx`.
 - Tests elsewhere that assumed the demo starts without decoders may need the same fix as the Rust tests
   (remove the demo's decoders first); a failing one in a file this workflow does not own is listed here.
+- Integration run (`nsh test`, all files): every test passes except `src/shell/Shell.test.tsx` (not owned here).
+  Its runner aborts with `Assertion failed: (list_empty(&rt->gc_obj_list)), function JS_FreeRuntime, file
+  quickjs.c` and reports 0 tests; with `--filter` only its first test, "the shell shows the title bar, toolbar,
+  waveform and status bar", does it. That test ends right after `waitFor("id:waveform")`, a few milliseconds
+  after "Demo Device" shows, while the core is still starting ("Starting", "0 channels") and is now also loading
+  the demo's four decoders. The engine is freed with objects still alive. Checked on a copy of 7c0ac95 (this
+  branch's base): with base TSX and this branch's core the abort happens; with the decoder load turned off it
+  does not, and a test that waits 5 ms or more after the waveform shows, or until the decoder lanes show, passes.
+  So the leak is in the engine teardown while startup state arrives, which the decoder load makes reachable.
+  Request for the owner of `src/shell`: let that test wait for the started core before it ends, as the next test
+  does (`await app.waitUntil(() => app.texts().some((t) => /^[1-9]\d* channels$/.test(t)), { timeout: 150000 })`
+  after `waitFor("id:waveform")`).
+- `src/features/waveform/EdgeNav.test.tsx` failed once in two full runs (it passes alone): after the second
+  capture the waveform still showed the old "Search hit at sample …". `src/features/search/state.ts` ends the
+  marker only when a reader sees `core.running()` true; under the full run's load the app can read the capture
+  only after it stopped, so no new capture is counted. The demo's decoders add decode events in that window.
+  Not changed here (the search state is outside this workflow); a capture counter in `CaptureStatus` would let
+  the scope follow captures without seeing the running state.
