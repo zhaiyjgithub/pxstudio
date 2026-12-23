@@ -37,6 +37,12 @@ if codesign --verify --deep --strict "$src" 2>"$work/codesign.txt"; then
 else
   bad "codesign --verify --deep --strict: $(cat "$work/codesign.txt")"
 fi
+icon_name="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconName' "$src/Contents/Info.plist" 2>/dev/null || true)"
+if [ "$icon_name" = AppIcon ] && [ -f "$src/Contents/Resources/Assets.car" ] && [ -f "$src/Contents/Resources/AppIcon.icns" ]; then
+  ok "icon: Assets.car (CFBundleIconName AppIcon) and AppIcon.icns"
+else
+  bad "icon: needs Resources/Assets.car with CFBundleIconName AppIcon, and AppIcon.icns"
+fi
 for d in Frameworks/c_decoders Resources/demo Resources/res; do
   [ -d "$src/Contents/$d" ] && ok "Contents/$d ($(find "$src/Contents/$d" -type f | wc -l | tr -d ' ') files)" || bad "Contents/$d is missing"
 done

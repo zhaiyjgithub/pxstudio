@@ -40,6 +40,13 @@ Environment of `package-macos.sh`: `PXSTUDIO_SIGN_IDENTITY` (default `-`, ad hoc
 
 `nsh.json` carries the packaging metadata: `icon` (`assets/icon.png`, 1024×1024, converted from DSView's `PXTOOL.icns`
 with `sips`) and `fileTypes` (`.dsl`, so Finder opens captures in PXStudio; the files reach the app as `openFiles`).
+nsh turns `icon` into `AppIcon.icns`: the artwork inset on a transparent canvas. macOS 26 and later treat that as a
+legacy icon and shrink it onto a grey plate in the Dock (`nsh run` is not affected: it sets the PNG at run time).
+`package-macos.sh` therefore also compiles `assets/AppIcon.icon` (an Icon Composer bundle: a white fill and
+`Assets/logo.png`, the white plate of `icon.png` cropped full bleed, no specular, no shadow) with Xcode's `actool`
+into `Resources/Assets.car` and sets `CFBundleIconName` to `AppIcon`; macOS 14 and 15 keep using `AppIcon.icns`.
+Packaging needs Xcode 26 or later for this. When `icon.png` changes, regenerate the layer:
+`sips -c 824 824 --cropOffset 100 100 assets/icon.png --out /tmp/plate.png && sips -z 1024 1024 /tmp/plate.png --out assets/AppIcon.icon/Assets/logo.png`.
 The name and the bundle id were already set.
 
 ## Sign

@@ -66,6 +66,22 @@ log "resources from core/resources"
 cp -R "$root/core/resources/demo" "$resources/demo"
 cp -R "$root/core/resources/res" "$resources/res"
 
+# 3b. The macOS 26+ icon. nsh's AppIcon.icns (the PNG inset on a transparent canvas) is
+# a legacy icon there, which the Dock shrinks onto a grey plate. An Icon Composer bundle
+# (assets/AppIcon.icon: white fill, the logo full bleed) compiled by actool gives
+# Assets.car and CFBundleIconName; macOS 14-15 keep using AppIcon.icns.
+log "app icon (assets/AppIcon.icon)"
+xcrun --find actool >/dev/null 2>&1 || die "actool not found: install Xcode 26 or later"
+icon_out="$(mktemp -d)"
+xcrun actool "$root/assets/AppIcon.icon" --app-icon AppIcon --compile "$icon_out" \
+  --output-partial-info-plist "$icon_out/partial.plist" --platform macosx --target-device mac \
+  --minimum-deployment-target 14.0 </dev/null >/dev/null || die "actool could not compile assets/AppIcon.icon"
+[ -f "$icon_out/Assets.car" ] || die "actool wrote no Assets.car"
+cp "$icon_out/Assets.car" "$resources/Assets.car"
+/usr/libexec/PlistBuddy -c "Delete :CFBundleIconName" "$contents/Info.plist" >/dev/null 2>&1 || true
+/usr/libexec/PlistBuddy -c "Add :CFBundleIconName string AppIcon" "$contents/Info.plist"
+rm -rf "$icon_out"
+
 # 4. Non-system libraries: copy, set install names to @rpath, point references at them.
 rpath_of() { # the rpath the loader needs to find Frameworks/
   case "$1" in
