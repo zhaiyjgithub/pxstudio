@@ -43,6 +43,8 @@ test("the waveform zooms, pans, moves a cursor and opens its menu", async () => 
   await session.setDemoPattern("protocol");
   await session.start();
   await session.waitForCapture(20000);
+  // The toolbar follows the core's events: wait until it shows the capture ended (Zoom to Fit is off while capturing).
+  await app.waitUntil(() => app.accessibility("label:Start Capture")?.disabled === false, { timeout: 10000 });
 
   // The waveform reported its width; Fit shows the whole capture.
   await app.press("Zoom to Fit");

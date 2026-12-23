@@ -2,9 +2,10 @@
 // demo device. The core is one per process: tests run in order and put back
 // what they change.
 import { expect, open, test } from "nsh/test";
-import { App } from "pxstudio-core";
+import { App, type SampleConfig } from "pxstudio-core";
 import { zhCN } from "../../i18n/zh-CN";
-import { formatDepth } from "./options";
+import { formatTime } from "../measure/format";
+import { depthItems, formatDepth } from "./options";
 const shell = () => open("../../../App.tsx", { platform: "macos", width: 1280, height: 800 });
 // The test's own copy of a core signal follows the core's events; a sample
 // depth change made by the app has none, so read the settings back through
@@ -58,6 +59,39 @@ test("the depth Select lists the device's depths", async () => {
   expect(app.count("role:option")).toBe(config().sampleDepths.length);
   // Choosing the current depth closes the list and changes nothing.
   await app.press(`role:option[${formatDepth(config().sampleLimit)}]`);
+}, 180000);
+test("depths read in steps of 1024 with K, M and G; the rows add the duration (samples / sample rate)", () => {
+  expect(formatDepth(131072)).toBe("128K");
+  expect(formatDepth(1048576)).toBe("1M");
+  expect(formatDepth(16777216)).toBe("16M");
+  expect(formatDepth(4 * 1024 ** 3)).toBe("4G");
+  expect(formatDepth(100000)).toBe("97.7K");
+  expect(formatDepth(1536)).toBe("1.5K");
+  expect(formatDepth(1000)).toBe("1,000");
+  const config = { sampleRate: 25e6, sampleLimit: 131072, sampleDepths: [1048576, 131072, 16777216] } as SampleConfig;
+  expect(depthItems(config).map((i) => [i.title, i.detail])).toEqual([
+    ["128K", "5.243 ms"],
+    ["1M", "41.94 ms"],
+    ["16M", "671.1 ms"],
+  ]);
+  expect(depthItems({ ...config, sampleRate: 0 })[0].detail).toBeUndefined();
+});
+test("at the demo's 25 MHz the Buffer Select lists each depth with its duration and shows the depth closed", async () => {
+  const app = await shell();
+  const { config } = await ready(app);
+  await app.waitUntil(() => config().sampleRate === 25e6, { timeout: 5000 });
+  const limit = config().sampleLimit;
+  // Closed: the depth only (the compact form), the chevron inside the box.
+  await app.waitFor(formatDepth(limit));
+  chevronInside(app, "capture:depth");
+  await app.press("id:capture:depth");
+  for (const n of config().sampleDepths) {
+    expect(app.count(`role:option[${formatDepth(n)}]`)).toBe(1);
+    expect(app.texts()).toContain(`· ${formatTime(n / 25e6)}`);
+  }
+  expect(app.texts().some((t) => /^\d+(\.\d+)?[KMG]$/.test(t))).toBe(true);
+  // Choosing the current depth closes the list and changes nothing.
+  await app.press(`role:option[${formatDepth(limit)}]`);
 }, 180000);
 test("choosing how captures repeat sets the collect mode", async () => {
   const app = await shell();

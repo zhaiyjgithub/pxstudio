@@ -4,10 +4,14 @@
 // puts the app's `class` on a box around a fixed 32 or 36pt trigger, so its
 // height cannot follow the app's scale.
 import { computed, Text, View } from "nsh";
-import { Select as BaseSelect, type SelectItem } from "nsh/base";
+import { Select as BaseSelect, type SelectItem as BaseItem } from "nsh/base";
 import { type ControlSize, controlIcon, fieldPadding, fieldSize } from "./density";
 import { Icon } from "./Icon";
-export type { SelectItem };
+/** An item: nsh/base's, with an optional `detail` its row shows after the title in muted text
+ * (`128K · 5.243 ms`). The closed trigger and screen readers use the title only. */
+export interface SelectItem extends BaseItem {
+  detail?: string;
+}
 export interface SelectProps {
   items: SelectItem[];
   /** The chosen item's value (controlled); `null` for none. */
@@ -45,10 +49,12 @@ const INDICATOR = "absolute -right-6 size-3.5 items-center justify-center opacit
 export function Select(props: SelectProps) {
   const size = () => props.size ?? "md";
   const title = computed(() => props.items.find((i) => i.value === props.value)?.title ?? null);
+  const base = computed(() => props.items.map(({ detail: _, ...item }) => item));
+  const detail = (value: string) => props.items.find((i) => i.value === value)?.detail;
   return (
     <View class={`w-fit ${props.class ?? ""}`}>
       <BaseSelect
-        items={props.items}
+        items={base()}
         value={props.value}
         defaultValue={props.defaultValue}
         placeholder={props.placeholder ?? null}
@@ -66,6 +72,9 @@ export function Select(props: SelectProps) {
         renderItem={(entry) => (
           <View class="flex-1 flex-row items-center gap-2">
             <Text class="text-sm line-clamp-1">{entry.title}</Text>
+            <If when={detail(entry.value)}>
+              {(d) => <Text class="text-sm text-muted-foreground line-clamp-1">{`· ${d()}`}</Text>}
+            </If>
             <View class={INDICATOR}>
               <Icon name="check" size="md" class="text-muted-foreground" />
             </View>

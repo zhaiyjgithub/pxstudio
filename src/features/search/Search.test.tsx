@@ -275,6 +275,9 @@ test("Mod+G and Mod+Shift+G step through matches as Next and Previous do, and sh
   await captured(app, session);
   await openSearch(app);
   await setCondition(app, CHANNEL, "Either edge");
+  // From the whole capture, as the other tests: a view left by an earlier test may lie past this capture's end.
+  await session.zoomFit(false);
+  await app.waitUntil(() => view().samplesPerPixel > 0, { timeout: 5000 });
   // Hide the sidebar: Mod+G shows the Search panel again and steps there.
   await app.press("role:tab[Search]");
   await app.waitUntil(() => app.count("id:search:panel") === 0);

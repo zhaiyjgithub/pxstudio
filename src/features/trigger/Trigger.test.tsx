@@ -59,14 +59,25 @@ test("the panel shows the logic trigger: position, types and a condition per cha
   expect(app.accessibility("label:Trigger position slider")).not.toBeNull();
   expect(app.accessibility("role:tablist[Trigger type]")).not.toBeNull();
   expect(app.accessibility("role:tab[Simple]")?.selected).toBe(true);
-  // The demo offers the advanced trigger.
-  expect(app.accessibility("role:tab[Advanced]")?.disabled).not.toBe(true);
+  // PXTOOL's demo offers the simple trigger only (Advanced and Serial: AdvancedTrigger.test.tsx).
+  expect(app.accessibility("role:tab[Advanced]")?.disabled).toBe(true);
+  expect(app.accessibility("role:tab[Serial]")?.disabled).toBe(true);
+  await app.waitFor("This device has the simple trigger only.");
   expect(app.count("id:trigger:channel:0")).toBe(1);
   expect(app.count("label:Trigger condition of channel 15")).toBe(1);
   await app.waitFor("None: captures start at once");
   expect(app.accessibility("id:trigger:clear")?.disabled).toBe(true);
 }, 180000);
 
+test("the core refuses an advanced or serial trigger on the demo and keeps the simple one", async () => {
+  const app = await shell();
+  const { session, trigger } = await ready(app);
+  const before = trigger().logic;
+  expect(trigger().capabilities.advanced).toBe(false);
+  await expect(session.setLogicTrigger({ ...before, enabled: true, mode: "advanced" })).rejects.toMatchObject({ code: "configNotSupported" });
+  await expect(session.setLogicTrigger({ ...before, enabled: true, mode: "serial" })).rejects.toMatchObject({ code: "configNotSupported" });
+  expect(trigger().logic).toEqual(before);
+}, 180000);
 test("a channel condition is set in the core, counted and cleared", async () => {
   const app = await shell();
   const { session, trigger } = await ready(app);
@@ -100,62 +111,7 @@ test("the trigger position is typed and stays in the device's range", async () =
   await reset(session);
 }, 180000);
 
-test("the advanced trigger: stages are added, edited and removed", async () => {
-  const app = await shell();
-  const { session, trigger } = await ready(app);
-  await openTrigger(app);
-  await app.press("role:tab[Advanced]");
-  await app.waitUntil(() => trigger().logic.mode === "advanced", { timeout: 5000 });
-  await app.waitFor("id:trigger:stage:0");
-  expect(app.accessibility("label:Remove stage 1")?.disabled).toBe(true);
-  await app.press("id:trigger:add-stage");
-  await app.waitUntil(() => trigger().logic.stages.length === 2, { timeout: 5000 });
-  await app.waitFor("id:trigger:stage:1");
-  // A pattern: channel 0 first, shorter ones padded with X.
-  await app.clear("label:Stage 1 pattern A");
-  await app.type("label:Stage 1 pattern A", "1r");
-  await app.waitUntil(() => trigger().logic.stages[0].value0.startsWith("1RXX"), { timeout: 5000 });
-  // An invalid symbol is said and not applied.
-  await app.type("label:Stage 1 pattern A", "z");
-  await app.waitFor("Use 0, 1, X, R, F or C, one per channel.");
-  expect(trigger().logic.stages[0].value0.startsWith("1RXX")).toBe(true);
-  await app.press("label:Stage 1 pattern A must not match");
-  await app.waitUntil(() => trigger().logic.stages[0].inv0 === true, { timeout: 5000 });
-  await app.press("label:Stage 2 combination");
-  await app.press("role:option[Or]");
-  await app.waitUntil(() => trigger().logic.stages[1].logic === "or", { timeout: 5000 });
-  await app.clear("label:Stage 2 count");
-  await app.type("label:Stage 2 count", "7");
-  await app.waitUntil(() => trigger().logic.stages[1].count === 7, { timeout: 5000 });
-  await app.press("label:Stage 2 contiguous");
-  await app.waitUntil(() => trigger().logic.stages[1].contiguous === true, { timeout: 5000 });
-  await app.press("label:Remove stage 2");
-  await app.waitUntil(() => trigger().logic.stages.length === 1, { timeout: 5000 });
-  await app.press("role:tab[Simple]");
-  await app.waitUntil(() => trigger().logic.mode === "simple", { timeout: 5000 });
-  await reset(session);
-}, 180000);
 
-test("the serial trigger: flags, data channel, value and bits", async () => {
-  const app = await shell();
-  const { session, trigger } = await ready(app);
-  await openTrigger(app);
-  await app.press("role:tab[Serial]");
-  await app.waitUntil(() => trigger().logic.mode === "serial", { timeout: 5000 });
-  await app.clear("label:Start flag");
-  await app.type("label:Start flag", "F");
-  await app.waitUntil(() => trigger().logic.serial.start.startsWith("FX"), { timeout: 5000 });
-  await app.clear("label:Clock flag");
-  await app.type("label:Clock flag", "XR");
-  await app.waitUntil(() => trigger().logic.serial.clock.startsWith("XRX"), { timeout: 5000 });
-  await app.press("label:Data channel");
-  await app.press("role:option >> nth=2");
-  await app.waitUntil(() => trigger().logic.serial.dataChannel === 2, { timeout: 5000 });
-  await app.clear("label:Data bits");
-  await app.type("label:Data bits", "12");
-  await app.waitUntil(() => trigger().logic.serial.bits === 12, { timeout: 5000 });
-  await reset(session);
-}, 180000);
 
 test("while a logic capture with a trigger runs, the panel locks and the status bar says where the trigger is", async () => {
   const app = await shell();
@@ -281,39 +237,6 @@ test("the position slider moves the trigger position when the drag ends", async 
   expect(trigger().logic.position).toBeLessThanOrEqual(maxPosition);
   await reset(session);
 }, 180000);
-test("the advanced trigger: pattern B, Not B and the stage's second pattern reach the core", async () => {
-  const app = await shell();
-  const { session, trigger } = await ready(app);
-  await openTrigger(app);
-  await app.press("role:tab[Advanced]");
-  await app.waitUntil(() => trigger().logic.mode === "advanced", { timeout: 5000 });
-  await app.clear("label:Stage 1 pattern B");
-  await app.type("label:Stage 1 pattern B", "x0f");
-  await app.waitUntil(() => trigger().logic.stages[0].value1.startsWith("X0F"), { timeout: 5000 });
-  await app.press("label:Stage 1 pattern B must not match");
-  await app.waitUntil(() => trigger().logic.stages[0].inv1 === true, { timeout: 5000 });
-  await app.press("label:Stage 1 pattern B must not match");
-  await app.waitUntil(() => trigger().logic.stages[0].inv1 === false, { timeout: 5000 });
-  // The legend explains the symbols once.
-  await app.waitFor("0 low · 1 high · X any · R rising · F falling · C either edge");
-  await app.press("role:tab[Simple]");
-  await app.waitUntil(() => trigger().logic.mode === "simple", { timeout: 5000 });
-  await reset(session);
-}, 180000);
-test("the serial trigger: stop flag and data value reach the core", async () => {
-  const app = await shell();
-  const { session, trigger } = await ready(app);
-  await openTrigger(app);
-  await app.press("role:tab[Serial]");
-  await app.waitUntil(() => trigger().logic.mode === "serial", { timeout: 5000 });
-  await app.clear("label:Stop flag");
-  await app.type("label:Stop flag", "XXR");
-  await app.waitUntil(() => trigger().logic.serial.stop.startsWith("XXR"), { timeout: 5000 });
-  await app.clear("label:Data value");
-  await app.type("label:Data value", "10");
-  await app.waitUntil(() => trigger().logic.serial.data.startsWith("10"), { timeout: 5000 });
-  await reset(session);
-}, 180000);
 test("hex converts to and from a data pattern, channel 0 the highest bit", () => {
   expect(parseHex("A5", 16)).toEqual({ pattern: "0000000010100101" });
   expect(parseHex("0xa5 ", 16)).toEqual({ pattern: "0000000010100101" });
@@ -328,25 +251,6 @@ test("hex converts to and from a data pattern, channel 0 the highest bit", () =>
   expect(showHex("10X1")).toBe("");
   expect(showHex("")).toBe("");
 });
-test("the serial trigger's data value can be typed as hex", async () => {
-  const app = await shell();
-  const { session, trigger } = await ready(app);
-  await openTrigger(app);
-  await app.press("role:tab[Serial]");
-  await app.waitUntil(() => trigger().logic.mode === "serial", { timeout: 5000 });
-  await app.type("label:Data hex", "A5");
-  await app.waitUntil(() => trigger().logic.serial.data.endsWith("10100101"), { timeout: 5000 });
-  // A hex that does not fit says why and changes nothing.
-  await app.clear("label:Data hex");
-  await app.type("label:Data hex", "zz");
-  await app.waitFor("Use hex digits 0-9 and A-F.");
-  expect(trigger().logic.serial.data.endsWith("10100101")).toBe(true);
-  // A pattern typed in the Data value field is still taken.
-  await app.clear("label:Data value");
-  await app.type("label:Data value", "1X");
-  await app.waitUntil(() => trigger().logic.serial.data.startsWith("1X"), { timeout: 5000 });
-  await reset(session);
-}, 180000);
 test("the oscilloscope's channel, noise sensitivity and hold-off unit", async () => {
   const app = await shell();
   const { session, trigger } = await ready(app);

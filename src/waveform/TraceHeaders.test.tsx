@@ -238,7 +238,10 @@ test("a decoder's header shows its name, its channels as PXTOOL lists them and a
   await session.setDemoPattern("protocol");
   await session.start();
   await session.waitForCapture();
-  const id = await session.addDecoder({ id: "i2c_c", channels: { sda: 0, scl: 1 } });
+  // The demo's own 1:I²C (sda 0, scl 1), the first decoder: its header stays in view while the other demo
+  // decoders' rows fill in below as they decode. Without it (another pattern), one is added.
+  const demo = decoders().find((x) => x.decoderId === "i2c_c" && x.channels.sda === 0 && x.channels.scl === 1);
+  const id = demo?.instanceId ?? (await session.addDecoder({ id: "i2c_c", channels: { sda: 0, scl: 1 } }));
   try {
     const header = `id:trace-header:decoder:${id}`;
     await app.waitFor(header, { timeout: 10000 });
@@ -254,7 +257,7 @@ test("a decoder's header shows its name, its channels as PXTOOL lists them and a
     expect(app.count(`${header}:badge`)).toBe(1);
     await app.press("id:capture:triggers-visible");
   } finally {
-    await session.removeDecoder(id);
+    if (!demo) await session.removeDecoder(id);
     if (pattern) await session.setDemoPattern(pattern);
   }
 }, 180000);
