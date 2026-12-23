@@ -6,7 +6,8 @@
 // oscilloscope mode the time per division replaces the sample rate, which
 // then follows it and is only shown; the time per division also changes
 // while the scope runs. How captures repeat is a logic mode choice on a
-// device (PXTOOL hides it otherwise).
+// device (PXTOOL hides it otherwise); on the demo the core also sets the
+// pattern from it (Single `protocol`, Repeat and Loop `random`), as PXTOOL.
 import { signal, Text, View, type JSX } from "nsh";
 import type { CollectMode, WorkMode } from "pxstudio-core";
 import { IconToggle, Select, type SelectItem } from "../../ui";

@@ -57,6 +57,8 @@ fn demo_capture_decode_save_export_reopen() {
         api::set_collect_mode(CollectMode::Repeat).await.expect("collect mode");
         assert_eq!(api::sample_config().await.unwrap().collect_mode, CollectMode::Repeat);
         api::set_collect_mode(CollectMode::Single).await.expect("collect mode");
+        // On the demo Single brings the protocol pattern's decoders back (PXTOOL); this test adds its own.
+        clear_decoders().await;
 
         // The device's own sample depths: ascending, aligned, within the hardware.
         let depths = config.sample_depths.clone();

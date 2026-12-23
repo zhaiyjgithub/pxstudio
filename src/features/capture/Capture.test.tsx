@@ -14,6 +14,15 @@ const settled = async (session: Awaited<ReturnType<typeof App.session>>) => {
   await session.setCollectMode(config().collectMode);
   return config();
 };
+// A Select's chevron lies within the Select's box.
+const chevronInside = (app: Awaited<ReturnType<typeof shell>>, id: string) => {
+  const box = app.layout(`id:${id}`);
+  const chevron = app.layout(`id:${id}:chevron`);
+  expect(box).not.toBeNull();
+  expect(chevron).not.toBeNull();
+  expect(chevron!.x).toBeGreaterThanOrEqual(box!.x);
+  expect(chevron!.x + chevron!.width).toBeLessThanOrEqual(box!.x + box!.width);
+};
 const ready = async (app: Awaited<ReturnType<typeof shell>>) => {
   await app.waitFor("id:status-bar", { timeout: 150000 });
   const session = await App.session();
@@ -64,12 +73,50 @@ test("choosing how captures repeat sets the collect mode", async () => {
   await app.press("role:option[Single]");
   await app.waitUntil(() => config().collectMode === "single", { timeout: 5000 });
 }, 180000);
+test("on the demo the collect mode sets the pattern and its decoders, as PXTOOL", async () => {
+  const app = await shell();
+  const { session, config } = await ready(app);
+  const decoders = await session.decoders();
+  const names = () => decoders().map((d) => d.name).join(",");
+  const protocol = "1:I²C,1:UART,1:SPI,CAN-FD";
+  const now = (mode: string, pattern: string, loaded: string) =>
+    config().collectMode === mode && config().pattern === pattern && names() === loaded;
+  // The protocol pattern collects once (Single) with its decoders.
+  await session.setDemoPattern("protocol");
+  await app.waitUntil(() => now("single", "protocol", protocol), { timeout: 10000 });
+  // Repeat and Loop show the random pattern, which has no decoders.
+  await app.press("id:capture:collect");
+  await app.press("role:option[Repeat]");
+  await app.waitUntil(() => now("repeat", "random", ""), { timeout: 10000 });
+  await app.waitUntil(() => app.texts().includes("random"), { timeout: 5000 });
+  await app.press("id:capture:collect");
+  await app.press("role:option[Loop]");
+  await app.waitUntil(() => now("loop", "random", ""), { timeout: 10000 });
+  // Single brings the protocol pattern and its decoders back.
+  await app.press("id:capture:collect");
+  await app.press("role:option[Single]");
+  await app.waitUntil(() => now("single", "protocol", protocol), { timeout: 10000 });
+  // A protocol pattern chosen in the Device panel afterwards collects once; random keeps the mode.
+  await app.press("id:capture:collect");
+  await app.press("role:option[Repeat]");
+  await app.waitUntil(() => now("repeat", "random", ""), { timeout: 10000 });
+  await app.press("id:device:pattern");
+  await app.press("role:option[protocol]");
+  await app.waitUntil(() => now("single", "protocol", protocol), { timeout: 10000 });
+  await app.press("id:device:pattern");
+  await app.press("role:option[random]");
+  await app.waitUntil(() => now("single", "random", ""), { timeout: 10000 });
+  await session.setDemoPattern("protocol");
+  await app.waitUntil(() => now("single", "protocol", protocol), { timeout: 10000 });
+}, 180000);
 test("the work mode switches and the controls lock while capturing", async () => {
   const app = await shell();
   const { session, config } = await ready(app);
   await app.press("id:capture:mode");
   await app.press("role:option[Oscilloscope]");
   await app.waitUntil(() => config().workMode === "dso", { timeout: 10000 });
+  await app.waitFor("id:capture:timebase");
+  chevronInside(app, "capture:timebase");
   // The oscilloscope demo captures until it is stopped.
   await app.press("label:Start Capture");
   await app.waitFor("label:Stop Capture", { timeout: 10000 });
@@ -131,16 +178,14 @@ test("starting with no channel enabled says so in a toast", async () => {
   await app.waitUntil(() => traces().every((t) => t.enabled), { timeout: 5000 });
   void session;
 }, 180000);
-test("the Device panel lists the driver's options by kind", async () => {
+test("the Device panel lists the driver's options: the demo's Max Height", async () => {
   const app = await shell();
   const { session } = await ready(app);
   const options = await session.deviceOptions();
   await app.waitFor("id:device:options");
-  expect(options().map((o) => o.kind).sort()).toEqual(["bool", "choice", "number"]);
+  // PXTOOL's demo driver lists the pattern and Max Height; number and bool options are tested in Options.test.tsx.
+  expect(options().map((o) => o.id)).toEqual(["max_height"]);
   expect(app.count("id:device-option:max_height")).toBe(1);
-  expect(app.count("id:device-option:vth")).toBe(1);
-  expect(app.count("id:device-option:clock_edge")).toBe(1);
-  expect(app.count("label:Threshold Level")).toBe(1);
   // The pattern Select stays; it is not one of the options.
   expect(app.count("id:device:pattern")).toBe(1);
 }, 180000);
@@ -156,29 +201,6 @@ test("a choice option is changed in the Device panel", async () => {
   await session.setDeviceOption("max_height", { choiceValue: before.choiceValue! });
   await app.waitUntil(() => options().find((o) => o.id === "max_height")?.choiceValue === before.choiceValue, { timeout: 5000 });
 }, 180000);
-test("a number option is typed in the Device panel", async () => {
-  const app = await shell();
-  const { session } = await ready(app);
-  const options = await session.deviceOptions();
-  const value = () => options().find((o) => o.id === "vth")?.numberValue;
-  const before = value()!;
-  await app.clear("label:Threshold Level");
-  await app.type("label:Threshold Level", "3.3");
-  await app.waitUntil(() => value() === 3.3, { timeout: 5000 });
-  await session.setDeviceOption("vth", { numberValue: before });
-  await app.waitUntil(() => value() === before, { timeout: 5000 });
-}, 180000);
-test("a bool option is switched in the Device panel", async () => {
-  const app = await shell();
-  const { session } = await ready(app);
-  const options = await session.deviceOptions();
-  const value = () => options().find((o) => o.id === "clock_edge")?.boolValue;
-  const before = value()!;
-  await app.press("label:Using Clock Negedge");
-  await app.waitUntil(() => value() === !before, { timeout: 5000 });
-  await app.press("label:Using Clock Negedge");
-  await app.waitUntil(() => value() === before, { timeout: 5000 });
-}, 180000);
 test("the option controls lock while capturing", async () => {
   const app = await shell();
   const { session, config } = await ready(app);
@@ -186,8 +208,7 @@ test("the option controls lock while capturing", async () => {
   await app.waitUntil(() => config().workMode === "dso", { timeout: 10000 });
   await app.press("label:Start Capture");
   await app.waitFor("label:Stop Capture", { timeout: 10000 });
-  expect(app.accessibility("label:Using Clock Negedge")?.disabled).toBe(true);
-  expect(app.accessibility("label:Threshold Level")?.disabled).toBe(true);
+  expect(app.accessibility("id:device-option:max_height")?.disabled).toBe(true);
   await app.press("label:Stop Capture");
   await app.waitUntil(() => app.accessibility("label:Start Capture")?.disabled === false, { timeout: 20000 });
   await session.setWorkMode("logic");
@@ -210,6 +231,8 @@ test("each sampling Select has its caption on its left, PXTOOL's DEVICE, SAMPLE 
     // On the same line: the caption's middle is inside the Select's height.
     expect(Math.abs(c!.y + c!.height / 2 - (s!.y + s!.height / 2))).toBeLessThan(4);
   }
+  // Every Select keeps its chevron inside its box; "Demo Device" is cut short to fit the Device Select.
+  for (const id of ["capture:device", "capture:mode", "capture:rate", "capture:depth", "capture:collect"]) chevronInside(app, id);
   // The eye is the toolbar's first control.
   const eye = app.layout("id:capture:triggers-visible")!;
   expect(eye.x).toBeLessThan(app.layout("id:capture:caption:device")!.x);

@@ -12,6 +12,7 @@ const state = (instanceId: string, name: string, numeric: boolean): DecoderState
   running: false,
   progress: 1,
   error: null,
+  outOfMemory: false,
   missingChannels: false,
   channels: {},
   options: {},

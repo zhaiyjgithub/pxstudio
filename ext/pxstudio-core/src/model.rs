@@ -1328,7 +1328,9 @@ pub struct DecoderLane {
     pub layer: i32,
     /// Its title.
     pub title: String,
-    /// Whether it is drawn (when its layer is shown and it has annotations).
+    /// The row's own show flag (PXTOOL's gshow), set with
+    /// `Session.setDecoderLaneShown`. Whether its layer is shown and whether
+    /// it has annotations are applied separately when it is drawn.
     pub shown: bool,
     /// How many annotations it has.
     pub count: f64,
@@ -1356,8 +1358,11 @@ pub struct DecoderState {
     pub running: bool,
     /// Progress from 0 to 1.
     pub progress: f64,
-    /// Why it failed, when it did.
+    /// Why it failed, when it did: the decoder's own message.
     pub error: Option<String>,
+    /// The decode ran out of memory (PXTOOL's "Out of Memory"); the app
+    /// words it, `error` does not say it.
+    pub out_of_memory: bool,
     /// A required channel is unassigned, so it does not decode.
     pub missing_channels: bool,
     /// The channels it runs with: channel id to channel index (the shape of
@@ -1395,6 +1400,7 @@ impl From<ffi::DecoderRaw> for DecoderState {
             running: d.running,
             progress: d.progress as f64 / 100.0,
             error: (!d.error.is_empty()).then_some(d.error),
+            out_of_memory: d.out_of_memory,
             missing_channels: d.missing_channels,
             channels: d.channels.into_iter().map(|b| (b.channel, b.index)).collect(),
             options: serde_json::from_str(&d.options_json).unwrap_or_default(),

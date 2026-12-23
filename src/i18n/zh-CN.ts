@@ -555,6 +555,7 @@ export const zhCN: Record<keyof typeof en, string> = {
   "decoder.remove": "删除 %{name}",
   "decoder.decoding": "正在解码 %{name}",
   "decoder.missing": "必需的通道还没有指定，所以无法解码。",
+  "decoder.outOfMemory": "内存不足",
   "decoder.apply": "应用",
   "decoder.add": "添加",
   "decoder.newOf": "新建 %{name} 解码器",

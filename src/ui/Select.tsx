@@ -22,7 +22,7 @@ export interface SelectProps {
   invalid?: boolean;
   /** What screen readers call it: what the choice is for. */
   accessibilityLabel: string;
-  /** Layout only: its width (the trigger fills it). */
+  /** Layout only: its width (the trigger fills it; a longer title is cut short, the chevron stays inside). */
   class?: string;
   testID?: string;
   onValueChange?: (event: { value: string | null }) => void;
@@ -76,12 +76,17 @@ export function Select(props: SelectProps) {
             class={`${TRIGGER} ${fieldSize[size()]} ${fieldPadding[size()]} ${props.invalid ? INVALID : ""}`}
           >
             <Text
-              class={`line-clamp-1 ${title() === null ? "text-muted-foreground" : "text-foreground"}`}
+              class={`min-w-0 shrink line-clamp-1 ${title() === null ? "text-muted-foreground" : "text-foreground"}`}
              
             >
               {title() ?? props.placeholder ?? ""}
             </Text>
-            <Icon name="chevron-down" size={controlIcon[size()]} class="text-muted-foreground opacity-50" />
+            <Icon
+              name="chevron-down"
+              size={controlIcon[size()]}
+              class="shrink-0 text-muted-foreground opacity-50"
+              testID={props.testID ? `${props.testID}:chevron` : undefined}
+            />
           </View>
         }
       />

@@ -432,11 +432,14 @@ impl Session {
         Ok(())
     }
 
-    /// Sets how captures repeat: once, again after each, or rolling.
+    /// Sets how captures repeat: once, again after each, or rolling. On the
+    /// demo in logic mode another mode also sets the pattern, as PXTOOL:
+    /// Single `protocol` (with its decoders), Repeat and Loop `random`.
     pub async fn set_collect_mode(this: Instance<Self>, mode: CollectMode) -> Result<(), JsError> {
         let _ = this;
         api::set_collect_mode(mode).await?;
-        settle(only(false, true, false, true, false)).await?;
+        // The demo's pattern may have rebuilt the channels and the decoders.
+        settle(DEVICE_CHANGE).await?;
         Ok(())
     }
     /// Sets the seconds between captures in Repeat mode (0.1 to 10).

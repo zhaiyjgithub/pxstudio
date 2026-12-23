@@ -1,6 +1,7 @@
 //! The demo device loads the decoders of its pattern file
 //! (`demo/logic/protocol.demo`) at PXTOOL's moments: the core start, opening
-//! the demo, a new demo tab, a switch back to logic and a pattern change.
+//! the demo, a new demo tab, a switch back to logic, a pattern change and a
+//! collect mode change (Single the protocol pattern, Repeat and Loop random).
 //! One test, because the core is one per process.
 
 use std::collections::BTreeMap;
@@ -9,7 +10,7 @@ use futures_executor::block_on;
 use pxstudio_core::{
     api,
     error::PxErrorCode,
-    model::{AnnotationQuery, DecoderState, WorkMode},
+    model::{AnnotationQuery, CollectMode, DecoderState, WorkMode},
     render,
 };
 
@@ -222,6 +223,38 @@ fn demo_loads_its_pattern_decoders() {
         let kept = demo_decoders().await;
         let instances = |s: &[DecoderState]| s.iter().map(|d| d.instance_id.clone()).collect::<Vec<_>>();
         assert_eq!(instances(&kept), instances(&loaded), "the same pattern keeps its decoders");
+
+        // ---- the collect mode sets the pattern (PXTOOL's SamplingBar::on_mode_changed) ----
+        let mode = || async {
+            let cfg = api::sample_config().await.unwrap();
+            (cfg.collect_mode, cfg.pattern.unwrap_or_default())
+        };
+        api::set_collect_mode(CollectMode::Repeat).await.expect("repeat");
+        assert_eq!(mode().await, (CollectMode::Repeat, "random".to_string()));
+        assert!(demo_decoders().await.is_empty(), "random has no decoders");
+        assert_eq!(api::traces().await.unwrap().len(), 16, "the channels are rebuilt");
+        api::set_collect_mode(CollectMode::Loop).await.expect("loop");
+        assert_eq!(mode().await, (CollectMode::Loop, "random".to_string()));
+        assert!(demo_decoders().await.is_empty());
+        api::set_collect_mode(CollectMode::Single).await.expect("single");
+        assert_eq!(mode().await, (CollectMode::Single, "protocol".to_string()));
+        let single = demo_decoders().await;
+        assert_eq!(ids(&single), IDS, "Single brings the protocol pattern's decoders");
+        // The same mode again is no change: the decoders stay.
+        api::set_collect_mode(CollectMode::Single).await.expect("single again");
+        assert_eq!(instances(&demo_decoders().await), instances(&single));
+        // ---- a pattern chosen afterwards (PXTOOL's DSV_MSG_END_DEVICE_OPTIONS) ----
+        // A protocol pattern collects once; random keeps the collect mode.
+        api::set_collect_mode(CollectMode::Repeat).await.expect("repeat");
+        api::set_demo_pattern("protocol".into()).await.expect("protocol in repeat");
+        assert_eq!(mode().await, (CollectMode::Single, "protocol".to_string()));
+        assert_eq!(ids(&demo_decoders().await), IDS);
+        api::set_demo_pattern("random".into()).await.expect("random in single");
+        assert_eq!(mode().await, (CollectMode::Single, "random".to_string()));
+        assert!(demo_decoders().await.is_empty());
+        api::set_demo_pattern("protocol".into()).await.expect("protocol");
+        assert_eq!(mode().await, (CollectMode::Single, "protocol".to_string()));
+        assert_eq!(ids(&demo_decoders().await), IDS);
 
         // ---- the oscilloscope has none; back in logic they load ----
         api::set_work_mode(WorkMode::Dso).await.expect("dso");

@@ -18,6 +18,8 @@ export interface IconProps {
   label?: string;
   /** Layout and a text color token (`text-muted-foreground`). */
   class?: string;
+  /** For tests: finds the icon. */
+  testID?: string;
 }
 
 export function Icon(props: IconProps) {
@@ -27,6 +29,7 @@ export function Icon(props: IconProps) {
       size={sizes[props.size ?? "md"]}
       label={props.label ?? null}
       class={props.class}
+      testID={props.testID}
     />
   );
 }

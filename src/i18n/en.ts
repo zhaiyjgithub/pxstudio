@@ -555,6 +555,7 @@ export const en = {
   "decoder.remove": "Remove %{name}",
   "decoder.decoding": "Decoding %{name}",
   "decoder.missing": "A required channel is not assigned, so it does not decode.",
+  "decoder.outOfMemory": "Out of memory",
   "decoder.apply": "Apply",
   "decoder.add": "Add",
   "decoder.newOf": "New %{name} decoder",
