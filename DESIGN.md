@@ -2406,11 +2406,102 @@ The full PXTOOL → PXStudio parity matrix (147 rows, behaviour differences B1�
 | B8 trackpad zoom | Each event zooms a full 1.5× step | Keep PXStudio's proportional zoom (one step per three lines or 100 points): smoother on a trackpad, the same per mouse notch | Recorded |
 | B1 DSO zoom | Zoom steps the timebase | A bug in PXStudio (`ViewState::zoom` had no `hori_knob`) | Done (oscilloscope foundations) |
 
+## The core without Qt (design P7, done early)
+
+`core/pxcore` and the bridge no longer use or link QtCore; the macOS bundle went from 110 MB to 67 MB. The core needs glib, libusb, fftw3, zlib, Boost headers and nlohmann_json (no Qt install). `pxcore_no_qt` (ctest) fails the build if a Qt include comes back.
+
+pxcore, the bridge (`ext/pxstudio-core/cpp`) and their tests no longer use Qt. The core links no
+Qt, ICU or libpython; the ctest `pxcore_no_qt` checks the test binaries with `otool -L` / `ldd`.
+Nothing is left unfinished: all five stages are done.
+
+### What replaced each Qt facility
+
+| Qt | Replacement |
+| --- | --- |
+| `QString`, `QByteArray`, `QStringList`, `QVector`, `QHash`, `QMap` | `std::string` (UTF-8), `std::vector`, `std::unordered_map`, `std::map`; helpers in `pv/util/strutil` (format, split, join, trim, ASCII case, `to_int`/`to_double` with Qt's failure rules, `number` with Qt's rounding) |
+| `QVariant`, `QColor` | `pv/util/value.h` (`Value`, keeps integer widths because `iooptions` matches GVariant types), `pv/util/color.h` |
+| `QFile`, `QDir`, `QFileInfo`, `QTemporaryDir`, `QStandardPaths` | `std::filesystem`, `std::fstream`, `pv/util/paths` (`app_data_dir`, `executable_dir`), `pv/util/tempdir` |
+| `QJsonDocument` and friends | `pv/util/json` over nlohmann_json |
+| `QDateTime`, `QElapsedTimer` | `pv/util/timeutil`, `std::chrono` |
+| `QSettings` | `pv/util/settings` (INI file) |
+| `QCoreApplication`, `QTimer`, `QThread`, `QEventLoop`, `QMetaObject::invokeMethod`, signals and slots | `pv/util/eventloop` and `pv/util/signal` |
+| `QMutex` | `std::mutex` |
+
+### JSON
+
+nlohmann_json 3 (MIT) was already a dependency (`rpc_dispatcher`) and is header-only, so no new
+dependency. Session files (`.dsc`, the decoders entry of `.dsl`) and the bridge's JSON strings
+were written by `QJsonDocument::toJson`, and the bytes matter. `util::dump_compact` and
+`util::dump_indented` are a hand-written serializer that reproduces Qt's format (sorted keys,
+4-space indent, `"key": value`, empty container forms, integral doubles without a fraction,
+shortest round-trip doubles, Qt's exponent rule, `\u00xx` escapes, raw UTF-8). `util::parse` is
+strict where Qt is lenient in five cases (see `json.h`, `kQtLenient` in `test_json_golden.cpp`);
+this only affects malformed files.
+
+### Dispatcher
+
+`EventLoop` is owned by the core thread: FIFO tasks, timers ordered by (due time, sequence), tasks
+run before due timers in a turn, `post`, `post_after`, `post_every`, `cancel`, `invoke`,
+`invoke_and_wait`, `process_events` (re-entrancy safe), `run_until`, and a dispatch hook. The
+bridge installs the hook that takes `g_render_lock` exclusively around every dispatch with the
+`t_dispatch_depth` nesting rule (what `CoreApp::notify` did). `Signal<Args...>` has Direct and
+Queued connections; a Queued slot is dropped when the loop is gone, when disconnected before
+delivery, or when its guard (`weak_ptr<void>`, standing for Qt's context object) has expired.
+Deviation from plan.md: the emit method is `fire()`, not `emit()`, from when QtCore headers were
+still included. It can be renamed now. The Rust side (`core.rs`, `pump.rs`) only had comment edits.
+
+### Settings
+
+Measured on the base build: the bridge never set an organization name, so QSettings used
+`~/Library/Preferences/com.trolltech.unknown-organization.<app>.plist`. Nothing in the shipped app
+reaches `AppConfig::LoadAll`, `SaveApp`/`SaveHistory`/`SaveFrame` (only `SetProtocolFormat`, which
+has no caller) or `DiskCacheSettings::load/save`, so no preference file was written or read before
+and none is now. The code was converted for completeness: `Settings` writes an INI file with
+`Group/key` keys (macOS `~/Library/Preferences/unknown-organization[.<app>].ini`, Linux
+`$XDG_CONFIG_HOME|~/.config/Unknown Organization/<app>.conf`, Windows
+`%APPDATA%\Unknown Organization\<app>.ini`), and writes nothing when nothing changed. Old plist
+files are not read.
+
+### Golden-file approach
+
+The Qt build produced `test/golden/{json_cases,strutil_cases,timeutil_cases}.txt`, `session.dsl`
+and `session.dsc` once (FEAT-001). The generator is deleted with Qt; the data stays. Tests:
+`test_json_golden`, `test_strutil`, `test_timeutil` compare the new helpers with the corpus;
+`test_file_compat` (ctest `pxcore_file_compat_save`/`_load`) saves a deterministic session and
+compares it with the golden `.dsl` entries (only the `trigger time` header line is masked) and
+re-saves the sample chunks of a loaded golden file. To regenerate the data you would need the
+base commit 690c63e with Qt installed and `-DPXCORE_GOLDEN_GEN=ON` (the option existed up to the
+FEAT-001 to FEAT-003 commits).
+
+### Behaviour notes for later work
+
+- `executable_dir` is set by the bridge from `resource_dir`, not the host executable's folder.
+- `QString::size/left/mid` on non-ASCII text now count bytes; only ASCII ids and file names are
+  measured in pxcore. `to_lower`/`to_upper` are ASCII only; `utf8_length` counts code points.
+- `pxcore` now declares `target_compile_features(pxcore PUBLIC cxx_std_17)`. Qt6::Core used to
+  supply C++17 to the bridge project, which is configured apart from `core/`; without this the
+  bridge compiled as C++11/14 and failed.
+- `test_format_integration`, `test_input_fixtures`, `test_output_fixtures` and
+  `test_deviceagent_capability` are converted but not registered in any CMake target (they did not
+  build in this tree before either: stale include paths and missing stubs).
+- `test_channeltint.cpp` was removed (it tested view code that is not in this tree).
+- A few comments still describe the old Qt behaviour on purpose (helpers that mirror Qt rules,
+  `session_service.cpp` thread notes).
+
+### Size
+
+PXStudio.app: 110 MB (113052 KB) before, 67 MB (68108 KB) after (`du -sh` / `du -sk`).
+Removed: QtCore.framework 6.4 MB, libicudata 32 MB, libicui18n 3.0 MB, libicuuc, libpcre2-16,
+libdouble-conversion, libb2, libzstd. `Frameworks/` now holds glib, intl, pcre2-8, libusb, fftw3 and
+`c_decoders` (13 MB). `otool -L` of the executable and every bundled library and plugin shows no
+Qt, ICU or Python; `find` for `*Qt*` and `libicu*` in the app finds nothing.
+
 ## Development notes (parallel worktrees)
 
-- Every checkout of the repo builds into one shared cargo target per crate (`~/.cargo/targets/pxstudio-*-7c96004d`): the `~/.cargo/bin` cargo is a fork that ignores `CARGO_TARGET_DIR`. A core rebuild in one worktree breaks another's tests (C decoder plugins missing).
-- Isolate a worktree with the stock rustup cargo first on PATH and its own target: `export PATH="$HOME/.rustup/toolchains/stable-aarch64-apple-darwin/bin:$HOME/.cargo/bin:$PATH"; export CARGO_TARGET_DIR="$HOME/.cargo-targets/<worktree>"`. With this, `nsh run` also builds where it failed before (E0004).
-- Never reuse another checkout's target directory: `ext/pxstudio-core` bakes the development lib and resource paths in at compile time (`env!("PXSTUDIO_DEV_LIB_DIR")`, `PXSTUDIO_DEV_RESOURCE_DIR` in `src/paths.rs`). A build from a removed worktree points at its deleted `core/resources`, and the demo device starts without its defaults (1 MHz, 1 M, `random`), which fails a dozen tests.
+- Cargo is the stock rustup cargo (`~/.cargo/bin/cargo` → `rustup`). Until 2026-12-22 the machine had huacnlee/cargo, a fork that NSH's docs recommend: it shares one build directory per crate across every checkout (`~/.cargo/targets/pxstudio-*-7c96004d`) and ignores `CARGO_TARGET_DIR`, so a core rebuild in one worktree broke another's tests. The user replaced it with the stock cargo; its launchd guard (`com.github.huacnlee.cargo-guard`, which put the fork back whenever `~/.cargo/bin/cargo` changed) was unloaded. Backups are in `~/.cargo/huacnlee-backup/`.
+- With the stock cargo each checkout builds in its own target directory, so worktrees are isolated without extra settings. `CARGO_TARGET_DIR="$HOME/.cargo-targets/<worktree>"` still works and is fine to keep in workflow prompts.
+- Never point a checkout at another checkout's target directory: `ext/pxstudio-core` bakes the development lib and resource paths in at compile time (`env!("PXSTUDIO_DEV_LIB_DIR")`, `PXSTUDIO_DEV_RESOURCE_DIR` in `src/paths.rs`). A build from a removed worktree points at its deleted `core/resources`, and the demo device starts without its defaults (1 MHz, 1 M, `random`), which fails a dozen tests.
+- A freshly built test runner's first core start takes about a minute; the first test of a file waits up to 150 s for it.
 
 ## Bridge surface (P2)
 
