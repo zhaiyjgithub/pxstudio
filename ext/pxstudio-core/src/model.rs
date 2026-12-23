@@ -1311,6 +1311,23 @@ pub struct StackedDecoder {
     pub name: String,
     /// The option values it runs with.
     pub options: BTreeMap<String, JsonValue>,
+    /// Its rows are drawn on the waveform.
+    pub shown: bool,
+}
+
+/// A decoder's row on the waveform.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct DecoderLane {
+    /// Its index, for `Session.setDecoderLaneShown` and the waveform.
+    pub index: i32,
+    /// The layer it belongs to: 0 is the decoder, 1.. its stacked decoders.
+    pub layer: i32,
+    /// Its title.
+    pub title: String,
+    /// Whether it is drawn (when its layer is shown and it has annotations).
+    pub shown: bool,
+    /// How many annotations it has.
+    pub count: f64,
 }
 
 /// The samples a decoder decodes, when not the whole capture.
@@ -1350,6 +1367,11 @@ pub struct DecoderState {
     pub rows: Vec<DecoderRow>,
     /// The decoders stacked on it, bottom first.
     pub stack: Vec<StackedDecoder>,
+    /// The decoder's own rows are drawn on the waveform.
+    pub shown: bool,
+    /// Its rows on the waveform (PXTOOL's trace rows): every layer's, shown
+    /// or not, layer by layer. `rows` stays the protocol list's.
+    pub lanes: Vec<DecoderLane>,
     /// The samples it decodes; `null` for the whole capture.
     pub range: Option<DecodeRange>,
     /// How numbers read in its annotations: `"hex"`, `"dec"`, `"oct"`,
@@ -1384,6 +1406,19 @@ impl From<ffi::DecoderRaw> for DecoderState {
                     decoder_id: s.decoder_id,
                     name: s.name,
                     options: serde_json::from_str(&s.options_json).unwrap_or_default(),
+                    shown: s.shown,
+                })
+                .collect(),
+            shown: d.shown,
+            lanes: d
+                .lanes
+                .into_iter()
+                .map(|l| DecoderLane {
+                    index: l.index,
+                    layer: l.layer,
+                    title: l.title,
+                    shown: l.shown,
+                    count: l.count as f64,
                 })
                 .collect(),
             range: d.has_range.then(|| DecodeRange { start: d.range_start as f64, end: d.range_end as f64 }),

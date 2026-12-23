@@ -124,6 +124,14 @@ fn render_queries_on_a_demo_capture() {
         let states = api::wait_for_decoders(TIMEOUT).await.unwrap();
         let all = info.logic_samples;
         let row = states[0].rows.iter().position(|r| r.count > 0.0).unwrap_or_else(|| panic!("no row with annotations: {states:?}")) as i32;
+        // The waveform draws lanes: the one with the list row's title.
+        let title = &states[0].rows[row as usize].title;
+        let lane = states[0]
+            .lanes
+            .iter()
+            .find(|l| &l.title == title)
+            .unwrap_or_else(|| panic!("no lane titled {title}: {states:?}"))
+            .index;
         let page = api::annotations(AnnotationQuery {
             instance_id: id.clone(),
             row: Some(row),
@@ -141,7 +149,7 @@ fn render_queries_on_a_demo_capture() {
         let spc = 1.0;
         let id2 = id.clone();
         let spans = off_core(move || {
-            query(|| render::decode_spans(&id2, row, 0.0, spc, all as u32, 100_000)).expect("the decoder")
+            query(|| render::decode_spans(&id2, lane, 0.0, spc, all as u32, 100_000)).expect("the decoder")
         });
         assert_eq!(spans.len(), page.items.len());
         for (s, a) in spans.iter().zip(&page.items) {
@@ -154,13 +162,13 @@ fn render_queries_on_a_demo_capture() {
         let third = page.items[page.items.len() / 3].clone();
         let from = (third.start + third.end) / 2.0;
         let id3 = id.clone();
-        let window = off_core(move || query(|| render::decode_spans(&id3, row, from, 1.0, 2000, 1000)).unwrap());
+        let window = off_core(move || query(|| render::decode_spans(&id3, lane, from, 1.0, 2000, 1000)).unwrap());
         assert_eq!(window[0].start as f64, third.start);
 
         // Zoomed out: narrow annotations merge into dense spans, and there
         // are never more spans than columns.
         let id4 = id.clone();
-        let coarse = off_core(move || query(|| render::decode_spans(&id4, row, 0.0, all as f64 / 50.0, 50, 1000)).unwrap());
+        let coarse = off_core(move || query(|| render::decode_spans(&id4, lane, 0.0, all as f64 / 50.0, 50, 1000)).unwrap());
         assert!(!coarse.is_empty() && coarse.len() <= 50, "{}", coarse.len());
         assert_eq!(off_core(|| query(|| render::decode_spans("nope", 0, 0.0, 1.0, 10, 10))), None);
 

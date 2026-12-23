@@ -16,7 +16,13 @@ const trace = (index: number, extra: Partial<TraceInfo> = {}): TraceInfo => ({
   ...extra,
 });
 const decoder = (rows: number): DecoderState =>
-  ({ instanceId: "spi-1", rows: Array.from({ length: rows }, (_, i) => ({ index: i, title: `Row ${i}`, count: 1 })) }) as unknown as DecoderState;
+  ({
+    instanceId: "spi-1",
+    shown: true,
+    stack: [],
+    rows: Array.from({ length: rows }, (_, i) => ({ index: i, title: `Row ${i}`, count: 1 })),
+    lanes: Array.from({ length: rows }, (_, i) => ({ index: i, layer: 0, title: `Row ${i}`, shown: true, count: 1 })),
+  }) as unknown as DecoderState;
 
 test("lanes take per-channel heights and stack from the ruler", () => {
   const traces = [trace(0), trace(1, { enabled: false }), trace(2, { kind: "analog" }), trace(3)];

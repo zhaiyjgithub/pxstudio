@@ -20,6 +20,11 @@ const state = (instanceId: string, name: string, numeric: boolean): DecoderState
     { index: 1, title: "frames", count: 2 },
   ],
   stack: [],
+  shown: true,
+  lanes: [
+    { index: 0, layer: 0, title: "data", shown: true, count: 4 },
+    { index: 1, layer: 0, title: "frames", shown: true, count: 2 },
+  ],
   range: null,
   format: "hex",
   numeric,

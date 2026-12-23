@@ -8,7 +8,8 @@
 //! waits. Failures reject with an `Error` whose `code` names a
 //! `PxErrorCode` (`"decoderNotFound"`).
 
-use nsh_core::prelude::*;
+use nsh_core::{JsonValue, prelude::*};
+use std::collections::BTreeMap;
 
 use std::cell::Cell;
 
@@ -901,6 +902,61 @@ impl Session {
             return Err(PxError::invalid("`index` is a layer number").into());
         }
         api::remove_stacked_decoder(instance_id, index as u32).await?;
+        settle(only(true, false, false, false, true)).await?;
+        Ok(())
+    }
+    /// Sets options of the stacked layer `index` of decoder `instanceId` (0
+    /// is the first above the decoder), in the shape of `DecoderSpec.options`;
+    /// options left out keep their value. It decodes again. Rejects with
+    /// `invalidRequest` for a layer it does not have or an option or value
+    /// the layer's decoder does not take, and `captureInProgress` while
+    /// capturing.
+    pub async fn update_stacked_decoder(
+        this: Instance<Self>,
+        instance_id: String,
+        index: f64,
+        options: BTreeMap<String, JsonValue>,
+    ) -> Result<(), JsError> {
+        let _ = this;
+        if !(index >= 0.0 && index.fract() == 0.0 && index < 1000.0) {
+            return Err(PxError::invalid("`index` is a layer number").into());
+        }
+        api::update_stacked_decoder(instance_id, index as u32, options).await?;
+        settle(only(true, false, false, false, true)).await?;
+        Ok(())
+    }
+    /// Shows or hides lane `lane` (`DecoderLane.index`) of decoder
+    /// `instanceId` on the waveform. Rejects with `invalidRequest` for a lane
+    /// it does not have.
+    pub async fn set_decoder_lane_shown(
+        this: Instance<Self>,
+        instance_id: String,
+        lane: f64,
+        shown: bool,
+    ) -> Result<(), JsError> {
+        let _ = this;
+        if !(lane >= 0.0 && lane.fract() == 0.0 && lane < 100000.0) {
+            return Err(PxError::invalid("`lane` is a lane index").into());
+        }
+        api::set_decoder_lane_shown(instance_id, lane as i32, shown).await?;
+        settle(only(true, false, false, false, true)).await?;
+        Ok(())
+    }
+    /// Shows or hides the rows of layer `layer` of decoder `instanceId` on
+    /// the waveform (0 is the decoder, 1.. its stacked decoders; PXTOOL draws
+    /// a hidden layer as one empty row). Rejects with `invalidRequest` for a
+    /// layer it does not have.
+    pub async fn set_decoder_layer_shown(
+        this: Instance<Self>,
+        instance_id: String,
+        layer: f64,
+        shown: bool,
+    ) -> Result<(), JsError> {
+        let _ = this;
+        if !(layer >= 0.0 && layer.fract() == 0.0 && layer < 1000.0) {
+            return Err(PxError::invalid("`layer` is a layer number").into());
+        }
+        api::set_decoder_layer_shown(instance_id, layer as u32, shown).await?;
         settle(only(true, false, false, false, true)).await?;
         Ok(())
     }

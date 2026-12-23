@@ -61,17 +61,32 @@ export interface LaneSizes {
 
 export const defaultLaneSizes: LaneSizes = { top: 24, logic: 28, analog: 96, decode: 22 };
 
-/** A decoder's rows that have annotations (or its first row while it has none). */
-export function shownRows(d: DecoderState) {
-  const rows = d.rows.filter((r) => r.count > 0);
-  return rows.length > 0 ? rows : d.rows.slice(0, 1);
+/** A decoder's rows on the waveform, as PXTOOL's decode trace draws them
+ * (DecodeTrace::paint_mid): for each layer (the decoder, then its stacked
+ * decoders) that is shown, its shown lanes that have annotations; a hidden
+ * layer is one empty row (index `-(layer + 1)`) titled with its name. When
+ * nothing comes out, its first lane. `index` is `DecoderState.lanes[].index`. */
+export function shownRows(d: DecoderState): { index: number; title: string }[] {
+  const rows: { index: number; title: string }[] = [];
+  const layers = [{ name: d.name, shown: d.shown }, ...d.stack];
+  layers.forEach((layer, n) => {
+    if (!layer.shown) {
+      rows.push({ index: -(n + 1), title: layer.name });
+      return;
+    }
+    for (const l of d.lanes) {
+      if (l.layer === n && l.shown && l.count > 0) rows.push({ index: l.index, title: l.title });
+    }
+  });
+  if (rows.length === 0 && d.lanes.length > 0) rows.push({ index: d.lanes[0].index, title: d.lanes[0].title });
+  return rows;
 }
 
 /** The height of each lane's channel in points, by channel index. */
 export type ChannelHeights = Readonly<Record<number, number>>;
 
-/** Enabled traces top to bottom, then each decoder's rows that have
- * annotations (or its first row while it has none). A channel's lane is
+/** Enabled traces top to bottom, then each decoder's rows on the waveform
+ * (`shownRows`: PXTOOL's decode trace rows). A channel's lane is
  * `heights[channel]` tall when given, else the size of its kind. With math on
  * (and XY off) a math lane of the analog size follows the traces. */
 export function layoutLanes(

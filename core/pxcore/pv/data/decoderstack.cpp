@@ -364,6 +364,21 @@ bool DecoderStack::list_annotation(pv::data::decode::Annotation *ann,
 }
 
 
+uint64_t DecoderStack::row_annotation_size(const Row &row)
+{
+    auto iter = _rows.find(row);
+    if (iter != _rows.end())
+        return (*iter).second->get_annotation_size();
+    return 0;
+}
+bool DecoderStack::row_annotation(const Row &row, uint64_t index,
+                                  pv::data::decode::Annotation *ann)
+{
+    auto iter = _rows.find(row);
+    if (iter != _rows.end())
+        return (*iter).second->get_annotation(ann, index);
+    return false;
+}
 bool DecoderStack::list_row_title(int row, std::string &title)
 { 
     for (auto i = _rows.begin();i != _rows.end(); i++) {

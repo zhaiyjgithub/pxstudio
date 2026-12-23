@@ -2500,6 +2500,44 @@ pv::model::DecodeTrace *require_decoder(const std::string &instance_id, int *ind
     return trace;
 }
 
+/* Option `key` of a stacked layer's decoder `dec`, typed from `text`. */
+GVariant *stacked_option(const srd_decoder *dec, const std::string &key, const std::string &text)
+{
+    const srd_decoder_option *found = nullptr;
+    for (const GSList *o = dec->options; o && !found; o = o->next) {
+        const auto *opt = static_cast<const srd_decoder_option *>(o->data);
+        if (opt && opt->id && key == opt->id)
+            found = opt;
+    }
+    if (!found)
+        fail(ErrorCode::InvalidRequest, std::string(dec->id ? dec->id : "the decoder") + " has no option " + key);
+    return option_variant(found, text);
+}
+
+/* A decoder's row on the waveform: PXTOOL's gshow rows of one stack layer
+ * (DecodeTrace::paint_mid). */
+struct LaneRef {
+    pv::data::decode::Row row;
+    int layer;
+    bool shown;
+};
+
+/* Every layer's rows in stack order, each layer's in the core's row order. */
+std::vector<LaneRef> decoder_lanes(pv::data::DecoderStack *stack)
+{
+    std::vector<LaneRef> lanes;
+    const auto gshow = stack->get_rows_gshow();
+    int layer = 0;
+    for (auto *dec : stack->stack()) {
+        for (const auto &kv : gshow) {
+            if (kv.first.decoder() == dec->decoder())
+                lanes.push_back(LaneRef{kv.first, layer, kv.second});
+        }
+        layer++;
+    }
+    return lanes;
+}
+
 /* Stacks decoder `id` on the decoder `parent`; the parent's instance id. */
 std::string add_stacked_decoder(const std::string &id, const std::map<std::string, std::string> &options,
                                 const std::string &parent)
@@ -2520,17 +2558,8 @@ std::string add_stacked_decoder(const std::string &id, const std::map<std::strin
                                             (top->name ? top->name : "the decoder"));
     auto *sub = new pv::data::decode::Decoder(dec);
     try {
-        for (auto &kv : options) {
-            const srd_decoder_option *found = nullptr;
-            for (const GSList *o = dec->options; o && !found; o = o->next) {
-                const auto *opt = static_cast<const srd_decoder_option *>(o->data);
-                if (opt && opt->id && kv.first == opt->id)
-                    found = opt;
-            }
-            if (!found)
-                fail(ErrorCode::InvalidRequest, id + " has no option " + kv.first);
-            sub->set_option(found->id, option_variant(found, kv.second));
-        }
+        for (auto &kv : options)
+            sub->set_option(kv.first.c_str(), stacked_option(dec, kv.first, kv.second));
     } catch (...) {
         delete sub;
         throw;
@@ -2625,6 +2654,53 @@ void remove_stacked_decoder(rust::Str instance_id, uint32_t index)
     redecode(trace, slot);
 }
 
+void update_stacked_decoder(rust::Str instance_id, uint32_t index, rust::Vec<KeyValue> options)
+{
+    if (core().session->is_working())
+        fail(ErrorCode::CaptureInProgress, "a capture is running");
+    int slot = -1;
+    pv::model::DecodeTrace *trace = require_decoder(std::string(instance_id), &slot);
+    pv::data::DecoderStack *stack = trace->decoder();
+    if (static_cast<size_t>(index) + 1 >= stack->stack().size())
+        fail(ErrorCode::InvalidRequest, "the decoder has no stacked layer " + std::to_string(index));
+    pv::data::decode::Decoder *layer = *std::next(stack->stack().begin(), static_cast<long>(index) + 1);
+    // Every value is checked before any is set.
+    std::vector<std::pair<std::string, GVariant *>> values;
+    try {
+        for (auto &kv : options) {
+            const std::string key(kv.key);
+            values.emplace_back(key, stacked_option(layer->decoder(), key, std::string(kv.value)));
+        }
+    } catch (...) {
+        for (auto &v : values)
+            g_variant_unref(v.second);
+        throw;
+    }
+    stack->stop_decode_work();
+    for (auto &v : values)
+        layer->set_option(v.first.c_str(), v.second);
+    redecode(trace, slot);
+}
+
+void set_decoder_lane_shown(rust::Str instance_id, int32_t lane, bool shown)
+{
+    pv::data::DecoderStack *stack = require_decoder(std::string(instance_id))->decoder();
+    const std::vector<LaneRef> lanes = decoder_lanes(stack);
+    if (lane < 0 || static_cast<size_t>(lane) >= lanes.size())
+        fail(ErrorCode::InvalidRequest, "the decoder has no lane " + std::to_string(lane));
+    stack->set_rows_gshow(lanes[static_cast<size_t>(lane)].row, shown);
+    push(EventKind::DataUpdated);
+}
+
+void set_decoder_layer_shown(rust::Str instance_id, uint32_t layer, bool shown)
+{
+    pv::data::DecoderStack *stack = require_decoder(std::string(instance_id))->decoder();
+    if (static_cast<size_t>(layer) >= stack->stack().size())
+        fail(ErrorCode::InvalidRequest, "the decoder has no layer " + std::to_string(layer));
+    (*std::next(stack->stack().begin(), static_cast<long>(layer)))->show(shown);
+    push(EventKind::DataUpdated);
+}
+
 void set_decode_range(rust::Str instance_id, bool has_range, uint64_t start, uint64_t end)
 {
     pv::SigSession *s = core().session.get();
@@ -2689,6 +2765,8 @@ rust::Vec<DecoderRaw> decoders()
         r.running = stack->IsRunning();
         r.progress = stack->get_progress();
         r.error = rust::String(stack->error_message());
+        if (r.error.empty() && stack->out_of_memory())
+            r.error = rust::String("Out of memory");
         r.missing_channels = !stack->check_required_probes();
         if (!stack->stack().empty()) {
             pv::data::decode::Decoder *dec = stack->stack().front();
@@ -2712,6 +2790,7 @@ rust::Vec<DecoderRaw> decoders()
                 st.decoder_id = rust::String(layer->decoder()->id ? layer->decoder()->id : "");
                 st.name = rust::String(layer->decoder()->name ? layer->decoder()->name : "");
                 st.options_json = rust::String(decoder_options_json(layer));
+                st.shown = layer->shown();
                 r.stack.push_back(std::move(st));
             }
         }
@@ -2737,6 +2816,17 @@ rust::Vec<DecoderRaw> decoders()
             row.title = rust::String(title);
             row.count = stack->list_annotation_size(static_cast<uint16_t>(i));
             r.rows.push_back(std::move(row));
+        }
+        r.shown = !stack->stack().empty() && stack->stack().front()->shown();
+        const std::vector<LaneRef> lanes = decoder_lanes(stack);
+        for (size_t i = 0; i < lanes.size(); i++) {
+            LaneRaw lane;
+            lane.index = static_cast<int32_t>(i);
+            lane.layer = lanes[i].layer;
+            lane.title = rust::String(lanes[i].row.title());
+            lane.shown = lanes[i].shown;
+            lane.count = stack->row_annotation_size(lanes[i].row);
+            r.lanes.push_back(std::move(lane));
         }
         out.push_back(std::move(r));
     }
@@ -5352,10 +5442,15 @@ AnnSpansRaw render_decode_spans(rust::Str instance_id, int32_t row, double start
     if (!trace)
         return r;
     pv::data::DecoderStack *stack = trace->decoder();
-    if (row >= stack->list_rows_size())
+    // `row` is a lane: drawn only when it and its layer are shown
+    // (PXTOOL DecodeTrace::paint_mid).
+    const std::vector<LaneRef> lanes = decoder_lanes(stack);
+    if (static_cast<size_t>(row) >= lanes.size())
         return r;
-    const uint16_t row_index = static_cast<uint16_t>(row);
-    const uint64_t n = stack->list_annotation_size(row_index);
+    const LaneRef &lane = lanes[static_cast<size_t>(row)];
+    if (!lane.shown || !(*std::next(stack->stack().begin(), lane.layer))->shown())
+        return r;
+    const uint64_t n = stack->row_annotation_size(lane.row);
     r.status = RENDER_OK;
     if (n == 0)
         return r;
@@ -5368,7 +5463,7 @@ AnnSpansRaw render_decode_spans(rust::Str instance_id, int32_t row, double start
         uint64_t hi = n;
         while (lo < hi) {
             const uint64_t mid = lo + (hi - lo) / 2;
-            if (stack->list_annotation(&ann, row_index, mid) && static_cast<double>(ann.end_sample()) < at)
+            if (stack->row_annotation(lane.row, mid, &ann) && static_cast<double>(ann.end_sample()) < at)
                 lo = mid + 1;
             else
                 hi = mid;
@@ -5378,7 +5473,7 @@ AnnSpansRaw render_decode_spans(rust::Str instance_id, int32_t row, double start
 
     uint64_t i = first_ending_after(start, 0);
     while (i < n && r.spans.size() < max_spans) {
-        if (!stack->list_annotation(&ann, row_index, i))
+        if (!stack->row_annotation(lane.row, i, &ann))
             break;
         const double s0 = static_cast<double>(ann.start_sample());
         const double s1 = static_cast<double>(ann.end_sample());
