@@ -989,8 +989,10 @@ The server (`tiny_http`, `127.0.0.1:10110`, JSON-RPC 2.0, protocol `2025-03-26`,
 with the app, like PXTOOL's, and calls the same `api` functions as the UI, so an agent and the user share one
 session. It checks `Origin` and `Host` (local only, 403 otherwise), has no token (user decision), and refuses
 bodies over 4 MB. The 17 PXTOOL tools keep their names and input schemas
-(`ext/pxstudio-core/tests/fixtures/pxtool-tools.json` is the contract). `wait_capture` streams progress as SSE when
-asked. Files are written only to absolute paths; an existing file needs `overwrite: true` and is replaced through
+(`ext/pxstudio-core/tests/fixtures/pxtool-tools.json` is the contract). One deliberate difference in a result
+(user decision): `get_analyzer_results` moves a decoder's point-marker text `color:#rrggbb` (UART, I2C, SPI) out
+of `texts` into the entry's `color` field; PXTOOL passes it through as text, which an agent reads as noise.
+`wait_capture` streams progress as SSE when asked. Files are written only to absolute paths; an existing file needs `overwrite: true` and is replaced through
 a temporary sibling, so a failed write keeps the old file. Every `tools/call` and every server event goes to the
 structured log (source `mcp`) and to the panel's list of recent calls. The headless `nsh test` runner does not
 start the server (the test processes would fight for the port).

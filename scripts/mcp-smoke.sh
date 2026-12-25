@@ -99,6 +99,7 @@ step "get_analyzer_results"
 call get_analyzer_results "$(node -e 'console.log(JSON.stringify({analyzerId:process.argv[1],maxCount:20}))' "$AID")"
 check "annotations are listed" 'typeof s.total==="number" && s.returned>0'
 echo "   annotations: returned $(sc 's.returned') of $(sc 's.total')"
+js 'const t=JSON.parse(r.result.content[0].text);if(t.some(a=>a.texts.some(x=>/^color:#/.test(x))))process.exit(5)' || fail "a color marker is in the annotation texts"
 
 step "analyze_signal"
 call analyze_signal '{"channels":[0,1]}'
