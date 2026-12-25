@@ -995,6 +995,51 @@ a temporary sibling, so a failed write keeps the old file. Every `tools/call` an
 structured log (source `mcp`) and to the panel's list of recent calls. The headless `nsh test` runner does not
 start the server (the test processes would fight for the port).
 
+#### Tools, jobs, sessions and logs
+Beyond the 17 PXTOOL tools the server has PXStudio's own: 96 tools and 3 prompts in all. Per-tool detail (arguments,
+results, error codes) is in `ext/pxstudio-core/src/mcp/tools/README.md`; the groups are:
+| Group | What it covers |
+| --- | --- |
+| Devices, channels | device options, open device, channel and sample configuration, collect mode, demo pattern |
+| Trigger, glitch filter | logic and oscilloscope trigger, apply and clear the glitch filter |
+| Sessions, files | list, create and activate sessions; load, store and reset the configuration; `export_data` |
+| Data reading | `read_edges`, `read_samples`, `count_edges` (paged, read-only) |
+| Measurements, cursors, view | measurements, X and Y cursors, measure points, zoom, region, scale and offset |
+| Decoders, search, math, display | update and stack decoders, decode range, annotation format, search, protocol export, pattern search, math, FFT, XY, display options |
+| Analysis | `analyze_signal`, `find_glitches`, `find_stalls`, `find_jitter`, `measure_delay`, `check_setup_hold`, `estimate_baud_rate`, `analyze_protocol`, `analyze_dso`, `locate`, `get_job`, `cancel_job` |
+| Logs | `list_log_files`, `query_log`, `log_summary`, `group_log_errors`, `log_around`, `compare_log_runs` |
+| Prompts | `check_signal_quality`, `check_protocol_errors`, `analyze_last_run_errors` (they name the tools above) |
+**Jobs.** A scan over about 50 million edges, or one called with `background: true`, answers `{job_id, state: "running"}`
+and runs on its own thread. `get_job` gives progress and, when done, the result the call would have returned;
+`cancel_job` stops it. At most 4 run at once; a finished job is kept 10 minutes. `export_data` is a job too (`wait: true`
+returns the result directly).
+**Sessions.** Tools that run in a session take an optional `session_id`. When it is not the active session, the call makes
+it active, as a click on its tab does, which stops the capture of the session that was active. `open_device`,
+`create_session` and `activate_session` switch the active session as well. View, cursor and measure-point tools move what
+the user sees.
+**Logs.** The log is JSON Lines, one `logs/<start time>.jsonl` file per start of the app. `module` is one word in the form
+of the core's `LOG_PREFIX`: a lowercase letter, then lowercase letters, digits, `_`, `-` or `/` (`dslogic`, `input/csv`).
+A prefix that is a sentence (`got decoder info: 3`) stays in `msg` (user decision), so `module` is a short list of
+components and `group_log_errors` groups by module and message template.
+#### Connecting a client
+Start PXStudio (the server starts with it; the MCP sidebar panel shows the address and has Copy buttons), then:
+```sh
+claude mcp add --transport http pxstudio http://127.0.0.1:10110
+codex mcp add --url http://127.0.0.1:10110 pxstudio
+opencode --mcp http://127.0.0.1:10110
+```
+Kiro: add this to `mcp.json` (workspace `.kiro/settings/mcp.json` or the user file):
+```json
+{ "mcpServers": { "pxstudio": { "url": "http://127.0.0.1:10110/mcp" } } }
+```
+`scripts/mcp-smoke.sh [url]` checks a running app end to end (initialize, tools, open the demo device, capture, UART decode,
+signal analysis, CSV export, log queries, prompts) and exits non-zero at the first failing step. It changes the live
+session and writes its exports to a temp directory.
+Verified client run: Codex (`-c mcp_servers.pxstudio.url="http://127.0.0.1:10110/mcp"`) called get_devices, open_device,
+get_channels, start_capture, wait_capture, get_analyzer_options, estimate_baud_rate (114014 estimated, nearest 115200,
+confidence 0.98), add_analyzer, wait_analyzers, get_analyzer_results, analyze_signal, find_glitches and log_summary with no
+tool error. Pending: a run with Claude Code (not installed here), and the question whether 96 tools hurt a model's tool
+choice; if they do, per-group switches are the follow-up.
 #### What was redesigned, and why
 
 | PXTOOL / the old panel | PXStudio | Reason |
