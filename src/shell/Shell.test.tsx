@@ -213,7 +213,7 @@ test("the MCP panel is in the activity bar and the Log panel lists the messages"
   const app = await shell({ [layoutKey]: JSON.stringify(saved) });
   await app.waitFor("id:status-bar", { timeout: 150000 });
   await app.press("role:tab[MCP]");
-  await app.waitFor("Not available");
+  await app.waitFor("Connect an AI tool");
   await app.press("role:tab[Log]");
   await app.waitFor("label:Log messages", { timeout: 5000 });
   expect(app.count("Not available yet.")).toBe(0);

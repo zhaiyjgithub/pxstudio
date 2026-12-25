@@ -1,7 +1,6 @@
 //! The one place MCP calls are recorded (design §3.6, §4.5): the in-memory
-//! list of recent calls the panel shows. The structured logger is not in
-//! this branch; at merge, [`record`] and [`note`] are where `log::event`
-//! gets connected.
+//! list of recent calls the panel shows. [`record`] and [`note`] also write
+//! the structured log (source `mcp`).
 use std::{
     collections::VecDeque,
     sync::Mutex,
@@ -70,6 +69,19 @@ pub fn record(call: Call<'_>) {
         ms: call.ms as f64,
         args: summarize_args(call.args),
     };
+    crate::log::event(
+        if call.ok { crate::log::record::Level::Info } else { crate::log::record::Level::Warning },
+        "mcp",
+        Some("tools"),
+        &format!("tools/call {}", call.tool),
+        vec![
+            ("tool".into(), serde_json::json!(call.tool)),
+            ("ok".into(), serde_json::json!(call.ok)),
+            ("error".into(), serde_json::json!(call.error_code)),
+            ("ms".into(), serde_json::json!(call.ms)),
+            ("args".into(), serde_json::json!(summarize_args(call.args))),
+        ],
+    );
     {
         let mut calls = CALLS.lock().unwrap();
         calls.push_back(entry);
@@ -93,12 +105,13 @@ pub enum Level {
 }
 
 /// A line about the server itself (started, stopped, the port is in use,
-/// a session was switched for a call). Until the logger is connected, errors
-/// go to stderr.
+/// a session was switched for a call, a file is written).
 pub fn note(level: Level, message: &str) {
-    if level == Level::Error {
-        eprintln!("pxstudio mcp: {message}");
-    }
+    let level = match level {
+        Level::Error => crate::log::record::Level::Error,
+        Level::Info => crate::log::record::Level::Info,
+    };
+    crate::log::event(level, "mcp", Some("server"), message, Vec::new());
 }
 
 #[cfg(test)]

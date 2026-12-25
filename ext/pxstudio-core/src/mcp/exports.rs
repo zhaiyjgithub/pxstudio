@@ -57,8 +57,13 @@ async fn off_thread<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -
     rx.await.ok()
 }
 
-/// Starts the server once, when the app starts.
+/// Starts the server once, when the app starts. The headless runner of `nsh test`
+/// does not: every test process would fight for the one port (and log its
+/// failure), and the panel tests use fixtures.
 pub fn autostart() {
+    if crate::log::is_test_runner() {
+        return;
+    }
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         let _ = server::start();

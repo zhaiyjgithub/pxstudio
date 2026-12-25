@@ -79,7 +79,7 @@ fn default_dir() -> PathBuf {
 /// Whether this process is the headless runner of `nsh test` (its executable
 /// is `nsh-app-<name>-test`): its tests start a core and log like the app,
 /// and must not fill (and, by the retention, empty) the user's logs folder.
-fn is_test_runner() -> bool {
+pub(crate) fn is_test_runner() -> bool {
     std::env::current_exe()
         .ok()
         .and_then(|exe| exe.file_stem().map(|s| s.to_string_lossy().ends_with("-test")))
