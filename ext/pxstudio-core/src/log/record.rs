@@ -279,19 +279,26 @@ pub fn split_prefix(domain: &str, text: &str) -> (&'static str, Option<String>, 
     (source, module, rest.to_string())
 }
 
-/// Longest module name taken; a longer prefix is a sentence.
+/// Longest module name taken.
 const MODULE_MAX: usize = 40;
 
+/// The module is one word before the first colon, the form of the core's
+/// `LOG_PREFIX`es (`dslogic`, `lib_main`, `upstream-fx2lafw`, `input/csv`):
+/// a lowercase letter, then lowercase letters, digits, `_`, `-` or `/`.
+/// A prefix with a space (`got decoder info: 3`) is part of the message.
 fn split_module(text: &str) -> (Option<String>, &str) {
-    let end = text.bytes().position(|b| !(b.is_ascii_lowercase() || b == b'_' || b == b' ')).unwrap_or(0);
-    if end == 0 || end > MODULE_MAX || text.as_bytes().get(end) != Some(&b':') {
+    let bytes = text.as_bytes();
+    if !bytes.first().is_some_and(|b| b.is_ascii_lowercase()) {
         return (None, text);
     }
-    let module = text[..end].trim();
-    if module.is_empty() {
+    let end = bytes
+        .iter()
+        .position(|&b| !(b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-' | b'/')))
+        .unwrap_or(bytes.len());
+    if end > MODULE_MAX || bytes.get(end) != Some(&b':') {
         return (None, text);
     }
-    (Some(module.to_string()), text[end + 1..].trim_start())
+    (Some(text[..end].to_string()), text[end + 1..].trim_start())
 }
 
 /// A JSON object as extra fields.
@@ -433,17 +440,21 @@ mod tests {
         assert_eq!(split("DSView", "no prefix at all"), ("core", None, "no prefix at all".into()));
         assert_eq!(split("DSView", "decoder_stack: start"), ("decoder", Some("decoder_stack".into()), "start".into()));
         assert_eq!(split("DSView", "srd: loaded"), ("decoder", Some("srd".into()), "loaded".into()));
-        // A space is allowed in the module; trailing ones are not kept.
-        assert_eq!(split("sr", "usb device : open"), ("sr", Some("usb device".into()), "open".into()));
+        // The module is one word: a prefix with a space stays in the message.
+        assert_eq!(split("sr", "usb device : open"), ("sr", None, "usb device : open".into()));
+        assert_eq!(split("DSView", "got decoder info: 3"), ("core", None, "got decoder info: 3".into()));
+        // Digits, dashes and slashes as in the core's LOG_PREFIXes.
+        assert_eq!(split("sr", "upstream-fx2lafw: x"), ("sr", Some("upstream-fx2lafw".into()), "x".into()));
+        assert_eq!(split("sr", "input/csv: x"), ("sr", Some("input/csv".into()), "x".into()));
         // Only the first segment; the rest keeps its colons.
         assert_eq!(split("sr", "a: b: c"), ("sr", Some("a".into()), "b: c".into()));
         // Capitals, digits and punctuation before the colon are no module.
         assert_eq!(split("sr", "Found new DSLogic device count: 0"), ("sr", None, "Found new DSLogic device count: 0".into()));
-        assert_eq!(split("sr", "dev2: x"), ("sr", None, "dev2: x".into()));
+        assert_eq!(split("sr", "2dev: x"), ("sr", None, "2dev: x".into()));
         assert_eq!(split("sr", ": x"), ("sr", None, ": x".into()));
         assert_eq!(split("sr", " : x"), ("sr", None, " : x".into()));
         // A long sentence is no module.
-        let long = "this is a long sentence that has no business being a module name: x";
+        let long = "a_module_name_that_is_much_longer_than_forty_bytes: x";
         assert_eq!(split("sr", long), ("sr", None, long.into()));
         // The newline xlog's old callback adds goes.
         assert_eq!(split("sr", "dslogic: x\n"), ("sr", Some("dslogic".into()), "x".into()));

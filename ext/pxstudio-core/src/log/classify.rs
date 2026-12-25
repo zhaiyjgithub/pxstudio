@@ -87,10 +87,8 @@ pub struct Group {
 }
 /// Collects records into groups.
 ///
-/// The key is the module and the template: a core line such as
-/// `got decoder info: 3` has the module `got decoder info` (the module is the
-/// lowercase text before the first colon), so without the module `got
-/// decoder info: 3` and `got channel info: 3` would both be `<n>`.
+/// The key is the module and the template, so the same message of two
+/// components (`dslogic`, `dscope`) makes two groups.
 #[derive(Default)]
 pub struct Grouper {
     groups: HashMap<(Option<String>, String), Group>,
@@ -206,9 +204,9 @@ mod tests {
     #[test]
     fn the_module_is_part_of_the_key() {
         let mut g = Grouper::default();
-        g.add(&rec(1, Level::Warning, "core", Some("got decoder info"), "3"));
-        g.add(&rec(2, Level::Warning, "core", Some("got channel info"), "3"));
-        g.add(&rec(3, Level::Warning, "core", Some("got channel info"), "4"));
+        g.add(&rec(1, Level::Warning, "core", Some("dslogic"), "Open failed"));
+        g.add(&rec(2, Level::Warning, "core", Some("dscope"), "Open failed"));
+        g.add(&rec(3, Level::Warning, "core", Some("dscope"), "Open failed"));
         let groups = g.finish();
         assert_eq!(groups.iter().map(|g| g.count).collect::<Vec<_>>(), [2, 1]);
     }

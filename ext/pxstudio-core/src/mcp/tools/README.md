@@ -105,20 +105,13 @@ asks for it because the prompt is for one decoder, `list_analyzers` with `loaded
 JSON-RPC `-32602`. The prompts name tools of the analysis phases that are built elsewhere: `analyze_signal`,
 `find_glitches`, `find_jitter`, `analyze_protocol`, `locate` (design §6.7), `get_analyzer_results`,
 `list_analyzers`, `get_capture_status` (phase 2).
-## Open point: sentence-like `module` values
-`log::record::split_prefix` takes the text before the first colon as the `module` when it is lowercase letters,
-underscores and spaces only and at most 40 characters. A core line such as `got decoder info: 3` becomes
-module `got decoder info`, message `3`. Effects:
-- `query_log` `module` filter: the value set is not a short list of components, so a filter by module finds a
-  message's first words rather than a component, and `source`/`contains` are the useful filters. The text is not
-  lost (module + msg together), but a `contains` search for the first words does not match the `msg`.
-- `group_log_errors`: grouping by the message alone would merge unrelated events (`got decoder info: 3` and
-  `got channel info: 3` are both `<n>`). The groups therefore include the module in the key; the result is correct
-  and the `module` field shows the lead words. Real prefixes (`dslogic`, `lib_main`) are unaffected.
-- Only lines that begin in lowercase are hit: `Failed to ...:`, `can't ...:` and `SigSession::...` have no module.
-Suggestion (not done: `record.rs` is phase 1 code and the call is the owner's): keep a module only when it is one
-word (`[a-z_]+`, no spaces), and leave sentence-like prefixes in `msg`. Then `module` is a short list of
-components, `contains` finds the lead words, and the module no longer needs to be part of the group key.
+## The `module` field
+`log::record::split_prefix` takes a `module` only when the text before the first colon is one word in the form of
+the core's `LOG_PREFIX`es: a lowercase letter, then lowercase letters, digits, `_`, `-` or `/` (`dslogic`,
+`lib_main`, `upstream-fx2lafw`, `input/csv`), at most 40 bytes. A prefix with a space (`got decoder info: 3`) stays
+in `msg` (user decision after phase 7), so `module` is a short list of components and `contains` finds the lead
+words. `group_log_errors` keys groups by module and template, so the same message of two drivers is two groups.
+
 ## Data reading tools (`data.rs`, design §6.4)
 `read_edges`, `read_samples`, `count_edges`: read-only, they take `session_id`. An edge is the sample
 where the level changes; sample 0 is never one. Ranges are inclusive and default to the whole capture;
