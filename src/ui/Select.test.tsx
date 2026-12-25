@@ -34,3 +34,11 @@ test("a long title is cut short and the chevron stays inside the box", async () 
   expect(chevron.y).toBeGreaterThanOrEqual(box.y);
   expect(chevron.y + chevron.height).toBeLessThanOrEqual(box.y + box.height);
 });
+test("the list is as wide as its longest row, not as the trigger", async () => {
+  const app = await fixture();
+  await app.press("label:Device");
+  const option = app.layout("role:option[A device with a name far longer than its box]")!;
+  // The trigger is 112pt; the 44-character title needs more than that.
+  expect(option.width).toBeGreaterThan(250);
+  expect(option.clipped).toBe(false);
+});
