@@ -382,11 +382,9 @@ export const en = {
   "log.fileLevel4": "Debug",
   "log.fileLevel5": "Detail",
   "log.save": "Save log to file",
-  "log.append": "Add to the existing file",
-  "log.appendHelp": "Applies when saving starts. Off starts the file empty.",
   "log.fileSize": "%{size} bytes",
   "log.fileMissing": "No file yet",
-  "log.openFile": "Open file",
+  "log.openFile": "Open log folder",
   "log.clearFile": "Clear file",
 
   // MCP

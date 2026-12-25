@@ -17,8 +17,8 @@ export const storageKey = "pxstudio.log.v1";
 export const fileStorageKey = "pxstudio.log.file.v1";
 /** What the core logs, from none up to detail (xlog's 0 to 5). */
 export const fileLevels = [0, 1, 2, 3, 4, 5] as const;
-/** PXTOOL's defaults: info, no file, start the file empty. */
-export const defaultFileSettings: LogSettings = { level: 3, saveToFile: false, append: false };
+/** Info, saved to the file (every start has its own file, so there is no "append"). */
+export const defaultFileSettings: LogSettings = { level: 3, saveToFile: true };
 /** Entries kept; the oldest go first. */
 export const capacity = 1000;
 export interface LogEntry {
@@ -43,13 +43,13 @@ export interface Log {
   setExact: (exact: boolean) => void;
   /** The selected match: an index into `shown()`, -1 for none. */
   current: Accessor<number>;
-  /** The core's log: its level, file settings and the file's state; `undefined` until read. */
+  /** The log: its level, file settings and this start's file's state; `undefined` until read. */
   file: Accessor<LogOptions | undefined>;
   /** Changes some of the core's log settings; saved and applied again at startup. */
   setFile: (patch: Partial<LogSettings>) => void;
-  /** Empties the log file while it is written, else deletes it. */
+  /** Empties this start's log file. */
   clearFile: () => void;
-  /** Opens the log file with the system's program for it. */
+  /** Opens the folder of the log files. */
   openFile: () => void;
   /** Reads the file's state again (its size grows as the core logs). */
   refreshFile: () => void;
@@ -82,16 +82,16 @@ export function parseLevel(text: string | null): LogLevel {
     return "info";
   }
 }
-/** The saved file settings; anything else is none (the core's own). */
+/** The saved file settings; anything else is none (the defaults). The `append` the first version saved is ignored. */
 export function parseFileSettings(text: string | null): LogSettings | null {
   if (!text) return null;
   try {
-    const v = JSON.parse(text) as Partial<Record<keyof LogSettings, unknown>> | null;
+    const v = JSON.parse(text) as Partial<Record<keyof LogSettings | "append", unknown>> | null;
     if (!v || typeof v !== "object") return null;
     const level = v.level;
     if (typeof level !== "number" || !Number.isInteger(level) || level < 0 || level > 5) return null;
-    if (typeof v.saveToFile !== "boolean" || typeof v.append !== "boolean") return null;
-    return { level, saveToFile: v.saveToFile, append: v.append };
+    if (typeof v.saveToFile !== "boolean") return null;
+    return { level, saveToFile: v.saveToFile };
   } catch {
     return null;
   }
@@ -136,7 +136,7 @@ export function createLog(core: Core, now: () => Date = () => new Date()): Log {
   const setFile = (patch: Partial<LogSettings>) => {
     const now = file();
     const next: LogSettings = {
-      ...(now ? { level: now.level, saveToFile: now.saveToFile, append: now.append } : defaultFileSettings),
+      ...(now ? { level: now.level, saveToFile: now.saveToFile } : defaultFileSettings),
       ...patch,
     };
     void App.setLogOptions(next).then(

@@ -56,21 +56,11 @@ export function LogFileOptions(props: { log: Log }) {
           <Checkbox
             accessibilityLabel={t("log.save")}
             testID="log:save"
-            checked={file()?.saveToFile ?? false}
+            checked={file()?.saveToFile ?? true}
             onCheckedChange={({ checked }) => log.setFile({ saveToFile: checked })}
           />
-          <Label text={t("log.save")} onPress={() => log.setFile({ saveToFile: !(file()?.saveToFile ?? false) })} />
+          <Label text={t("log.save")} onPress={() => log.setFile({ saveToFile: !(file()?.saveToFile ?? true) })} />
         </View>
-        <View class="h-7 flex-row items-center gap-2">
-          <Checkbox
-            accessibilityLabel={t("log.append")}
-            testID="log:append"
-            checked={file()?.append ?? false}
-            onCheckedChange={({ checked }) => log.setFile({ append: checked })}
-          />
-          <Label text={t("log.append")} onPress={() => log.setFile({ append: !(file()?.append ?? false) })} />
-        </View>
-        <Text class="text-xs text-muted-foreground">{t("log.appendHelp")}</Text>
         <View class="gap-1">
           <Text class="text-xs text-muted-foreground" testID="log:path">
             {file()?.path ?? ""}

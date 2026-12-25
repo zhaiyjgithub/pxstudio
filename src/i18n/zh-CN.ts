@@ -382,11 +382,9 @@ export const zhCN: Record<keyof typeof en, string> = {
   "log.fileLevel4": "调试",
   "log.fileLevel5": "详细",
   "log.save": "保存日志到文件",
-  "log.append": "追加到已有文件",
-  "log.appendHelp": "开始保存时生效；关闭则从空文件开始。",
   "log.fileSize": "%{size} 字节",
   "log.fileMissing": "还没有文件",
-  "log.openFile": "打开文件",
+  "log.openFile": "打开日志文件夹",
   "log.clearFile": "清空文件",
 
   // MCP

@@ -76,9 +76,21 @@ fn default_dir() -> PathBuf {
     base.join(ID).join("logs")
 }
 
+/// Whether this process is the headless runner of `nsh test` (its executable
+/// is `nsh-app-<name>-test`): its tests start a core and log like the app,
+/// and must not fill (and, by the retention, empty) the user's logs folder.
+fn is_test_runner() -> bool {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.file_stem().map(|s| s.to_string_lossy().ends_with("-test")))
+        .unwrap_or(false)
+}
+
 impl Logger {
     fn start() -> Self {
-        let dir = std::env::var_os("PXSTUDIO_LOG_DIR").map(PathBuf::from).unwrap_or_else(default_dir);
+        let dir = std::env::var_os("PXSTUDIO_LOG_DIR").map(PathBuf::from).unwrap_or_else(|| {
+            if is_test_runner() { std::env::temp_dir().join("pxstudio-test-logs") } else { default_dir() }
+        });
         let header = LogRecord::new(Level::Info, "app", Some("start"), "PXStudio started").with_fields(vec![
             ("version".into(), json!(env!("CARGO_PKG_VERSION"))),
             ("core_version".into(), json!(env!("CARGO_PKG_VERSION"))),
