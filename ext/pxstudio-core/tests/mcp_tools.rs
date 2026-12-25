@@ -126,6 +126,19 @@ fn the_tools_on_the_demo_device() {
     let demo_id = demo["id"].as_str().unwrap().to_string();
     assert!(list.iter().all(|d| d["id"].is_string() && d["is_active"].is_boolean()));
     assert_eq!(ok("get_devices", json!({}))["count"], list.len());
+    // ---- overwrite never deletes a file the writer then fails to replace ----
+    if !block_on(api::capture_status()).unwrap().have_data {
+        let keep = scratch("keep.dsl");
+        std::fs::write(&keep, "old").unwrap();
+        assert_eq!(code("save_capture", json!({ "filepath": path(&keep), "overwrite": true })), "noData");
+        assert_eq!(std::fs::read_to_string(&keep).unwrap(), "old");
+        let keep_dir = scratch("keep-dir");
+        std::fs::create_dir_all(&keep_dir).unwrap();
+        std::fs::write(keep_dir.join("channel_0.csv"), "old").unwrap();
+        assert_eq!(code("export_raw_data_csv", json!({ "directory": path(&keep_dir), "digitalChannels": [0], "overwrite": true })), "noData");
+        assert_eq!(std::fs::read_to_string(keep_dir.join("channel_0.csv")).unwrap(), "old");
+        assert_eq!(std::fs::read_dir(&keep_dir).unwrap().count(), 1);
+    }
     // ---- start_capture opens the device and captures ----
     block_on(api::set_demo_pattern("protocol".into())).expect("pattern");
     assert_eq!(code("start_capture", json!({ "deviceId": "no-such-device" })), "missingDevice");
@@ -263,6 +276,7 @@ fn the_tools_on_the_demo_device() {
     assert_eq!(code("save_capture", json!({ "filepath": "capture.dsl" })), "invalidRequest");
     ok("save_capture", json!({ "filepath": path(&saved) }));
     assert!(std::fs::metadata(&saved).unwrap().len() > 0);
+    assert!(std::fs::read_dir(saved.parent().unwrap()).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with(".pxstudio-tmp")));
     assert_eq!(code("save_capture", json!({ "filepath": path(&saved) })), "invalidRequest");
     ok("save_capture", json!({ "filepath": path(&saved), "overwrite": true }));
     assert_eq!(code("load_capture", json!({ "filepath": "capture.dsl" })), "invalidRequest");

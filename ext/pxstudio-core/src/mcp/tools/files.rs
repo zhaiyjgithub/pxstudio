@@ -61,18 +61,45 @@ async fn save_capture_impl(args: Args) -> Result<Value, PxError> {
     let path = str_arg(&args.params, "filepath").ok_or_else(|| PxError::invalid("missing filepath"))?;
     let path = paths::output_file(path, overwrite(&args))?;
     require_device().await?;
+    let status = api::capture_status().await?;
+    if status.state.is_running() {
+        return Err(PxError::new(PxErrorCode::SessionBusy, "a capture is running; stop it before saving"));
+    }
+    if !status.have_data {
+        return Err(PxError::new(PxErrorCode::NoData, "there is no captured data to save"));
+    }
     paths::note_write("save_capture", &path);
-    remove_for_overwrite(&path)?;
-    api::save(path.to_string_lossy().into_owned(), |_| {}).await?;
+    let temp = temp_sibling(&path);
+    let result = api::save(temp.to_string_lossy().into_owned(), |_| {}).await;
+    commit_temps(vec![(temp, path.clone())], result.is_ok())?;
+    result?;
     Ok(json!({ "status": "saved", "path": path }))
 }
-/// `overwrite` replaces the file: the old one goes first, so the writer
-/// never meets it.
-fn remove_for_overwrite(path: &std::path::Path) -> Result<(), PxError> {
-    if path.is_file() {
-        std::fs::remove_file(path).map_err(|e| PxError::new(PxErrorCode::ExportFailed, format!("cannot replace {}: {e}", path.display())))?;
+/// A hidden sibling of `path` (same folder, same extension) that a writer
+/// fills; it replaces `path` only when the write succeeded, so a failed
+/// overwrite leaves the old file alone.
+fn temp_sibling(path: &std::path::Path) -> PathBuf {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let temp = format!(".pxstudio-tmp-{}-{name}", std::process::id());
+    let _ = std::fs::remove_file(path.with_file_name(&temp));
+    path.with_file_name(temp)
+}
+/// Moves each temp file over its target when `ok`, else deletes the temps.
+fn commit_temps(files: Vec<(PathBuf, PathBuf)>, ok: bool) -> Result<(), PxError> {
+    if !ok {
+        for (temp, _) in &files {
+            let _ = std::fs::remove_file(temp);
+        }
+        return Ok(());
     }
-    Ok(())
+    let mut failure = None;
+    for (temp, path) in &files {
+        if let Err(e) = std::fs::rename(temp, path) {
+            let _ = std::fs::remove_file(temp);
+            failure.get_or_insert_with(|| PxError::new(PxErrorCode::ExportFailed, format!("cannot replace {}: {e}", path.display())));
+        }
+    }
+    failure.map_or(Ok(()), Err)
 }
 // ---- close_capture ----
 async fn close_capture_impl(args: Args) -> Result<Value, PxError> {
@@ -155,18 +182,31 @@ async fn export_raw(args: Args, format: &'static str, ext: &'static str) -> Resu
         paths::check_free(&t.path, over)?;
     }
     paths::make_dir(&dir)?;
+    // Every file is written beside its target first and moved in once all
+    // of them are done, so a failure leaves the old set as it was.
+    let mut staged = Vec::new();
     let mut written = Vec::new();
+    let mut failure = None;
     for t in targets {
         paths::note_write(tool, &t.path);
-        remove_for_overwrite(&t.path)?;
+        let temp = temp_sibling(&t.path);
         let options = ExportOptions {
-            path: t.path.to_string_lossy().into_owned(),
+            path: temp.to_string_lossy().into_owned(),
             format: Some(format.to_string()),
             channels: t.channels,
             ..Default::default()
         };
-        api::export(options, |_| {}).await?;
+        let result = api::export(options, |_| {}).await;
+        staged.push((temp, t.path.clone()));
         written.push(t.path);
+        if let Err(e) = result {
+            failure = Some(e);
+            break;
+        }
+    }
+    commit_temps(staged, failure.is_none())?;
+    if let Some(e) = failure {
+        return Err(e);
     }
     Ok(json!({ "directory": dir, "files": written }))
 }
@@ -208,10 +248,10 @@ async fn export_data_table_csv_impl(args: Args) -> Result<Value, PxError> {
         api::set_annotation_format(id.clone(), format.to_string()).await?;
     }
     paths::note_write("export_data_table_csv", &path);
-    remove_for_overwrite(&path)?;
+    let temp = temp_sibling(&path);
     let result = api::export_protocol(
         ProtocolExportOptions {
-            path: path.to_string_lossy().into_owned(),
+            path: temp.to_string_lossy().into_owned(),
             instance_id: id.clone(),
             rows: None,
             format: Some(ProtocolExportFormat::Csv),
@@ -223,6 +263,7 @@ async fn export_data_table_csv_impl(args: Args) -> Result<Value, PxError> {
     if radix.is_some_and(|f| f != previous) {
         let _ = api::set_annotation_format(id.clone(), previous).await;
     }
+    commit_temps(vec![(temp, path.clone())], result.is_ok())?;
     result?;
     Ok(json!({ "status": "exported", "path": path, "analyzerId": id }))
 }
@@ -248,6 +289,22 @@ mod tests {
         assert_eq!((t.len(), t[0].path.clone(), t[0].channels.clone()), (1, PathBuf::from("/out/raw_data.csv"), None));
         let t = targets(Path::new("/out"), "bin", false, &[0, 1], &[]);
         assert_eq!((t.len(), t[0].path.clone(), t[0].channels.clone()), (1, PathBuf::from("/out/raw_data.bin"), Some(vec![0, 1])));
+    }
+    #[test]
+    fn failed_write_keeps_the_old_file() {
+        let dir = std::env::temp_dir().join(format!("pxs-files-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("a.csv");
+        std::fs::write(&target, "old").unwrap();
+        let temp = temp_sibling(&target);
+        std::fs::write(&temp, "partial").unwrap();
+        commit_temps(vec![(temp.clone(), target.clone())], false).unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "old");
+        assert!(!temp.exists());
+        std::fs::write(&temp, "new").unwrap();
+        commit_temps(vec![(temp, target.clone())], true).unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "new");
+        let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]
     fn radix_types() {
