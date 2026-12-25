@@ -78,14 +78,14 @@ async fn save_capture_impl(args: Args) -> Result<Value, PxError> {
 /// A hidden sibling of `path` (same folder, same extension) that a writer
 /// fills; it replaces `path` only when the write succeeded, so a failed
 /// overwrite leaves the old file alone.
-fn temp_sibling(path: &std::path::Path) -> PathBuf {
+pub(super) fn temp_sibling(path: &std::path::Path) -> PathBuf {
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let temp = format!(".pxstudio-tmp-{}-{name}", std::process::id());
     let _ = std::fs::remove_file(path.with_file_name(&temp));
     path.with_file_name(temp)
 }
 /// Moves each temp file over its target when `ok`, else deletes the temps.
-fn commit_temps(files: Vec<(PathBuf, PathBuf)>, ok: bool) -> Result<(), PxError> {
+pub(super) fn commit_temps(files: Vec<(PathBuf, PathBuf)>, ok: bool) -> Result<(), PxError> {
     if !ok {
         for (temp, _) in &files {
             let _ = std::fs::remove_file(temp);

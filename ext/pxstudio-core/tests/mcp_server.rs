@@ -2,7 +2,7 @@
 //! `initialize`, `ping`, `tools/list`, notifications (204), the paths and
 //! methods, the `Origin` and `Host` checks (403), the body limit (413), a
 //! port that is taken (the start fails, the state is `Stopped`) and a
-//! restart. `tools/list` is the 17 PXTOOL tools (`tests/mcp_tools.rs` checks them).
+//! restart. `tools/list` starts with the 17 PXTOOL tools (`tests/mcp_tools.rs` checks them).
 //!
 //! The server needs no device here; the core is not started.
 use std::{
@@ -28,6 +28,19 @@ struct Reply {
     body: String,
 }
 
+/// The body of a chunked answer.
+fn unchunk(mut rest: &str) -> String {
+    let mut out = String::new();
+    while let Some((size, after)) = rest.split_once("\r\n") {
+        let n = usize::from_str_radix(size.trim(), 16).unwrap_or(0);
+        if n == 0 || after.len() < n {
+            break;
+        }
+        out.push_str(&after[..n]);
+        rest = after[n..].trim_start_matches("\r\n");
+    }
+    out
+}
 /// Sends `raw` and reads the reply until the server closes the connection or
 /// the body is complete.
 fn exchange(port: u16, raw: &[u8]) -> Reply {
@@ -44,9 +57,12 @@ fn exchange(port: u16, raw: &[u8]) -> Reply {
             let length = head
                 .lines()
                 .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap()));
-            if n == 0 || length.is_some_and(|l| body.len() >= l) {
+            // A long answer (the tool list) comes chunked, without a length.
+            let chunked = head.to_ascii_lowercase().contains("transfer-encoding: chunked");
+            if n == 0 || length.is_some_and(|l| body.len() >= l) || (chunked && body.ends_with("0\r\n\r\n")) {
                 let status = head.split_whitespace().nth(1).unwrap().parse().unwrap();
-                return Reply { status, headers: head.to_string(), body: body.to_string() };
+                let body = if chunked { unchunk(body) } else { body.to_string() };
+                return Reply { status, headers: head.to_string(), body };
             }
         }
         if n == 0 {
@@ -88,7 +104,7 @@ fn initialize_ping_and_lists() {
     assert!(r["result"]["capabilities"]["tools"].is_object());
     assert!(r["result"]["capabilities"]["prompts"].is_object());
     assert_eq!(rpc(port, "ping", Value::Null)["result"], json!({}));
-    assert_eq!(rpc(port, "tools/list", Value::Null)["result"]["tools"].as_array().unwrap().len(), 17, "the PXTOOL tools");
+    assert!(rpc(port, "tools/list", Value::Null)["result"]["tools"].as_array().unwrap().len() >= 17, "the PXTOOL tools and the PXStudio ones");
     assert_eq!(rpc(port, "prompts/list", Value::Null)["result"], json!({ "prompts": [] }));
     assert_eq!(rpc(port, "nope", Value::Null)["error"]["code"], -32601);
     let r = rpc(port, "tools/call", json!({ "name": "missing", "arguments": {} }));

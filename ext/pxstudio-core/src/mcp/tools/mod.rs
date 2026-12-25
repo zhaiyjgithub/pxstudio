@@ -26,6 +26,12 @@ pub mod paths;
 pub mod pxtool;
 pub mod schemas;
 pub mod util;
+pub mod decode;
+pub mod device;
+pub mod sessions;
+pub mod shape;
+pub mod trigger;
+pub mod view;
 
 /// What a handler gets: the validated arguments (an object) and the session
 /// the call is for, already active.
@@ -51,7 +57,11 @@ pub struct Tool {
 
 /// The tools of every group.
 fn all() -> Vec<Tool> {
-    pxtool::tools()
+    let mut tools = pxtool::tools();
+    for group in [device::tools, trigger::tools, sessions::tools, view::tools, decode::tools] {
+        tools.extend(group());
+    }
+    tools
 }
 
 /// The registry, built once.

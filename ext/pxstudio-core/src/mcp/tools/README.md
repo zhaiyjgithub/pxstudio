@@ -54,3 +54,28 @@ failed write (the client left) cancels the wait within a second.
 PXTOOL's `ErrorCode` names, as `PxErrorCode::name()`: a bad argument is `invalidRequest` (schema check
 before the handler); no device `missingDevice`; no data `noData`; an unknown decoder `decoderNotFound`; a
 channel that is not there `channelNotFound`; what PXTOOL refuses `configNotSupported`.
+# PXStudio tools, phase 4 (design §6.1 to 6.3, 6.5, 6.6)
+Code: `device.rs`, `trigger.rs`, `sessions.rs`, `view.rs`, `decode.rs`; `shape.rs` has the JSON form of the
+model types (they are `JsObject`s, not serde types), enum names and the argument and schema helpers.
+Tests: `tests/mcp_studio_tools.rs` (every tool on the demo device: a success, failures, and the read tool
+returning what the write tool set). Names are lower-case with underscores; names of enum values are
+snake_case (`positive_duty`, `ch0_and_ch1`) and any case is accepted on input. Units are in the field names
+(`sample_rate_hz`, `holdoff_ns`, `time_s`); positions come as `sample` and, where the rate is known, `time_s`.
+Every tool whose handler runs in a session takes the optional `session_id` (it is in the schema and in the
+description). When it is not the active session, the call first makes it the active one, as a click on its
+tab does, and that stops the capture of the session that was active. The tools that do not take it:
+`list_sessions`, `create_session`, `activate_session`, `list_export_formats`, `get_display_options`,
+`set_display_options`.
+| Group | Tools | Notes |
+| --- | --- | --- |
+| Device, channels (4.1) | `list_device_options`, `set_device_option`, `open_device`, `get_channel_config`, `set_channel_config`, `get_sample_config`, `set_sample_config`, `set_collect_mode`, `set_demo_pattern` | Two read tools beyond design §6.1 (`get_channel_config`, `get_sample_config`): without them a write could not be read back. `set_device_option` takes a boolean, a number, or a choice's id or label by the option's kind. `set_channel_config` covers the trace (`name`, `enabled`, `color`) and the vertical settings (`vdiv_mv`, `offset`, `coupling`, `factor`). `set_sample_config` applies work mode, rate, limit, timebase in that order. `open_device` closes the device that was open in the session. |
+| Trigger, glitch filter (4.2) | `get_trigger`, `set_logic_trigger`, `set_dso_trigger`, `get_glitch_filter`, `apply_glitch_filter`, `clear_glitch_filter` | The setters change only the fields passed. The demo has no advanced or serial trigger (`configNotSupported`). DSO trigger `level` is in millivolts. `apply_glitch_filter` rewrites the captured data (`clear_glitch_filter` restores it). |
+| Sessions, files (4.3) | `list_sessions`, `create_session`, `activate_session`, `load_config`, `store_config`, `default_config`, `list_export_formats`, `export_data` | `create_session` makes a new tab (demo, or a .dsl by `path`) and activates it. `export_data` is synchronous (the job mechanism is phase 6) and writes through a temp sibling like the PXTOOL exports, with the path rules above and `overwrite`. `default_config` drops the decoders you added. |
+| Measurements, cursors, view (4.4) | `get_measurements`, `get_dso_measurements`, `dso_auto_set`, `add_cursor`, `move_cursor`, `remove_cursor`, `clear_cursors`, `add_y_cursor`, `move_y_cursor`, `remove_y_cursor`, `clear_y_cursors`, `set_measure_point`, `clear_measure_point`, `get_view`, `zoom`, `zoom_fit`, `show_region`, `set_scale_offset` | The view tools move the waveform the user sees (stated in their descriptions). They return the view: width, scale, offset, cursors with `time_s`. `clear_measure_point` is its own tool. `show_region` leaves a margin around the region. `dso_auto_set` needs a running capture. |
+| Decoders, search, functions, display (4.5) | `update_analyzer`, `add_stacked_analyzer`, `update_stacked_analyzer`, `remove_stacked_analyzer`, `set_decode_range`, `set_annotation_format`, `get_analyzer_state`, `wait_analyzers`, `search_annotations`, `export_protocol`, `search_pattern`, `get_functions`, `set_math`, `set_fft`, `set_xy`, `get_display_options`, `set_display_options` | `get_analyzer_state` is an extra read tool (range, annotation format and stack, which `list_analyzers` does not show). `search_pattern` has one mode for the next or previous match and `all: true` for the list. `set_math` takes `sources: [a, b]`. The demo device opens with default decoders (I2C with an EEPROM layer, UART), so a fresh session already has analyzers. |
+## Side effects
+Setters change the live session and the UI follows. `open_device`, `create_session`, `activate_session` and
+`session_id` can switch the active session (stopping the capture of the one left). `set_sample_config`
+with a new work mode changes the channels. `default_config` and `load_config` rewrite the session
+configuration. View, cursor and measure-point tools move what the user sees. Every file write is noted in
+the log with its full path.
