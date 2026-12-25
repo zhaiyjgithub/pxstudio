@@ -22,6 +22,7 @@ pub mod error;
 pub mod exports;
 mod ffi;
 pub mod log;
+pub mod mcp;
 pub mod model;
 pub mod paths;
 pub mod protocol_export;
@@ -38,5 +39,6 @@ fn native(registry: &mut Registry) {
     registry
         .module::<exports::App>()
         .module::<exports::Decoders>()
+        .module::<mcp::exports::Mcp>()
         .class::<exports::Session>();
 }

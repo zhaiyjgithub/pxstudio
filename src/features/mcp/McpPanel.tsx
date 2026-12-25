@@ -1,57 +1,121 @@
-// The MCP sidebar panel (PXTOOL's "MCP Server" tab): the server's status and
-// switch, and the commands that connect an AI tool to it. The core has no
-// server yet, so the status says so and the controls that need one are off,
-// each with its reason; the commands can be copied now.
+// The MCP sidebar panel (PXTOOL's "MCP Server" tab): whether the server runs
+// and where, or why it does not; Start, Stop and Restart; the commands that
+// connect an AI tool; and the calls it has served lately. The motion
+// inventory and what was redesigned are in NOTES.md.
 import { Scroll, Text, View } from "nsh";
 import {
   Alert,
   AlertDescription,
   AlertTitle,
-  Badge,
   Button,
-  Field,
+  DataTable,
+  type DataTableColumn,
   FieldDescription,
-  FieldLabel,
+  motionClass,
   Separator,
-  Switch,
   toast,
 } from "../../ui";
 import { t } from "../../i18n";
-import { address, connectCommands, createMcp } from "./mcp";
-export function McpPanel() {
-  const mcp = createMcp();
-  const unavailable = () => mcp.status().state === "unavailable";
-  const reason = () => {
-    const s = mcp.status();
-    return s.state === "unavailable" ? s.reason : "";
+import { clock, connectCommands, createMcp, type McpAction, type McpSource, port } from "./mcp";
+
+interface Row {
+  time: string;
+  tool: string;
+  result: string;
+  ms: string;
+}
+
+const columns = (): DataTableColumn[] => [
+  { key: "time", title: t("mcp.colTime"), width: 72 },
+  { key: "tool", title: t("mcp.colTool"), width: 120, grow: 1 },
+  { key: "result", title: t("mcp.colResult"), width: 110 },
+  { key: "ms", title: t("mcp.colMs"), width: 56 },
+];
+
+export function McpPanel(props: { source?: McpSource }) {
+  const mcp = createMcp(props.source);
+  const view = () => mcp.view();
+  const running = () => view().state === "running";
+  const unavailable = () => view().state === "unavailable";
+  const served = () => {
+    const v = view();
+    return v.state === "running" ? v.address : "";
   };
+  const failure = () => {
+    const v = view();
+    return v.state === "failed" ? v : null;
+  };
+  const title = () => {
+    switch (view().state) {
+      case "running":
+        return t("mcp.running");
+      case "unavailable":
+        return t("mcp.unavailable");
+      default:
+        return t("mcp.stopped");
+    }
+  };
+  // Static class strings, so the build's class check sees them.
+  const dot = () => {
+    switch (view().state) {
+      case "running":
+        return "bg-success";
+      case "failed":
+        return "bg-destructive";
+      default:
+        return "bg-muted-foreground";
+    }
+  };
+  const rows = (): Row[] =>
+    mcp.calls().map((c) => ({
+      time: clock(c.time),
+      tool: c.tool,
+      result: c.ok ? t("mcp.ok") : c.errorCode,
+      ms: String(Math.round(c.ms)),
+    }));
+  // The button for an action: busy while it runs, off while another does or the core has not reported.
+  const action = (a: McpAction, label: string, accessibilityLabel: string, icon: "play" | "square" | "rotate-cw", enabled: boolean) => (
+    <Button
+      variant="outline"
+      icon={icon}
+      label={label}
+      accessibilityLabel={accessibilityLabel}
+      busy={mcp.busy() === a}
+      disabled={unavailable() || !enabled || (mcp.busy() !== null && mcp.busy() !== a)}
+      onPress={() => void mcp.run(a)}
+    />
+  );
   return (
     <Scroll class="flex-1" contentClass="gap-4 p-3">
-      <View class="flex-row items-center gap-2">
-        <Text class="flex-1 text-sm font-medium">{t("mcp.status")}</Text>
-        <Badge
-          label={unavailable() ? t("mcp.unavailable") : mcp.status().state === "running" ? t("mcp.running") : t("mcp.stopped")}
-          variant="secondary"
-        />
+      <View class="gap-1">
+        <View class="flex-row items-center gap-2">
+          <View class={`size-2 rounded-full ${dot()} ${motionClass.wash}`} />
+          <Text class="flex-1 text-sm font-medium">{title()}</Text>
+        </View>
+        <If when={running()}>
+          <View selectable>
+            <Text class="text-xs text-muted-foreground">{t("mcp.serves", { address: served() })}</Text>
+          </View>
+        </If>
+        <If when={view().state === "stopped"}>
+          <FieldDescription label={t("mcp.stoppedHelp")} />
+        </If>
+        <If when={unavailable()}>
+          <FieldDescription label={t("mcp.reason")} />
+        </If>
       </View>
-      <If when={unavailable()}>
-        <Alert icon="info">
-          <AlertTitle title={t("mcp.notInCore")} />
-          <AlertDescription description={reason()} />
+      <If when={failure() !== null}>
+        <Alert variant="destructive" icon="circle-alert">
+          <AlertTitle title={failure()?.code === "portInUse" ? t("mcp.portInUse", { port }) : t("mcp.bindFailed")} />
+          <AlertDescription
+            description={`${failure()?.code === "portInUse" ? t("mcp.portInUseHelp") : t("mcp.bindFailedHelp")} ${t("mcp.details", { reason: failure()?.reason ?? "" })}`}
+          />
         </Alert>
       </If>
-      <Field>
-        <View class="flex-row items-center gap-2">
-          <View class="flex-1">
-            <FieldLabel label={t("mcp.enable")} />
-          </View>
-          <Switch checked={false} disabled={unavailable()} accessibilityLabel={t("mcp.enable")} />
-        </View>
-        <FieldDescription label={t("mcp.serves", { address })} />
-      </Field>
       <View class="flex-row gap-2">
-        <Button variant="outline" icon="rotate-cw" label={t("mcp.restart")} disabled={unavailable()} accessibilityLabel={t("mcp.restartLabel")} />
-        <Button variant="outline" icon="plug" label={t("mcp.console")} disabled={unavailable()} accessibilityLabel={t("mcp.consoleLabel")} />
+        {action("start", t("mcp.start"), t("mcp.startLabel"), "play", !running())}
+        {action("stop", t("mcp.stop"), t("mcp.stopLabel"), "square", running())}
+        {action("restart", t("mcp.restart"), t("mcp.restartLabel"), "rotate-cw", true)}
       </View>
       <Separator />
       <View class="gap-3">
@@ -77,6 +141,21 @@ export function McpPanel() {
             </View>
           )}
         </Each>
+      </View>
+      <Separator />
+      <View class="gap-2">
+        <Text class="text-sm font-medium">{t("mcp.calls")}</Text>
+        <View class="h-64">
+          <DataTable<Row>
+            accessibilityLabel={t("mcp.callsLabel")}
+            class="flex-1"
+            columns={columns()}
+            data={rows()}
+            rowCount={rows().length}
+            columnSelectable={false}
+            emptyText={t("mcp.callsEmpty")}
+          />
+        </View>
       </View>
     </Scroll>
   );

@@ -185,6 +185,7 @@ pub fn ensure() {
         return;
     }
     started.update(|s| s.0 = true);
+    crate::mcp::autostart();
     // Under no owner: the task lives as long as the surface.
     Owner::detached().run(|| {
         spawn(run());
