@@ -234,14 +234,9 @@ async fn get_analyzer_results_impl(args: Args) -> Result<Value, PxError> {
         .items
         .iter()
         .map(|a| {
-            let (texts, color) = split_color(&a.texts);
-            let mut v = json!({
-                "start_sample": a.start, "end_sample": a.end, "ann_class": a.ann_class, "texts": texts, "row": a.row,
-            });
-            if let Some(color) = color {
-                v["color"] = json!(color);
-            }
-            v
+            json!({
+                "start_sample": a.start, "end_sample": a.end, "ann_class": a.ann_class, "texts": a.texts, "row": a.row,
+            })
         })
         .collect();
     let returned = items.len() as f64;
@@ -258,27 +253,9 @@ async fn get_analyzer_results_impl(args: Args) -> Result<Value, PxError> {
         }),
     ))
 }
-/// Some decoders (UART, I2C, SPI) put a marker annotation whose only text is `color:#rrggbb`: the colour of a point
-/// the view draws, not words for a reader. It leaves `texts` and is reported as `color`.
-fn split_color(texts: &[String]) -> (Vec<&String>, Option<&str>) {
-    let is_color = |s: &str| {
-        s.strip_prefix("color:#").is_some_and(|h| matches!(h.len(), 6 | 8) && h.bytes().all(|b| b.is_ascii_hexdigit()))
-    };
-    let color = texts.iter().find(|s| is_color(s)).map(|s| &s["color:".len()..]);
-    (texts.iter().filter(|s| !is_color(s)).collect(), color)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn a_color_marker_is_not_annotation_text() {
-        let t = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        let marker = t(&["color:#fbca47"]);
-        assert_eq!(split_color(&marker), (vec![], Some("#fbca47")));
-        let words = t(&["Start bit", "S", "color:blue"]);
-        assert_eq!(split_color(&words), (vec![&words[0], &words[1], &words[2]], None));
-    }
     use crate::model::DecoderChannel;
     fn info(id: &str, name: &str, long: &str) -> DecoderInfo {
         DecoderInfo {
