@@ -138,6 +138,33 @@ EdgeCount count_edges(data::LogicSnapshot *data, int channel, uint64_t start, ui
     return r;
 }
 
+LogicRuns logic_runs(data::LogicSnapshot *data, int channel, uint64_t start, uint64_t end, uint64_t max_runs)
+{
+    LogicRuns r;
+    if (!data || data->empty() || !data->has_data(channel) || max_runs == 0)
+        return r;
+    const uint64_t sample_count = data->get_ring_sample_count();
+    if (start > end || end >= sample_count)
+        return r;
+
+    bool sample = data->get_sample(start, channel);
+    r.runs.push_back({start, sample});
+    uint64_t index = start;
+    while (data->get_nxt_edge(index, sample, end, 1, channel)) {
+        if (index > end)
+            break;
+        if (r.runs.size() >= max_runs) {
+            r.more = true;
+            r.next_sample = index;
+            break;
+        }
+        sample = !sample;
+        r.runs.push_back({index, sample});
+    }
+    r.valid = true;
+    return r;
+}
+
 std::string format_time(double t, int prefix, unsigned int precision)
 {
     prefix = max(0, min(prefix, 8));

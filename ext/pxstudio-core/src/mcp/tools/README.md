@@ -54,3 +54,13 @@ failed write (the client left) cancels the wait within a second.
 PXTOOL's `ErrorCode` names, as `PxErrorCode::name()`: a bad argument is `invalidRequest` (schema check
 before the handler); no device `missingDevice`; no data `noData`; an unknown decoder `decoderNotFound`; a
 channel that is not there `channelNotFound`; what PXTOOL refuses `configNotSupported`.
+## Data reading tools (`data.rs`, design §6.4)
+`read_edges`, `read_samples`, `count_edges`: read-only, they take `session_id`. An edge is the sample
+where the level changes; sample 0 is never one. Ranges are inclusive and default to the whole capture;
+a range outside it is `invalidRequest`, no capture `noData`, an unknown or disabled channel
+`channelNotFound`, a running capture `captureInProgress`. `read_edges`: `limit` 1 to 10000 (default 1000),
+result `edges[{sample, time_s, level}]`, `returned`, `total` (edges in the whole range), `truncated`,
+`next_start_sample`. `read_samples`: `channels`, `max_points` 1 to 4096 (default 1024); a logic channel
+gives `runs[{start_sample, time_s, level}]` with the same cursor, an oscilloscope or analog channel gives
+`points[{start_sample, min, max, avg}]`, `samples_per_point`, `unit` (`mV` for an oscilloscope).
+`count_edges`: `rising`, `falling`, `total`. How the bridge reads: `src/analysis/README.md`.

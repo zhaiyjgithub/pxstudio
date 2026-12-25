@@ -56,6 +56,9 @@ struct FunctionStateRaw;
 struct ViewRaw;
 struct MeasurementRaw;
 struct EdgeCountRaw;
+struct LogicRunRaw;
+struct LogicRunsRaw;
+struct AnalogBlockRaw;
 struct DisplayOptionsRaw;
 struct DecoderDescRaw;
 struct KeyValue;
@@ -158,6 +161,8 @@ void set_measure_point(int32_t channel, uint64_t sample);
 void clear_measure_point();
 rust::Vec<MeasurementRaw> measurements();
 EdgeCountRaw count_edges(int32_t channel, uint64_t start, uint64_t end);
+LogicRunsRaw logic_runs(int32_t channel, uint64_t start, uint64_t end, uint64_t max_runs);
+AnalogBlockRaw analog_block(int32_t channel, uint64_t start, uint64_t end, uint64_t max_points);
 
 // ---- log ----
 void set_log_level(int32_t level);

@@ -964,11 +964,15 @@ double DsoSignal::get_voltage(uint64_t index)
         return 1;
 
     const double value = *_data->get_samples(index, index, get_index());
-    const int hw_offset = get_hw_offset();
+    return code_to_mv(value, get_hw_offset());
+}
+
+double DsoSignal::code_to_mv(double code, int hw_offset)
+{
     uint64_t k = _data->get_measure_voltage_factor(this->get_index());
     float data_scale = _data->get_data_scale(this->get_index());
 
-    return (hw_offset - value) * data_scale * k * _vDial->get_factor() * DS_CONF_DSO_VDIVS;
+    return (hw_offset - code) * data_scale * k * _vDial->get_factor() * DS_CONF_DSO_VDIVS;
 }
 
 std::string DsoSignal::get_voltage(double v, int p, bool scaled)

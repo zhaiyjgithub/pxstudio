@@ -21,6 +21,7 @@ use crate::{
 use super::audit::{self, Level};
 pub mod analyzers;
 pub mod capture;
+pub mod data;
 pub mod files;
 pub mod paths;
 pub mod pxtool;
@@ -51,7 +52,9 @@ pub struct Tool {
 
 /// The tools of every group.
 fn all() -> Vec<Tool> {
-    pxtool::tools()
+    let mut tools = pxtool::tools();
+    tools.extend(data::tools());
+    tools
 }
 
 /// The registry, built once.

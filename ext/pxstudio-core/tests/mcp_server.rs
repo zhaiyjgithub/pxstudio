@@ -88,7 +88,7 @@ fn initialize_ping_and_lists() {
     assert!(r["result"]["capabilities"]["tools"].is_object());
     assert!(r["result"]["capabilities"]["prompts"].is_object());
     assert_eq!(rpc(port, "ping", Value::Null)["result"], json!({}));
-    assert_eq!(rpc(port, "tools/list", Value::Null)["result"]["tools"].as_array().unwrap().len(), 17, "the PXTOOL tools");
+    assert!(rpc(port, "tools/list", Value::Null)["result"]["tools"].as_array().unwrap().len() >= 17, "the PXTOOL tools and the others");
     assert_eq!(rpc(port, "prompts/list", Value::Null)["result"], json!({ "prompts": [] }));
     assert_eq!(rpc(port, "nope", Value::Null)["error"]["code"], -32601);
     let r = rpc(port, "tools/call", json!({ "name": "missing", "arguments": {} }));

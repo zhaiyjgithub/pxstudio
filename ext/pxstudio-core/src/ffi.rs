@@ -342,6 +342,34 @@ pub mod ffi {
         rising: u64,
         falling: u64,
     }
+    /// One run of a logic channel: the level that starts at `sample`.
+    #[derive(Debug, Clone)]
+    struct LogicRunRaw {
+        sample: u64,
+        level: bool,
+    }
+    /// A page of a logic channel's runs.
+    #[derive(Debug, Clone)]
+    struct LogicRunsRaw {
+        runs: Vec<LogicRunRaw>,
+        /// An edge follows the last run, at `next_sample`.
+        more: bool,
+        next_sample: u64,
+        sample_count: u64,
+        samplerate: f64,
+    }
+    /// An analog or oscilloscope channel in blocks of `step` samples.
+    #[derive(Debug, Clone)]
+    struct AnalogBlockRaw {
+        /// 1 oscilloscope (mV), 2 analog.
+        kind: i32,
+        sample_count: u64,
+        samplerate: f64,
+        step: u64,
+        min: Vec<f64>,
+        max: Vec<f64>,
+        avg: Vec<f64>,
+    }
     /// The display options the core acts on.
     #[derive(Debug, Clone)]
     struct DisplayOptionsRaw {
@@ -854,6 +882,8 @@ pub mod ffi {
         fn clear_measure_point();
         fn measurements() -> Vec<MeasurementRaw>;
         fn count_edges(channel: i32, start: u64, end: u64) -> Result<EdgeCountRaw>;
+        fn logic_runs(channel: i32, start: u64, end: u64, max_runs: u64) -> Result<LogicRunsRaw>;
+        fn analog_block(channel: i32, start: u64, end: u64, max_points: u64) -> Result<AnalogBlockRaw>;
         fn set_log_level(level: i32) -> Result<()>;
         fn display_options() -> DisplayOptionsRaw;
         fn set_display_options(auto_scroll: bool, trig_pos_middle: bool, used_abort_data: bool);

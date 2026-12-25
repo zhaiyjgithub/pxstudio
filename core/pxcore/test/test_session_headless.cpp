@@ -383,6 +383,56 @@ int main(int argc, char **argv)
     CHECK(!pv::model::count_edges(logic, ch, 0, n).valid);   // past the last sample
     CHECK(!pv::model::count_edges(nullptr, ch, 0, 10).valid);
 
+    // ---- logic_runs: the runs equal a raw scan, the edges equal count_edges, and pages join up ----
+    {
+        auto brute_runs = [&](uint64_t a, uint64_t b) {
+            std::vector<pv::model::LogicRun> out;
+            out.push_back({a, logic->get_sample(a, ch)});
+            for (uint64_t i = a + 1; i <= b; i++) {
+                const bool was = logic->get_sample(i - 1, ch), now = logic->get_sample(i, ch);
+                if (was != now)
+                    out.push_back({i, now});
+            }
+            return out;
+        };
+        const uint64_t spans[][2] = {{0, n - 1}, {0, 0}, {5, 5}, {100, 9000}, {n / 3, n / 2}, {n - 1000, n - 1}, {n - 1, n - 1}};
+        for (const auto &r : spans) {
+            const auto want = brute_runs(r[0], r[1]);
+            auto got = pv::model::logic_runs(logic, ch, r[0], r[1], 1000000);
+            REQUIRE(got.valid);
+            CHECK(!got.more);
+            REQUIRE(got.runs.size() == want.size());
+            for (size_t i = 0; i < want.size(); i++) {
+                CHECK(got.runs[i].sample == want[i].sample);
+                CHECK(got.runs[i].level == want[i].level);
+            }
+            auto c = pv::model::count_edges(logic, ch, r[0], r[1]);
+            CHECK(got.runs.size() - 1 == c.rising + c.falling);
+            // Pages of 7 runs: the next page starts one sample before the cursor, drops its
+            // first run, and the pieces joined equal the whole.
+            std::vector<pv::model::LogicRun> joined = pv::model::logic_runs(logic, ch, r[0], r[1], 7).runs;
+            auto page = pv::model::logic_runs(logic, ch, r[0], r[1], 7);
+            while (page.more) {
+                const uint64_t from = page.next_sample;
+                page = pv::model::logic_runs(logic, ch, from - 1, r[1], 8);
+                REQUIRE(page.valid);
+                joined.insert(joined.end(), page.runs.begin() + 1, page.runs.end());
+                if (page.more)
+                    CHECK(page.runs.size() == 8);
+                // Pages overlap by one run at most: the cursor edge is the one dropped run.
+                CHECK(page.runs.size() < 2 || page.runs[1].sample >= from);
+            }
+            REQUIRE(joined.size() == want.size());
+            for (size_t i = 0; i < want.size(); i++)
+                CHECK(joined[i].sample == want[i].sample);
+        }
+        CHECK(!pv::model::logic_runs(logic, ch, 0, n, 100).valid);       // past the last sample
+        CHECK(!pv::model::logic_runs(logic, ch, 10, 9, 100).valid);      // ends before it starts
+        CHECK(!pv::model::logic_runs(logic, ch, 0, 10, 0).valid);   // no room for a run
+        CHECK(!pv::model::logic_runs(nullptr, ch, 0, 10, 5).valid);
+        CHECK(!pv::model::logic_runs(logic, 99, 0, 10, 5).valid);   // a channel with no data
+    }
+
     // ---- export: range, channel subset, original or compressed ----
     {
         struct Csv {

@@ -27,7 +27,8 @@ fn tools_list_has_the_17_pxtool_tools_with_their_schemas() {
     let fixture = fixture();
     assert_eq!(fixture.len(), 17);
     let list = tools::list(tools::registry());
-    assert_eq!(list.len(), 17);
+    // The 17 come first; the other groups register after them.
+    assert!(list.len() >= 17);
     for (got, want) in list.iter().zip(&fixture) {
         assert_eq!(got["name"], want["name"]);
         assert_eq!(got["inputSchema"], want["inputSchema"], "the schema of {}", want["name"]);
@@ -38,7 +39,7 @@ fn tools_list_has_the_17_pxtool_tools_with_their_schemas() {
     let mcp::rpc::Reply::Json(200, v) = reply else { panic!("{reply:?}") };
     let names: Vec<&str> = v["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     let want: Vec<&str> = fixture.iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, want);
+    assert_eq!(names[..17], want[..]);
 }
 // ---- calls ----
 fn run(name: &str, args: Value) -> tools::Outcome {
