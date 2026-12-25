@@ -14,6 +14,7 @@ import { headerColumnWidth, TraceHeaders } from "../../waveform/TraceHeaders";
 import { type WaveContextMenu, Waveform } from "../../waveform/Waveform";
 import { WaveScrollBar, wavePalette } from "../../ui";
 import { EdgeNav, type EdgeNavPointer } from "./EdgeNav";
+import { createPulseHover } from "./PulseHover";
 export function WaveformPanel(props: { core: Core }) {
   const core = props.core;
   // The lanes' area (the ruler and the lanes, without the scroll bar below).
@@ -40,6 +41,16 @@ export function WaveformPanel(props: { core: Core }) {
   const maxScrollY = () => Math.max(0, laneEnd() - viewHeight());
   const scrollY = () => Math.min(scrollTop(), maxScrollY());
   const scrollBy = (dy: number) => scrollTop.set(Math.min(maxScrollY(), Math.max(0, scrollY() + dy)));
+  // The pulse under the mouse over a logic lane: arrows and a reading card (PXTOOL's hover measure).
+  const hover = createPulseHover({
+    core,
+    session: () => core.session()!,
+    lanes,
+    scrollY,
+    ruler,
+    height: viewHeight,
+    pointer,
+  });
   // The horizontal bar: the capture at this zoom is `width * maxScale / scale`
   // pixels wide, the view `width` of it starting at `offset`.
   const hBar = () => {
@@ -90,8 +101,10 @@ export function WaveformPanel(props: { core: Core }) {
                 onCursorPick={(key) => selectCursor(key)}
                 onYCursorPick={(key) => selectYCursor(key)}
                 onPointer={(p) => pointer.set(p)}
+                pulse={hover.pulse()}
               >
                 <EdgeNav core={core} session={s()} lanes={lanes()} scrollY={scrollY()} ruler={ruler} pointer={pointer()} />
+                <hover.Card />
               </Waveform>
               <View class="shrink-0">
                 <View style={{ height: ruler }} />

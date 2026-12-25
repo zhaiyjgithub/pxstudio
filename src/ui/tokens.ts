@@ -21,14 +21,38 @@ export const decodeTokens = [
   "decode-8",
 ] as const;
 
+/** The annotation fills by annotation type (PXTOOL's 16 decode colors, the
+ * same in both appearances), their text, and the hover pulse measure. */
+export const annTokens = [
+  "ann-1",
+  "ann-2",
+  "ann-3",
+  "ann-4",
+  "ann-5",
+  "ann-6",
+  "ann-7",
+  "ann-8",
+  "ann-9",
+  "ann-10",
+  "ann-11",
+  "ann-12",
+  "ann-13",
+  "ann-14",
+  "ann-15",
+  "ann-16",
+  "ann-fg",
+  "measure",
+] as const;
+
 /** Status colors the default theme lacks, for their meanings only. */
 export const statusTokens = ["warning", "success"] as const;
 
 export type WaveToken = (typeof waveTokens)[number];
 export type DecodeToken = (typeof decodeTokens)[number];
 export type StatusToken = (typeof statusTokens)[number];
+export type AnnToken = (typeof annTokens)[number];
 /** Every token nsh.json adds to the default theme. */
-export type DomainToken = WaveToken | DecodeToken | StatusToken;
+export type DomainToken = WaveToken | DecodeToken | AnnToken | StatusToken;
 
 /** The decoder color of the decoder at `index` (cycling through the eight). */
 export function decodeToken(index: number): DecodeToken {
@@ -47,6 +71,10 @@ export interface WavePalette {
   trigger: string;
   selection: string;
   decode: string[];
+  /** `ann-1` … `ann-16`. */
+  ann: string[];
+  annFg: string;
+  measure: string;
 }
 
 export function wavePalette(): WavePalette {
@@ -58,5 +86,8 @@ export function wavePalette(): WavePalette {
     trigger: token("trigger"),
     selection: token("selection"),
     decode: decodeTokens.map((name) => token(name)),
+    ann: annTokens.slice(0, 16).map((name) => token(name)),
+    annFg: token("ann-fg"),
+    measure: token("measure"),
   };
 }

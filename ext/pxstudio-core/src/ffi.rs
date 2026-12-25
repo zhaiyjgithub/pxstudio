@@ -646,11 +646,40 @@ pub mod ffi {
         texts: Vec<String>,
     }
 
+    /// A logic channel a decoder of the stack reads, and the decoder's type
+    /// for it (`srd_channel.type`: PXTOOL's mark kind and annotation match).
+    #[derive(Debug, Clone)]
+    struct AnnProbeRaw {
+        channel: i32,
+        kind: i32,
+    }
+
     #[derive(Debug, Clone)]
     struct AnnSpansRaw {
         /// 0 ok, 1 busy, 2 no such decoder or row.
         status: i32,
         spans: Vec<AnnSpanRaw>,
+        /// The row's shortest (not counting instants) and longest
+        /// annotation, in samples (PXTOOL's get_min/max_annotation).
+        min_len: u64,
+        max_len: u64,
+        /// Every channel the decoder stack is bound to.
+        probes: Vec<AnnProbeRaw>,
+    }
+
+    /// The pulse of a logic channel around a sample (PXTOOL's hover measure).
+    #[derive(Debug, Clone)]
+    struct PulseRaw {
+        valid: bool,
+        period_valid: bool,
+        /// The edge before the sample, the next edge, the one after (samples).
+        start: u64,
+        mid: u64,
+        end: u64,
+        width: f64,
+        period: f64,
+        frequency: f64,
+        duty: f64,
     }
 
     /// One stage of an advanced trigger.
@@ -881,6 +910,7 @@ pub mod ffi {
         fn set_measure_point(channel: i32, sample: u64) -> Result<()>;
         fn clear_measure_point();
         fn measurements() -> Vec<MeasurementRaw>;
+        fn pulse_at(channel: i32, sample: u64) -> PulseRaw;
         fn count_edges(channel: i32, start: u64, end: u64) -> Result<EdgeCountRaw>;
         fn logic_runs(channel: i32, start: u64, end: u64, max_runs: u64) -> Result<LogicRunsRaw>;
         fn analog_block(channel: i32, start: u64, end: u64, max_points: u64) -> Result<AnalogBlockRaw>;

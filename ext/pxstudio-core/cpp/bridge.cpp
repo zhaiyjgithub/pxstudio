@@ -2336,6 +2336,37 @@ EdgeCountRaw count_edges(int32_t channel, uint64_t start, uint64_t end)
     r.falling = c.falling;
     return r;
 }
+/* The pulse of logic channel `channel` around `sample`, for the waveform's
+ * hover readout (PXTOOL Viewport::measure, LogicSignal::measure). Unlike the
+ * measure point it keeps no state; invalid while a capture, a save or an
+ * export runs, or off the data. */
+PulseRaw pulse_at(int32_t channel, uint64_t sample)
+{
+    PulseRaw r;
+    r.valid = false;
+    r.period_valid = false;
+    r.start = r.mid = r.end = 0;
+    r.width = r.period = r.frequency = r.duty = 0;
+    pv::SigSession *s = core().session.get();
+    if (!s || s->is_working() || (core().store && core().store->is_busy()))
+        return r;
+    pv::model::Signal *sig = find_signal(channel);
+    if (!sig || sig->signal_type() != SR_CHANNEL_LOGIC)
+        return r;
+    const pv::model::LogicPulse p = pv::model::measure_logic_pulse(s->get_view_logic_snapshot(), channel, sample);
+    if (!p.valid)
+        return r;
+    r.valid = true;
+    r.period_valid = p.period_valid;
+    r.start = p.start;
+    r.mid = p.mid;
+    r.end = p.period_valid ? p.end : 0;
+    r.width = p.width_seconds();
+    r.period = p.period_valid ? p.period_seconds() : 0;
+    r.frequency = p.period_valid ? p.frequency_hz() : 0;
+    r.duty = p.period_valid ? p.duty_percent() : 0;
+    return r;
+}
 /* The most runs or points one call returns. */
 constexpr uint64_t kMaxRuns = 1000000;
 /* The runs of logic channel `channel` in [start, end] (design §8): the level
@@ -5529,6 +5560,8 @@ AnnSpansRaw render_decode_spans(rust::Str instance_id, int32_t row, double start
 {
     AnnSpansRaw r;
     r.status = RENDER_BUSY;
+    r.min_len = 0;
+    r.max_len = 0;
     if (!(spc > 0) || !std::isfinite(start) || row < 0) {
         r.status = RENDER_NO_DATA;
         return r;
@@ -5555,6 +5588,19 @@ AnnSpansRaw render_decode_spans(rust::Str instance_id, int32_t row, double start
         return r;
     const uint64_t n = stack->row_annotation_size(lane.row);
     r.status = RENDER_OK;
+    r.min_len = stack->get_min_annotation(lane.row);
+    r.max_len = stack->get_max_annotation(lane.row);
+    // The channels of every decoder in the stack, for the marks PXTOOL draws
+    // on them (DecodeTrace::draw_annotation, LogicSignal::paint_mark).
+    for (auto *dec : stack->stack()) {
+        for (const srd_channel *probe : dec->binded_probe_list()) {
+            AnnProbeRaw p;
+            p.channel = dec->binded_probe_index(probe);
+            p.kind = dec->get_channel_type(probe);
+            if (p.channel >= 0)
+                r.probes.push_back(p);
+        }
+    }
     if (n == 0)
         return r;
 

@@ -148,9 +148,17 @@ fn render_queries_on_a_demo_capture() {
         // Zoomed in: every annotation is its own span, with its texts.
         let spc = 1.0;
         let id2 = id.clone();
-        let spans = off_core(move || {
+        let found = off_core(move || {
             query(|| render::decode_spans(&id2, lane, 0.0, spc, all as u32, 100_000)).expect("the decoder")
         });
+        // The row's shortest and longest annotation, and the channels the
+        // decoder reads, for the renderer's zoom hint and marks.
+        let lens: Vec<u64> = page.items.iter().filter(|a| a.end > a.start).map(|a| (a.end - a.start) as u64).collect();
+        assert_eq!(found.max_len, lens.iter().copied().max().unwrap_or(0));
+        assert_eq!(found.min_len, lens.iter().copied().min().unwrap_or(0));
+        // RX carries the type of the RX data bits (209): PXTOOL marks the bits on it.
+        assert_eq!(found.probes, vec![(uart, 209)]);
+        let spans = found.spans;
         assert_eq!(spans.len(), page.items.len());
         for (s, a) in spans.iter().zip(&page.items) {
             assert!(!s.dense);
@@ -162,13 +170,13 @@ fn render_queries_on_a_demo_capture() {
         let third = page.items[page.items.len() / 3].clone();
         let from = (third.start + third.end) / 2.0;
         let id3 = id.clone();
-        let window = off_core(move || query(|| render::decode_spans(&id3, lane, from, 1.0, 2000, 1000)).unwrap());
+        let window = off_core(move || query(|| render::decode_spans(&id3, lane, from, 1.0, 2000, 1000)).unwrap().spans);
         assert_eq!(window[0].start as f64, third.start);
 
         // Zoomed out: narrow annotations merge into dense spans, and there
         // are never more spans than columns.
         let id4 = id.clone();
-        let coarse = off_core(move || query(|| render::decode_spans(&id4, lane, 0.0, all as f64 / 50.0, 50, 1000)).unwrap());
+        let coarse = off_core(move || query(|| render::decode_spans(&id4, lane, 0.0, all as f64 / 50.0, 50, 1000)).unwrap().spans);
         assert!(!coarse.is_empty() && coarse.len() <= 50, "{}", coarse.len());
         assert_eq!(off_core(|| query(|| render::decode_spans("nope", 0, 0.0, 1.0, 10, 10))), None);
 

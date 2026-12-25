@@ -60,7 +60,7 @@ fn off_core<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
 /// Decode spans of lane `lane` over the whole capture, off the core thread.
 fn spans(instance_id: &str, lane: i32) -> Option<Vec<render::AnnSpan>> {
     let id = instance_id.to_string();
-    off_core(move || query(|| render::decode_spans(&id, lane, 0.0, 1.0e6, 1000, 1000)))
+    off_core(move || query(|| render::decode_spans(&id, lane, 0.0, 1.0e6, 1000, 1000))).map(|s| s.spans)
 }
 /// The index of `d`'s lane whose title ends with `suffix`.
 fn lane(d: &DecoderState, suffix: &str) -> i32 {

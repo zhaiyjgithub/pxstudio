@@ -123,8 +123,8 @@ C_DECODER_STATE(i2c, {
 
 /* Channel definitions — match Python channels tuple */
 static struct srd_channel i2c_channels[] = {
-    {"scl", "SCL", "Serial clock line(串行时钟线)", 0, SRD_CHANNEL_SCLK, NULL},
-    {"sda", "SDA", "Serial data line(串行数据线)", 1, SRD_CHANNEL_SDATA, NULL},
+    {"scl", "SCL", "Serial clock line(串行时钟线)", 0, 8, NULL},
+    {"sda", "SDA", "Serial data line(串行数据线)", 1, 108, NULL},
 };
 
 /* Annotation labels — match Python annotations tuple */
@@ -134,7 +134,7 @@ static const char *i2c_ann_labels[][3] = {
     {"", "Stop",          "Stop condition"},
     {"", "ACK",           "ACK"},
     {"", "NACK",          "NACK"},
-    {"", "Bit",           "Data/address bit"},
+    {"208", "Bit",           "Data/address bit"},
     {"", "Address read",  "Address read"},
     {"", "Address write", "Address write"},
     {"", "Data read",     "Data read"},

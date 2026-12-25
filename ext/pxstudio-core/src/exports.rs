@@ -856,6 +856,13 @@ impl Session {
         Ok(api::measurements().await?)
     }
 
+    /// The pulse of logic channel `channel` around `sample`: its edges and
+    /// width, period, frequency and duty (PXTOOL's hover measure). Keeps no
+    /// state, unlike the measure point; `valid` is false off the data.
+    pub async fn pulse_at(this: Instance<Self>, channel: i32, sample: f64) -> Result<crate::model::Pulse, JsError> {
+        let _ = this;
+        Ok(api::pulse_at(channel, sample_arg(sample, "sample")?).await?)
+    }
     /// The rising and falling edges of logic channel `channel` between two
     /// samples, in either order (the Measure panel's Edges). `valid` is false
     /// when the channel has no data up to the later sample.

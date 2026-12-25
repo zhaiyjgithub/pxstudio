@@ -77,8 +77,15 @@ pub struct Palette {
     pub trigger: Color,
     /// `selection`
     pub selection: Color,
-    /// `decode-1` … `decode-8`
+    /// `decode-1` … `decode-8`: a decoder's color (its header swatch, its lanes' tint).
     pub decode: [Color; 8],
+    /// `ann-1` … `ann-16`: annotation fills by type (PXTOOL's
+    /// `DecodeTrace::Colours`, picked by `type % 100 % 16`).
+    pub ann: [Color; 16],
+    /// `ann-fg`: annotation text.
+    pub ann_fg: Color,
+    /// `measure`: the hover pulse measure's arrows.
+    pub measure: Color,
 }
 
 impl Default for Palette {
@@ -94,6 +101,9 @@ impl Default for Palette {
             trigger: gray(0.7),
             selection: gray(0.5).alpha(0.3),
             decode: [gray(0.6); 8],
+            ann: [gray(0.6); 16],
+            ann_fg: gray(0.0),
+            measure: gray(0.9),
         }
     }
 }
@@ -108,11 +118,14 @@ struct PaletteJson {
     trigger: Option<String>,
     selection: Option<String>,
     decode: Option<Vec<String>>,
+    ann: Option<Vec<String>>,
+    ann_fg: Option<String>,
+    measure: Option<String>,
 }
 
 impl Palette {
     /// From the prop's JSON: `{ waveBg, waveGrid, waveFg, cursor, trigger,
-    /// selection, decode: [8] }`, colors as `#rrggbbaa`. Missing or bad
+    /// selection, decode: [8], ann: [16], annFg, measure }`, colors as `#rrggbbaa`. Missing or bad
     /// entries keep the default.
     pub fn from_json(value: Option<&JsonValue>) -> Self {
         let mut p = Palette::default();
@@ -130,14 +143,25 @@ impl Palette {
         set(&mut p.cursor, &json.cursor);
         set(&mut p.trigger, &json.trigger);
         set(&mut p.selection, &json.selection);
-        if let Some(list) = &json.decode {
-            for (slot, text) in p.decode.iter_mut().zip(list) {
+        set(&mut p.ann_fg, &json.ann_fg);
+        set(&mut p.measure, &json.measure);
+        let list = |slots: &mut [Color], list: &Option<Vec<String>>| {
+            for (slot, text) in slots.iter_mut().zip(list.iter().flatten()) {
                 if let Some(c) = Color::parse(text) {
                     *slot = c;
                 }
             }
-        }
+        };
+        list(&mut p.decode, &json.decode);
+        list(&mut p.ann, &json.ann);
         p
+    }
+
+    /// Whether the background is dark (PXTOOL picks the lane tint's
+    /// strength by it: `channel_tint_color`).
+    pub fn dark(&self) -> bool {
+        let [r, g, b, _] = self.bg.straight_u8();
+        (r as u32 + g as u32 + b as u32) < 3 * 128
     }
 }
 
@@ -189,6 +213,8 @@ pub struct Lane {
     /// The values at the lane's bottom and top (volts), for the value axis
     /// of an analog lane; `None`: no axis.
     pub axis: Option<(f64, f64)>,
+    /// A decode lane's decoder, by order: its tint is `decode-(slot % 8 + 1)`.
+    pub slot: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -208,10 +234,11 @@ struct LaneJson {
     row: Option<i32>,
     color: Option<String>,
     axis: Option<AxisJson>,
+    slot: Option<u32>,
 }
 
 /// From the `layout` prop: `[{ kind: "logic" | "decode" | "analog" |
-/// "dso" | "math", y, height, channel?, decoder?, row?, color?, axis?: { min, max } }]`. Entries that do
+/// "dso" | "math", y, height, channel?, decoder?, row?, color?, axis?: { min, max }, slot? }]`. Entries that do
 /// not parse are left out.
 pub fn lanes_from_json(value: Option<&JsonValue>) -> Vec<Lane> {
     let Some(JsonValue::Array(items)) = value else {
@@ -233,9 +260,43 @@ pub fn lanes_from_json(value: Option<&JsonValue>) -> Vec<Lane> {
                 _ => return None,
             };
             let axis = l.axis.filter(|a| a.min.is_finite() && a.max.is_finite() && a.max > a.min).map(|a| (a.min, a.max));
-            Some(Lane { kind, y: l.y, height: l.height, color: l.color.as_deref().and_then(Color::parse), axis })
+            Some(Lane { kind, y: l.y, height: l.height, color: l.color.as_deref().and_then(Color::parse), axis, slot: l.slot })
         })
         .collect()
+}
+
+/// The hover pulse measure (`pulse` prop): arrows along a logic lane's
+/// middle from the edge before the pointer to the next edge, and on to the
+/// edge after it (PXTOOL `Viewport::paintMeasure`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PulseMark {
+    /// The lane's middle, in layout points (scrolled with the lanes).
+    pub y: f32,
+    /// Samples.
+    pub start: f64,
+    pub mid: f64,
+    pub end: Option<f64>,
+}
+
+#[derive(Deserialize)]
+struct PulseJson {
+    y: f32,
+    start: f64,
+    mid: f64,
+    end: Option<f64>,
+}
+
+impl PulseMark {
+    /// From `{ y, start, mid, end? }`; `null` or bad JSON is none.
+    pub fn from_json(value: Option<&JsonValue>) -> Option<Self> {
+        let p = PulseJson::deserialize(value?).ok()?;
+        (p.y.is_finite() && p.start.is_finite() && p.mid.is_finite()).then_some(PulseMark {
+            y: p.y,
+            start: p.start,
+            mid: p.mid,
+            end: p.end.filter(|e| e.is_finite() && *e > p.mid),
+        })
+    }
 }
 
 #[cfg(test)]

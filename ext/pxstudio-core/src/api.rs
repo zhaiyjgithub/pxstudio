@@ -434,6 +434,10 @@ pub async fn measurements() -> Result<Vec<Measurement>, PxError> {
     core::call(|| ffi::measurements().into_iter().map(Into::into).collect()).await
 }
 
+/// The pulse of logic channel `channel` around `sample` (the hover readout); keeps no state.
+pub async fn pulse_at(channel: i32, sample: u64) -> Result<crate::model::Pulse, PxError> {
+    core::call(move || ffi::pulse_at(channel, sample).into()).await
+}
 /// Rising and falling edges of logic channel `channel` between two samples (either order).
 pub async fn count_edges(channel: i32, start: u64, end: u64) -> Result<EdgeCount, PxError> {
     core::try_call(move || cxx(ffi::count_edges(channel, start, end)).map(Into::into)).await

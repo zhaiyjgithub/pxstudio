@@ -1114,6 +1114,39 @@ impl From<ffi::EdgeCountRaw> for EdgeCount {
         Self { valid: e.valid, rising: e.rising as f64, falling: e.falling as f64, total: (e.rising + e.falling) as f64 }
     }
 }
+/// The pulse of a logic channel around a sample: PXTOOL's hover measure
+/// (width, period, frequency, duty) with the edges it spans.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct Pulse {
+    /// False off the data, on a channel without an edge, or while the core is busy.
+    pub valid: bool,
+    /// Whether a second edge closes the period (period, frequency, duty).
+    pub period_valid: bool,
+    /// The edge before the sample, the next edge and the one after it (samples; `end` 0 without a period).
+    pub start: f64,
+    pub mid: f64,
+    pub end: f64,
+    /// Seconds, seconds, Hz, percent.
+    pub width: f64,
+    pub period: f64,
+    pub frequency: f64,
+    pub duty: f64,
+}
+impl From<ffi::PulseRaw> for Pulse {
+    fn from(p: ffi::PulseRaw) -> Self {
+        Self {
+            valid: p.valid,
+            period_valid: p.period_valid,
+            start: p.start as f64,
+            mid: p.mid as f64,
+            end: p.end as f64,
+            width: p.width,
+            period: p.period,
+            frequency: p.frequency,
+            duty: p.duty,
+        }
+    }
+}
 /// The core's log: what it records and where the file is.
 #[derive(Debug, Clone, Default, PartialEq, JsObject)]
 pub struct LogOptions {

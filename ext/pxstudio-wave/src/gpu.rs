@@ -1,5 +1,5 @@
-//! The GPU side: one instanced draw of every rectangle of a [`Scene`], then
-//! its labels with glyphon.
+//! The GPU side: one instanced draw of every rectangle (or shape) of a
+//! [`Scene`], then its labels with glyphon.
 
 use std::{
     collections::HashMap,
@@ -25,10 +25,15 @@ struct In {
     @builtin(vertex_index) corner: u32,
     @location(0) rect: vec4<f32>,
     @location(1) color: vec4<f32>,
+    @location(2) shape: vec4<f32>,
 };
 struct Out {
     @builtin(position) position: vec4<f32>,
     @location(0) color: vec4<f32>,
+    // Where in the rectangle (pixels from its top left), its size, and the shape.
+    @location(1) local: vec2<f32>,
+    @location(2) size: vec2<f32>,
+    @location(3) shape: vec2<f32>,
 };
 
 @vertex fn vs(i: In) -> Out {
@@ -37,11 +42,37 @@ struct Out {
     var o: Out;
     o.position = vec4<f32>(p.x / screen.size.x * 2.0 - 1.0, 1.0 - p.y / screen.size.y * 2.0, 0.0, 1.0);
     o.color = i.color;
+    o.local = c * i.rect.zw;
+    o.size = i.rect.zw;
+    o.shape = i.shape.xy;
     return o;
 }
 
+// Shapes (`shape.x`): 0 the rectangle; 1 a hexagon whose ends come to a point
+// `shape.y` pixels in (a decoder annotation); 2 a rectangle with corners of
+// radius `shape.y` (a dot, an instant annotation). Edges are antialiased by
+// the distance to them.
 @fragment fn fs(o: Out) -> @location(0) vec4<f32> {
-    return o.color;
+    let kind = o.shape.x;
+    if (kind < 0.5) {
+        return o.color;
+    }
+    let p = o.local;
+    let s = o.size;
+    var d: f32;
+    if (kind < 1.5) {
+        let half = s.y * 0.5;
+        let cap = max(o.shape.y, 0.001);
+        let dx = min(p.x, s.x - p.x);
+        let dy = abs(p.y - half);
+        let slope = (half * dx - cap * dy) / sqrt(half * half + cap * cap);
+        d = min(slope, half - dy);
+    } else {
+        let r = min(o.shape.y, min(s.x, s.y) * 0.5);
+        let q = abs(p - s * 0.5) - (s * 0.5 - vec2<f32>(r, r));
+        d = r - (length(max(q, vec2<f32>(0.0, 0.0))) + min(max(q.x, q.y), 0.0));
+    }
+    return o.color * clamp(d + 0.5, 0.0, 1.0);
 }
 "#;
 
@@ -106,7 +137,7 @@ impl Gpu {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4];
+        let attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4];
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("pxstudio-wave quads"),
             layout: Some(&pipeline_layout),

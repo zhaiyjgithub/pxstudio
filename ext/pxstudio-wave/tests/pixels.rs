@@ -12,12 +12,12 @@ use futures_executor::block_on;
 use nsh_gpu::{GpuContext, GpuFrame, GpuFrameParts, GpuRenderer, wgpu};
 use pxstudio_wave::{
     Waveform,
-    source::{AnalogColumns, AnnSpan, Busy, LogicColumns, MathColumns, RenderView, Source, SpectrumColumns, XyPoints, column},
+    source::{AnalogColumns, AnnSpan, AnnSpans, Busy, LogicColumns, MathColumns, RenderView, Source, SpectrumColumns, XyPoints, column},
 };
 use serde_json::json;
 
 /// Square waves: channel `c` toggles every `half[c]` samples, low first.
-/// Annotations: `spans`, by decoder row.
+/// Annotations of decoder "uart": `spans`.
 #[derive(Clone)]
 struct Fake {
     xy: Arc<Mutex<Option<Vec<(u8, u8)>>>>,
@@ -25,7 +25,7 @@ struct Fake {
     view: Arc<Mutex<RenderView>>,
     half: Vec<u64>,
     samples: u64,
-    spans: Vec<AnnSpan>,
+    spans: AnnSpans,
     busy: Arc<AtomicBool>,
 }
 
@@ -146,7 +146,7 @@ impl Source for Fake {
         let points = self.xy.lock().unwrap().clone();
         Ok(points.map(|p| XyPoints { points: p.into_iter().take(max_points as usize).collect() }))
     }
-    fn decode_spans(&self, decoder: &str, _row: i32, _s: f64, _spc: f64, _c: u32, _m: u32) -> Result<Option<Vec<AnnSpan>>, Busy> {
+    fn decode_spans(&self, decoder: &str, _row: i32, _s: f64, _spc: f64, _c: u32, _m: u32) -> Result<Option<AnnSpans>, Busy> {
         Ok((decoder == "uart").then(|| self.spans.clone()))
     }
     fn on_change(&self, _wake: Box<dyn Fn() + Send + Sync>) -> Box<dyn Send> {
@@ -168,7 +168,7 @@ fn fake(width: f64, spp: f64) -> Fake {
         })),
         half: vec![25, 10],
         samples: 1_000_000,
-        spans: vec![],
+        spans: AnnSpans::default(),
         busy: Arc::new(AtomicBool::new(false)),
     }
 }
@@ -188,7 +188,13 @@ fn palette() -> serde_json::Value {
         "cursor": "#00ff00ff",
         "trigger": "#ff00ffff",
         "selection": "#ffffff40",
-        "decode": ["#ff8000ff", "#808000ff", "#0000ffff", "#00ffffff", "#ff0080ff", "#8000ffff", "#80ff00ff", "#ffff00ff"]
+        "decode": ["#ff8000ff", "#808000ff", "#0000ffff", "#00ffffff", "#ff0080ff", "#8000ffff", "#80ff00ff", "#ffff00ff"],
+        "ann": [
+            "#101010ff", "#202020ff", "#0000ffff", "#303030ff", "#404040ff", "#505050ff", "#606060ff", "#ffff00ff",
+            "#707070ff", "#00ffffff", "#808080ff", "#909090ff", "#a0a0a0ff", "#b0b0b0ff", "#c0c0c0ff", "#d0d0d0ff"
+        ],
+        "annFg": "#ffffffff",
+        "measure": "#00ff00ff"
     })
 }
 
@@ -454,30 +460,125 @@ fn search_marker_line_lands_on_its_column_and_is_absent_when_null() {
     assert!((0..100).all(|x| img.at(x, 40) == BG || img.at(x, 40) == GRID));
     assert!((0..100).all(|x| img.at(x, 23) != GREEN));
 }
+fn span(start: u64, end: u64, class: i32, dense: bool, texts: &[&str]) -> AnnSpan {
+    AnnSpan { start, end, class, dense, texts: texts.iter().map(|t| t.to_string()).collect() }
+}
 #[test]
-fn decode_boxes_use_the_decode_colors() {
+fn decode_annotations_are_hexagons_in_their_type_color() {
     let g = gpu_or_skip!();
     let mut src = fake(200.0, 1.0);
-    src.spans = vec![
-        AnnSpan { start: 40, end: 119, class: 2, dense: false, texts: vec!["Data 0x55".into(), "55".into()] },
-        AnnSpan { start: 150, end: 170, class: 7, dense: true, texts: vec![] },
-    ];
+    src.spans = AnnSpans {
+        spans: vec![span(40, 120, 2, false, &["Data 0x55", "55"]), span(150, 170, 7, true, &[])],
+        min_len: 20,
+        max_len: 80,
+        probes: vec![],
+    };
     let layout = json!([{ "kind": "decode", "y": 0, "height": 30, "decoder": "uart", "row": 0 }]);
     let mut r = renderer(&g, src, layout, 0.0);
     let img = render(&g, &mut r, 200, 40, 1.0);
-    // The box's edges in decode-3 (class 2), its fill a tint of it.
-    assert_eq!(img.at(40, 15), BLUE);
-    assert_eq!(img.at(119, 15), BLUE);
-    assert_eq!(img.at(39, 15), BG);
-    let fill = img.at(50, 6);
-    assert!(fill[2] > 40 && fill[2] < 120 && fill[0] < 40, "{fill:?}");
-    // Its text, centred.
-    let text = (60..100).filter(|&x| (8..22).any(|y| { let p = img.at(x, y); p[0] > 100 && p[1] > 100 })).count();
+    // ann-3 (type 2) fills the box: from its left point at the middle row to
+    // its full height inside; the corners before the end caps are cut.
+    assert_eq!(img.at(41, 14), BLUE);
+    assert_eq!(img.at(39, 14), BG);
+    assert_eq!(img.at(60, 2), BLUE);
+    assert_eq!(img.at(41, 2), BG);
+    assert_eq!(img.at(118, 14), BLUE);
+    assert_eq!(img.at(121, 14), BG);
+    // Its longest text that fits, in ann-fg (white).
+    let text = (60..100).filter(|&x| (6..24).any(|y| img.at(x, y)[0] > 200 && img.at(x, y)[1] > 200)).count();
     assert!(text > 5, "no annotation text");
-    // A dense run: a solid band of decode-8 (class 7).
-    assert_eq!(img.at(160, 15), [255, 255, 0, 255]);
+    // A dense run: a band of ann-8 (type 7) darkened as PXTOOL's outline.
+    let dense = img.at(160, 14);
+    assert!((120..=135).contains(&dense[0]) && (120..=135).contains(&dense[1]) && dense[2] == 0, "{dense:?}");
 }
-
+#[test]
+fn zoomed_out_decode_rows_ask_to_zoom_in() {
+    let g = gpu_or_skip!();
+    let mut src = fake(400.0, 1.0);
+    // The widest annotation is 5 points: too narrow to show (PXTOOL's rule).
+    src.spans = AnnSpans { spans: vec![span(10, 15, 2, false, &["A"])], min_len: 2, max_len: 5, probes: vec![] };
+    let layout = json!([{ "kind": "decode", "y": 0, "height": 30, "decoder": "uart", "row": 0 }]);
+    let mut r = renderer(&g, src, layout, 0.0);
+    r.set_prop("zoomHint", Some(&json!("Zoom in for details")));
+    let img = render(&g, &mut r, 400, 40, 1.0);
+    // No box, a line across the middle broken in the centre for the text.
+    assert_ne!(img.at(12, 15), BLUE);
+    let lit = |x: u32| img.at(x, 15)[0] > 100;
+    assert!(lit(10) && lit(60) && lit(340) && lit(390));
+    let text = (120..280).filter(|&x| (4..26).any(|y| img.at(x, y)[0] > 150)).count();
+    assert!(text > 20, "no hint text");
+    // A hidden layer's row says "Unshown" the same way, without asking the core.
+    let mut r = renderer(&g, fake(400.0, 1.0), json!([{ "kind": "decode", "y": 0, "height": 30, "decoder": "x", "row": -1 }]), 0.0);
+    r.set_prop("unshown", Some(&json!("Unshown")));
+    let img = render(&g, &mut r, 400, 40, 1.0);
+    assert!(img.at(10, 15)[0] > 100 && img.at(390, 15)[0] > 100);
+}
+#[test]
+fn data_bits_mark_the_channels_they_read() {
+    let g = gpu_or_skip!();
+    let mut src = fake(200.0, 1.0);
+    // A UART data bit (type 209) on RX (channel 0, type 209); TX (channel 1,
+    // type 210) is another bit's channel and gets no mark.
+    src.spans = AnnSpans {
+        spans: vec![span(10, 60, 209, false, &["1"])],
+        min_len: 50,
+        max_len: 50,
+        probes: vec![(0, 209), (1, 210)],
+    };
+    let layout = json!([
+        { "kind": "logic", "y": 0, "height": 40, "channel": 0, "color": "#ff0000ff" },
+        { "kind": "logic", "y": 40, "height": 40, "channel": 1, "color": "#ff0000ff" },
+        { "kind": "decode", "y": 80, "height": 30, "decoder": "uart", "row": 0 }
+    ]);
+    let mut r = renderer(&g, src, layout, 0.0);
+    let img = render(&g, &mut r, 200, 110, 1.0);
+    // A dot in ann-10 (type 9) at the bit's middle on channel 0's middle.
+    let cyan = [0, 255, 255, 255];
+    assert_eq!(img.at(35, 20), cyan);
+    assert_eq!(img.at(34, 19), cyan);
+    assert_ne!(img.at(40, 20), cyan);
+    assert!((0..200).all(|x| img.at(x, 60) != cyan), "no mark on channel 1");
+}
+#[test]
+fn lanes_are_tinted_and_logic_lanes_have_a_midline() {
+    let g = gpu_or_skip!();
+    let layout = json!([
+        { "kind": "logic", "y": 0, "height": 40, "channel": 0, "color": "#ff0000ff" },
+        { "kind": "decode", "y": 40, "height": 30, "decoder": "none", "row": 0, "slot": 2 }
+    ]);
+    let mut r = renderer(&g, fake(200.0, 1.0), layout, 0.0);
+    let img = render(&g, &mut r, 200, 70, 1.0);
+    assert_eq!(img.at(5, 3), BG, "off by default");
+    r.set_prop("laneTint", Some(&json!(true)));
+    r.set_prop("midline", Some(&json!(true)));
+    let img = render(&g, &mut r, 200, 70, 1.0);
+    // The trace color at 38/255 on a dark background; the decoder's slot color.
+    let p = img.at(5, 3);
+    assert!((35..=41).contains(&p[0]) && p[1] == 0 && p[2] == 0, "{p:?}");
+    let p = img.at(5, 50);
+    assert!(p[0] == 0 && p[1] == 0 && (35..=41).contains(&p[2]), "{p:?}");
+    // The midline: dots of one pixel, two apart.
+    assert!(img.at(0, 20)[1] > 50 && img.at(3, 20)[1] > 50);
+    assert_eq!(img.at(1, 20)[1], 0);
+}
+#[test]
+fn the_pulse_measure_draws_arrows_between_the_edges() {
+    let g = gpu_or_skip!();
+    let layout = json!([{ "kind": "logic", "y": 0, "height": 40, "channel": 0, "color": "#ff0000ff" }]);
+    let mut r = renderer(&g, fake(200.0, 1.0), layout, 0.0);
+    r.set_prop("pulse", Some(&json!({ "y": 20, "start": 10, "mid": 60, "end": 110 })));
+    let img = render(&g, &mut r, 200, 40, 1.0);
+    assert_eq!(img.at(30, 20), GREEN);
+    assert_eq!(img.at(90, 20), GREEN);
+    assert_ne!(img.at(5, 20), GREEN);
+    assert_ne!(img.at(115, 20), GREEN);
+    // The heads: diagonals from each end.
+    assert_eq!(img.at(12, 18), GREEN);
+    assert_eq!(img.at(12, 22), GREEN);
+    r.set_prop("pulse", Some(&json!(null)));
+    let img = render(&g, &mut r, 200, 40, 1.0);
+    assert_ne!(img.at(30, 20), GREEN);
+}
 #[test]
 fn a_busy_core_keeps_the_last_frame_and_asks_for_another() {
     let g = gpu_or_skip!();

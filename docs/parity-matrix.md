@@ -127,7 +127,7 @@ All rows confirmed against `src/features/trigger/*`, `bridge.cpp` and PXTOOL `tr
 | 55 | Previous / next cursor (`F3` / `F4`), centre on it | partial | per-cursor jump button | UI | No navigation keys (B5: `F3` is Find Next). | **Update:** done (P5 waveform): F3/F4.
 | 56 | Cursor distance: time and samples | partial | Δ and 1/Δ in `CursorDelta` (`format.ts:66`), samples exist in the data but are not shown | UI | | **Update:** done (P5 polish): samples beside the time.
 | 57 | Mouse (hover) pulse measurement: width, period, frequency, duty | redesigned | measure point from a cursor + channel `Select` | UI | A "Measure Pulse Here" context item is open (needs `y` in `WaveContextMenu`). |
-| 58 | Floating measurement tooltip toggle | not done | none | UI+renderer | | **Update:** still needs core: hitTest has no lane value.
+| 58 | Floating measurement tooltip toggle | not done | none | UI+renderer | | **Update:** still needs core: hitTest has no lane value. **Update:** the logic hover measure is done (arrows and a pulse card, `Session.pulseAt`, DESIGN.md "Waveform drawing parity"); always on, the toggle and the DSO/analog hover value are not done.
 | 59 | Edges: rising, falling, total between cursors on a channel (`measuredock.cpp:118-163, 401-560`) | needs core | none | bridge | Counting needs a core query; `LogicSnapshot` has the data. | **Update:** done (P5 final): edge counts between cursors.
 | 60 | Y cursors (voltage), X/Y pairs (`xcursor.cpp`) | needs core | none | core | DSO/analog only; model has `XCursor`, not on the bridge. | **Update:** done (P5 final): Y cursors and X/Y pairs.
 | 61 | Measurements in the status bar | redesigned | `MeasureReadout.tsx` | – | |
@@ -152,7 +152,7 @@ All rows confirmed against `src/features/trigger/*`, `bridge.cpp` and PXTOOL `tr
 | 75 | Annotation keyword search with count and prev/next (`searchcombobox.cpp`, `keywordlineedit.cpp`) | not done | none | needs core | Needs a core query over annotation text. | **Update:** done (P5 decoders): keyword search with count and previous/next.
 | 76 | Protocol list viewer dialog (map zoom: fixed, fit) (`protocollist.cpp`) | not done | none | UI | The dock panel covers the common use. |
 | 77 | Export protocol list as CSV/TXT (`protocolexp.cpp`) | needs core | none | bridge | `export_decoder_table`, `export_data_table_csv` exist. | **Update:** done (P5 post-processing): Protocol panel export.
-| 78 | Decoder trace states: error, "Zoom in for details", "Unshown" | partial | lanes show rows; card shows state | UI+renderer | |
+| 78 | Decoder trace states: error, "Zoom in for details", "Unshown" | partial | lanes show rows; card shows state | UI+renderer | | **Update:** "Zoom in for details" and "Unshown" are drawn in the lanes with PXTOOL's rules, plus hexagon annotations, data-bit marks and lane tint (DESIGN.md "Waveform drawing parity"); the error text stays on the card.
 | 79 | Python/C engine switch | n/a | – | – | No Python. |
 
 ### 3.7 Search

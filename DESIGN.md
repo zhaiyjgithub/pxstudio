@@ -194,7 +194,10 @@ Domain tokens (nsh.json, `src/ui/tokens.ts` types them):
 | `cursor` | `oklch(0.546 0.245 262.881)` | `oklch(0.707 0.165 254.624)` | Measurement cursors |
 | `trigger` | `oklch(0.646 0.222 41.116)` | `oklch(0.75 0.183 55.934)` | Trigger position and trigger marks |
 | `selection` | `oklch(0.623 0.214 259.815 / 16%)` | `oklch(0.707 0.165 254.624 / 20%)` | Selected time range (translucent) |
-| `decode-1` … `decode-8` | blue, emerald, amber, violet, rose, cyan, lime, fuchsia at L≈0.54–0.67 | the same hues at L≈0.70–0.84 | Decoder annotation colors, in order (`decodeToken(i)`) |
+| `decode-1` … `decode-8` | blue, emerald, amber, violet, rose, cyan, lime, fuchsia at L≈0.54–0.67 | the same hues at L≈0.70–0.84 | A decoder's color, in order (`decodeToken(i)`): its header swatch and the tint of its lanes |
+| `ann-1` … `ann-16` | PXTOOL's `DecodeTrace::Colours` (`#ef2929` … `#d7476f`) | the same | Annotation fills, picked by the annotation type (`type % 100 % 16`, as PXTOOL) |
+| `ann-fg` | `#000000` | `#000000` | Annotation text (PXTOOL draws black on its light fills) |
+| `measure` | `#6d329c` (PXTOOL `View::Purple`) | `#eeb211` (`View::Orange`) | The hover pulse measure's arrows |
 | `warning` | `oklch(0.666 0.179 58.318)` | `oklch(0.828 0.189 84.429)` | Warnings only (with an icon or text, never color alone) |
 | `success` | `oklch(0.627 0.194 149.214)` | `oklch(0.792 0.209 151.711)` | Success only |
 
@@ -751,6 +754,55 @@ PXTOOL reference: `PXTOOL/pv/view/edge_nav_button.*`, `PXTOOL/pv/view/viewport.c
 | Step without a search cursor | redesigned | PXTOOL looked past the view's sides (Next after the right side, Previous before the left), so in a fitted view both buttons were off. Here Next finds the first edge from the left side and Previous the last one before the right side |
 | Disabled when there is no edge that way | done | |
 | Scroll when the edge is within 10% of a side: 25% / 75% in | done | |
+
+### Waveform drawing parity: decode rows, lane tint, marks, hover measure
+PXTOOL reference: `pv/view/decodetrace.cpp` (`paint_mid`, `draw_annotation`, `draw_range`, `draw_instant`,
+`draw_nodetail`, `draw_unshown_row`), `pv/view/logicsignal.cpp` (`paint_mark`, `measure`),
+`pv/view/viewport.cpp` (`paintChannelTint`, `measure`, `paintMeasure`), `pv/view/channeltint.cpp`, `pv/view/trace.cpp`
+(`paint_back`). Code: `ext/pxstudio-wave/src/scene.rs` (`decode_lane`, `hint_row`, `mark`, `arrow`, lane tint and
+midline), `ext/pxstudio-wave/src/gpu.rs` (shapes), `src/features/waveform/PulseHover.tsx`.
+- The quad pipeline draws shapes as well as rectangles: each instance has a shape (rectangle, hexagon with pointed ends,
+  rounded rectangle) filled in the fragment shader with an antialiased edge. Everything is still one instanced draw.
+- Decode rows follow PXTOOL's rules. A row too zoomed out for its annotations (from the row's shortest and longest
+  annotation, `DecoderStack::get_min/max_annotation`, now in `AnnSpans`) shows the "Zoom in for details" line instead of
+  boxes. Annotations are hexagons with ends `min(width / 4, 5 pt)` long in `ann-N` by type, text in `ann-fg` (the longest
+  text that fits, else the shortest cut with "…"); instants are rounded boxes; ones narrower than 2 pt are lines;
+  dense runs are bands in the darker outline shade. A hidden layer's row says "Unshown".
+- Data-bit annotations (type 2xx) wider than 20 pt mark the logic channels the decoder reads (`AnnSpans.probes`: channel
+  and `srd_channel.type`): a dot at the bit's start (type 1xx channels) or middle (2xx), a small triangle on clock
+  channels (0..99), with PXTOOL's matching rule. PXTOOL's marks came from its Python `1:UART`/`1:SPI`/`1:I2C`
+  decoders, which number their channels and bit annotations; PXStudio runs only C decoders, so `uart_c`, `spi_c` and
+  `i2c_c` now carry the same numbers (RX/TX 209/210 with their data bits 209/210; MISO/MOSI 107/109 with bits
+  207/209, CLK 0; SCL 8, SDA 108 with bits 208). The numbers also set those bits' colors, as in PXTOOL; nothing
+  else reads the channel types.
+- Every trace's lanes are tinted with its color at 38/255 (dark background) or 24/255 (light), decoders with their
+  `decode-N` color; DSO lanes are not tinted (PXTOOL's `channel_tint_accepts_signal_type`). Logic lanes have PXTOOL's
+  dotted midline. Both are renderer props (`laneTint`, `midline`) that `Waveform` turns on.
+- Hover measure: resting the mouse on a logic lane of a stopped capture measures the pulse under it
+  (`Session.pulseAt`, stateless, unlike the measure point) and draws arrows along the lane's middle between its edges.
+- Kept: decode row titles stay in the trace headers (PXTOOL also wrote them at the top of each row inside the
+  waveform, which would show them twice here).
+
+| Redesign | What | Why |
+|---|---|---|
+| Hover measure box drawn on the canvas in translucent blue with orange text, Width/Period/Frequency/Duty Cycle right-aligned | A popover card from the theme tokens (`bg-popover`, `border-border`, label in `text-muted-foreground`, value in tabular figures) beside the pointer, flipped at the right and bottom sides, with no pointer input; values formatted by the Measure panel's helpers | Same readings in the app's own card style, readable in both appearances; the arrows on the lane keep PXTOOL's colors (`measure`) |
+
+| Change | Motion | Reduced motion |
+|---|---|---|
+| Pulse card appears, follows the pointer, goes | None: placed at once as a hover readout (PXTOOL's too) | Same |
+| Annotation boxes, zoom hint, marks, tint | Redrawn with the waveform's frame; no motion of their own | Same |
+
+| PXTOOL function | PXStudio status | Note |
+| --- | --- | --- |
+| "Zoom in for details" on rows zoomed out past their annotations | done | Same width thresholds, in points |
+| Hexagon annotations, 16 colors by type, black text, best-fitting text | done | Text width is estimated (the scene does not shape text) |
+| Instant annotations as rounded boxes | done | |
+| "Unshown" row for a hidden decoder layer | done | |
+| Data-bit marks on the decoder's logic channels | done | Needs the numbered C decoders above |
+| Channel tint behind each trace, dotted midline | done | |
+| Hover pulse measure: arrows and Width/Period/Frequency/Duty box | redesigned | Card style above |
+| Row headings drawn inside the waveform | redesigned | In the trace headers only |
+| Search mark triangle under the matched annotation | not done | The search marker line is drawn instead |
 
 ## Core gaps (P5, step 8)
 

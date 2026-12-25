@@ -8,7 +8,7 @@ use bytemuck::{Pod, Zeroable};
 
 use crate::{
     axis,
-    props::{Color, Lane, LaneKind, Palette, View},
+    props::{Color, Lane, LaneKind, Palette, PulseMark, View},
     ruler,
     source::{RenderView, Source, column},
 };
@@ -21,6 +21,30 @@ pub struct Rect {
     pub rect: [f32; 4],
     /// Premultiplied sRGB.
     pub color: [f32; 4],
+    /// What fills the rectangle: `[kind, size, 0, 0]`, kind 0 all of it
+    /// ([`Shape::Rect`]), 1 a hexagon with ends `size` pixels long, 2 a
+    /// rectangle with corners of radius `size`.
+    pub shape: [f32; 4],
+}
+
+/// What a [`Rect`] fills.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Shape {
+    Rect,
+    /// Pointed ends this many pixels long (PXTOOL's annotation, `DecodeTrace::draw_range`).
+    Hexagon(f32),
+    /// Corners of this radius (a dot when it is half the size).
+    Rounded(f32),
+}
+
+impl Shape {
+    fn encode(self) -> [f32; 4] {
+        match self {
+            Shape::Rect => [0.0; 4],
+            Shape::Hexagon(cap) => [1.0, cap, 0.0, 0.0],
+            Shape::Rounded(r) => [2.0, r, 0.0, 0.0],
+        }
+    }
 }
 
 /// How a label sits on its `x`.
@@ -86,12 +110,22 @@ pub struct Input<'a> {
     pub out_of_range: &'a str,
     /// The ruler counts from the trigger sample instead of sample 0 (needs a trigger).
     pub from_trigger: bool,
+    /// The hover pulse measure to draw, if any.
+    pub pulse: Option<PulseMark>,
+    /// What a decode row too zoomed out for its annotations says (PXTOOL's
+    /// "Zoom in for details"), and what a hidden layer's row says ("Unshown").
+    pub zoom_hint: &'a str,
+    pub unshown: &'a str,
+    /// Tint each trace's lanes with its color (PXTOOL `paintChannelTint`).
+    pub lane_tint: bool,
+    /// A dotted line along each logic lane's middle (PXTOOL `Trace::paint_back`).
+    pub midline: bool,
 }
 
 /// A lane's last geometry, for frames when the core is busy.
 #[derive(Default)]
 pub struct LaneCache {
-    lanes: HashMap<String, (Vec<Rect>, Vec<Label>)>,
+    lanes: HashMap<String, (Vec<Rect>, Vec<Label>, Vec<Mark>)>,
     /// The spectrum's last answer (and the columns it was for).
     pub(crate) spectrum: Option<(u32, crate::source::SpectrumColumns)>,
     /// The XY plot's last points.
@@ -108,10 +142,23 @@ const MARKER_ROWS: u32 = 6;
 const MAX_SPANS: u32 = 4096;
 
 pub(crate) fn push(rects: &mut Vec<Rect>, x: f32, y: f32, w: f32, h: f32, color: Color) {
+    push_shape(rects, x, y, w, h, color, Shape::Rect);
+}
+
+pub(crate) fn push_shape(rects: &mut Vec<Rect>, x: f32, y: f32, w: f32, h: f32, color: Color, shape: Shape) {
     if w > 0.0 && h > 0.0 && color.0[3] > 0.0 {
-        rects.push(Rect { rect: [x, y, w, h], color: color.0 });
+        rects.push(Rect { rect: [x, y, w, h], color: color.0, shape: shape.encode() });
     }
 }
+
+/// How strongly a trace's color tints its lanes, on a dark and on a light
+/// background (PXTOOL `channel_tint_color`: alpha 38 and 24 of 255).
+const TINT_DARK: f32 = 38.0 / 255.0;
+const TINT_LIGHT: f32 = 24.0 / 255.0;
+/// How opaque the lanes' guide lines and the decode rows' hint lines are
+/// (PXTOOL `View::BackAlpha` 100 and `ForeAlpha` 200 of 255).
+const BACK_ALPHA: f32 = 100.0 / 255.0;
+const FORE_ALPHA: f32 = 200.0 / 255.0;
 
 /// `r` cut to the rows `[min, max)`; `None` when nothing is left.
 fn clip_rect(mut r: Rect, min: f32, max: f32) -> Option<Rect> {
@@ -185,15 +232,30 @@ pub fn build(input: &Input<'_>, source: &dyn Source, cache: &mut LaneCache) -> S
 
     // ---- lanes ----
     let scroll = (input.scroll_y.max(0.0) * s).round();
+    // Where each logic channel's lane is (pixels, unscrolled): the decoders'
+    // marks go on them.
+    let logic_rows: HashMap<i32, (f32, f32)> = input
+        .lanes
+        .iter()
+        .filter_map(|l| match l.kind {
+            LaneKind::Logic { channel } => Some((channel, ((l.y * s).round(), ((l.y + l.height) * s).round()))),
+            _ => None,
+        })
+        .collect();
+    let tint = if p.dark() { TINT_DARK } else { TINT_LIGHT };
     for lane in input.lanes {
         let top = (lane.y * s).round();
         let bottom = ((lane.y + lane.height) * s).round();
-        if bottom - scroll <= ruler || top - scroll >= h {
+        // A decode lane out of sight still runs: its marks may fall on a
+        // logic lane in sight (what it draws itself is clipped away).
+        let decode = matches!(lane.kind, LaneKind::Decode { .. });
+        if !decode && (bottom - scroll <= ruler || top - scroll >= h) {
             continue;
         }
         let key = format!("{:?}@{}", lane.kind, lane.y);
         let mut rects = Vec::new();
         let mut labels = Vec::new();
+        let mut marks = Vec::new();
         let ok = match &lane.kind {
             LaneKind::Logic { channel } => logic_lane(
                 source,
@@ -214,13 +276,11 @@ pub fn build(input: &Input<'_>, source: &dyn Source, cache: &mut LaneCache) -> S
                 view.offset_samples,
                 spc,
                 input.width,
-                top,
-                bottom,
-                line,
-                s,
-                p,
+                (top, bottom),
+                &DecodeStyle { line, scale: s, palette: p, zoom_hint: input.zoom_hint, unshown: input.unshown },
                 &mut rects,
                 &mut labels,
+                &mut marks,
             ),
             LaneKind::Math => math_lane(
                 source,
@@ -249,14 +309,38 @@ pub fn build(input: &Input<'_>, source: &dyn Source, cache: &mut LaneCache) -> S
             ),
         };
         if ok {
-            cache.lanes.insert(key, (rects.clone(), labels.clone()));
+            cache.lanes.insert(key, (rects.clone(), labels.clone(), marks.clone()));
         } else {
             scene.busy = true;
-            if let Some((r, l)) = cache.lanes.get(&key) {
+            if let Some((r, l, m)) = cache.lanes.get(&key) {
                 rects = r.clone();
                 labels = l.clone();
+                marks = m.clone();
             }
         }
+        // Under the trace: the lane's tint and its guide line (drawn every
+        // frame, so a busy frame keeps them).
+        let mut under = Vec::new();
+        if input.lane_tint {
+            let color = match lane.kind {
+                LaneKind::Decode { .. } => lane.slot.map(|n| p.decode[n as usize % 8]),
+                LaneKind::Analog { dso: true, .. } => None,
+                _ => lane.color,
+            };
+            if let Some(c) = color {
+                push(&mut under, 0.0, top, w, bottom - top, c.alpha(tint));
+            }
+        }
+        if input.midline && matches!(lane.kind, LaneKind::Logic { .. }) {
+            // Qt's dot line: one line width on, two off.
+            let y = ((top + bottom) / 2.0).round();
+            let mut x = 0.0;
+            while x < w {
+                push(&mut under, x, y, line, line, p.fg.alpha(BACK_ALPHA));
+                x += 3.0 * line;
+            }
+        }
+        rects.splice(0..0, under);
         // The Y cursors on this lane: drawn after the cache, so they follow the
         // cursors at once and never go stale with a busy frame.
         if let (LaneKind::Analog { channel, .. }, Some(axis)) = (&lane.kind, lane.axis) {
@@ -266,8 +350,14 @@ pub fn build(input: &Input<'_>, source: &dyn Source, cache: &mut LaneCache) -> S
                 }
             }
         }
+        // The decoder's marks on the logic lanes of its channels.
+        for m in &marks {
+            if let Some(&(lt, lb)) = logic_rows.get(&m.channel) {
+                mark(&mut rects, m, ((lt + lb) / 2.0).round(), s);
+            }
+        }
         // Scroll, then keep only what is below the ruler and inside the view.
-        let mut edge = vec![Rect { rect: [0.0, bottom - line, w, line], color: p.grid.alpha(0.5).0 }];
+        let mut edge = vec![Rect { rect: [0.0, bottom - line, w, line], color: p.grid.alpha(0.5).0, shape: [0.0; 4] }];
         for r in rects.iter_mut().chain(edge.iter_mut()) {
             r.rect[1] -= scroll;
         }
@@ -276,6 +366,19 @@ pub fn build(input: &Input<'_>, source: &dyn Source, cache: &mut LaneCache) -> S
             l.y -= scroll;
             (l.y >= ruler && l.y + l.size <= h).then_some(l)
         }));
+    }
+
+    // ---- the hover pulse measure ----
+    if let Some(pulse) = input.pulse {
+        let y = (pulse.y * s).round() - scroll;
+        if y >= ruler && y < h {
+            let x_of = |sample: f64| (((sample - view.offset_samples) / spp) as f32 * s).round();
+            let (a, b) = (x_of(pulse.start), x_of(pulse.mid));
+            arrow(&mut scene.rects, a, b, y, line, s, p.measure);
+            if let Some(end) = pulse.end {
+                arrow(&mut scene.rects, b, x_of(end), y, line, s, p.measure);
+            }
+        }
     }
 
     // ---- markers ----
@@ -575,8 +678,121 @@ fn math_lane(
     }
     true
 }
-/// A decoder row: a box per annotation with the longest of its texts that
-/// fits, and a solid band where annotations are narrower than a column.
+/// A mark a decoder puts on one of its logic channels (PXTOOL
+/// `LogicSignal::paint_mark`): x in pixels, unscrolled.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mark {
+    pub channel: i32,
+    pub kind: MarkKind,
+    pub x: f32,
+    pub color: Color,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MarkKind {
+    /// A clock edge: a small triangle (`SRD_CHANNEL_SCLK`).
+    Triangle,
+    /// A data bit: a dot (`SRD_CHANNEL_SDATA` at the bit's start,
+    /// `SRD_CHANNEL_ADATA` at its middle).
+    Dot,
+}
+
+/// Draws `m` on the lane whose middle is at `y` (pixels).
+fn mark(rects: &mut Vec<Rect>, m: &Mark, y: f32, s: f32) {
+    match m.kind {
+        MarkKind::Dot => {
+            // PXTOOL's ellipse of radius 3 around the point.
+            let r = 3.0 * s;
+            push_shape(rects, m.x - r, y - r, 2.0 * r, 2.0 * r, m.color, Shape::Rounded(r));
+        }
+        MarkKind::Triangle => {
+            // PXTOOL's 1-3-5-7 pixel rows from two above the middle to one below.
+            let px = s.round().max(1.0);
+            for i in 0..4 {
+                let half = i as f32 * px;
+                push(rects, (m.x - half).round(), y + (i as f32 - 2.0) * px, 2.0 * half + px, px, m.color);
+            }
+        }
+    }
+}
+
+/// A measure arrow from `a` to `b` at height `y` (pixels): a line with a
+/// small head at each end pointing outwards (PXTOOL `paintMeasure`).
+fn arrow(rects: &mut Vec<Rect>, a: f32, b: f32, y: f32, line: f32, s: f32, color: Color) {
+    let (a, b) = (a.min(b), a.max(b));
+    if b - a < line {
+        return;
+    }
+    push(rects, a, y, b - a, line, color);
+    let n = (2.0 * s).round().max(1.0) as i32;
+    for k in 1..=n {
+        let d = k as f32;
+        for dy in [-d, d] {
+            push(rects, a + d, y + dy, line, line, color);
+            push(rects, b - d - line, y + dy, line, line, color);
+        }
+    }
+}
+
+/// How a decode lane draws.
+struct DecodeStyle<'a> {
+    line: f32,
+    scale: f32,
+    palette: &'a Palette,
+    zoom_hint: &'a str,
+    unshown: &'a str,
+}
+
+/// An estimate of a text's width in pixels (no shaping here).
+fn text_width(text: &str, size: f32) -> f32 {
+    text.chars().count() as f32 * size * 0.6
+}
+
+/// A row with no annotations to show: a line across its middle broken for
+/// `text`, with a chevron at each side of the gap (PXTOOL
+/// `DecodeTrace::draw_nodetail`, `draw_unshown_row`).
+fn hint_row(text: &str, (top, bottom): (f32, f32), w: f32, st: &DecodeStyle<'_>, rects: &mut Vec<Rect>, labels: &mut Vec<Label>) {
+    let (line, s, p) = (st.line, st.scale, st.palette);
+    let color = p.fg.alpha(FORE_ALPHA);
+    let size = TEXT_POINTS * s;
+    let y = ((top + bottom) / 2.0).round();
+    let tw = text_width(text, size);
+    let mid = (w / 2.0).round();
+    // The gap is twice the text's width, as PXTOOL's.
+    let (gl, gr) = ((mid - tw).max(0.0).round(), (mid + tw).min(w).round());
+    push(rects, 0.0, y, gl, line, color);
+    push(rects, gr, y, w - gr, line, color);
+    // The chevrons: five points long, as tall as the text.
+    let steps = (5.0 * s).round().max(1.0) as i32;
+    let rise = size * 0.62;
+    for k in 0..=steps {
+        let dx = k as f32;
+        let dy = (rise * k as f32 / steps as f32).round();
+        for sy in [-dy, dy] {
+            push(rects, gl + dx, y + sy, line, line, color);
+            push(rects, gr - dx - line, y + sy, line, line, color);
+        }
+    }
+    labels.push(Label {
+        text: text.to_string(),
+        x: mid,
+        y: (y - size * 0.62).round(),
+        align: Align::Center,
+        size,
+        color: p.fg,
+        clip_left: gl,
+        clip_right: gr,
+    });
+}
+
+/// A decoder row as PXTOOL draws it (`DecodeTrace::paint_mid`,
+/// `draw_annotation`): zoomed out past its annotations, the "Zoom in for
+/// details" hint; else each annotation as a hexagon in the color of its
+/// type with the longest of its texts that fits (the shortest, elided, when
+/// none does), an instant as a rounded box, one narrower than two points as
+/// a line. Data bits (type 2xx) wider than 20 points put marks on the
+/// decoder's channels (`marks`). A hidden layer's row says "Unshown".
+/// False when the core was busy.
 #[allow(clippy::too_many_arguments)]
 fn decode_lane(
     source: &dyn Source,
@@ -585,55 +801,124 @@ fn decode_lane(
     start: f64,
     spc: f64,
     columns: u32,
-    top: f32,
-    bottom: f32,
-    line: f32,
-    scale: f32,
-    p: &Palette,
+    (top, bottom): (f32, f32),
+    st: &DecodeStyle<'_>,
     rects: &mut Vec<Rect>,
     labels: &mut Vec<Label>,
+    marks: &mut Vec<Mark>,
 ) -> bool {
+    let w = columns as f32;
+    if row < 0 {
+        hint_row(st.unshown, (top, bottom), w, st, rects, labels);
+        return true;
+    }
     let spans = match source.decode_spans(decoder, row, start, spc, columns, MAX_SPANS) {
         Ok(Some(s)) => s,
         Ok(None) => return true,
         Err(_) => return false,
     };
-    let w = columns as f32;
-    let pad = ((bottom - top) * 0.12).round().max(line);
-    let (y0, y1) = (top + pad, bottom - pad);
-    let size = TEXT_POINTS * scale;
-    for span in spans {
-        let color = p.decode[span.class.rem_euclid(8) as usize];
-        let x0 = (((span.start as f64 - start) / spc) as f32).round();
-        let x1 = ((((span.end as f64 + 1.0) - start) / spc) as f32).round().max(x0 + 1.0);
-        let (cx0, cx1) = (x0.max(-line), x1.min(w + line));
-        if cx1 <= cx0 {
+    let (line, s, p) = (st.line, st.scale, st.palette);
+    // PXTOOL measures in its (logical) pixels: points here.
+    let spp = spc * s as f64;
+    let min_w = spans.min_len as f64 / spp;
+    let max_w = spans.max_len as f64 / spp;
+    let detail = max_w > 100.0 || (max_w > 10.0 && (min_w > 1.0 || spp < 50.0)) || (max_w == 0.0 && spp < 10.0);
+    if !detail {
+        if spans.max_len > 0 || !spans.spans.is_empty() {
+            hint_row(st.zoom_hint, (top, bottom), w, st, rects, labels);
+        }
+        return true;
+    }
+    // The box fills the row but for a line at each side.
+    let (y0, y1) = (top + line, bottom - 2.0 * line);
+    let bh = y1 - y0;
+    let size = TEXT_POINTS * s;
+    let text_y = ((y0 + y1) / 2.0 - size * 0.62).round();
+    let x_of = |sample: u64| ((sample as f64 - start) / spc) as f32;
+    for span in &spans.spans {
+        let color = p.ann[(span.class % 100).rem_euclid(16) as usize];
+        // PXTOOL's outline color is a darker shade of the fill.
+        let outline = Color([color.0[0] * 0.5, color.0[1] * 0.5, color.0[2] * 0.5, color.0[3]]);
+        let (fx0, fx1) = (x_of(span.start), x_of(span.end));
+        if fx0 > w + 100.0 * s || fx1 < -100.0 * s {
             continue;
         }
+        // Cut to the view: a box partly out of it keeps its points inside.
+        let (x0, x1) = (fx0.max(0.0), fx1.min(w));
         if span.dense {
-            let mid = (y0 + y1) / 2.0;
-            push(rects, cx0, mid - line, cx1 - cx0, 2.0 * line, color);
+            push(rects, x0.floor(), y0, (x1 - x0).max(line).ceil(), bh, outline);
             continue;
         }
-        push(rects, cx0, y0, cx1 - cx0, y1 - y0, color.alpha(0.28));
-        push(rects, cx0, y0, cx1 - cx0, line, color);
-        push(rects, cx0, y1 - line, cx1 - cx0, line, color);
-        push(rects, x0, y0, line, y1 - y0, color);
-        push(rects, x1 - line, y0, line, y1 - y0, color);
-        // The longest text whose estimated width fits the visible box.
-        let room = (cx1.min(w) - cx0.max(0.0)) - 6.0 * scale;
-        if let Some(text) = span.texts.iter().find(|t| t.chars().count() as f32 * size * 0.6 <= room) {
-            labels.push(Label {
-                text: text.clone(),
-                x: (cx0.max(0.0) + cx1.min(w)) / 2.0,
-                y: ((y0 + y1) / 2.0 - size * 0.62).round(),
-                align: Align::Center,
-                size,
-                color: p.fg,
-                clip_left: cx0.max(0.0),
-                clip_right: cx1.min(w),
-            });
+        if span.start == span.end {
+            // An instant: a rounded box as wide as the row's narrowest
+            // annotation (at most as wide as it is tall), its last text in it.
+            let bw = ((min_w as f32) * s).min(bh).max(line);
+            push_shape(rects, fx0 - bw / 2.0, y0, bw, bh, color, Shape::Rounded(bh / 2.0));
+            if let Some(text) = span.texts.last().filter(|t| text_width(t, size) <= bw) {
+                labels.push(Label {
+                    text: text.clone(),
+                    x: fx0,
+                    y: text_y,
+                    align: Align::Center,
+                    size,
+                    color: p.ann_fg,
+                    clip_left: fx0 - bw / 2.0,
+                    clip_right: fx0 + bw / 2.0,
+                });
+            }
+            continue;
         }
+        if x0 + 2.0 * s > x1 {
+            push(rects, x0.round(), y0, line, bh, outline);
+            continue;
+        }
+        let cap = ((x1 - x0) / 4.0).min(5.0 * s);
+        // Half a pixel in all round: PXTOOL outlines each box in the background color.
+        push_shape(rects, x0 + 0.5, y0 + 0.5, x1 - x0 - 1.0, bh - 1.0, color, Shape::Hexagon(cap));
+        // Data bits mark the channels they were read from.
+        if span.class / 100 == 2 && x1 - x0 > 20.0 * s {
+            for &(channel, kind) in &spans.probes {
+                if kind == -1 || (kind % 100 != span.class % 100 && kind % 100 != 0) {
+                    continue;
+                }
+                let (kind, x) = match kind / 100 {
+                    0 => (MarkKind::Triangle, x0),
+                    1 => (MarkKind::Dot, x0),
+                    2 => (MarkKind::Dot, (x0 + fx1) / 2.0),
+                    _ => continue,
+                };
+                marks.push(Mark { channel, kind, x: x.round(), color });
+            }
+        }
+        let (tl, tr) = (x0 + cap, x1 - cap);
+        let room = tr - tl;
+        if room <= 4.0 * s || span.texts.is_empty() {
+            continue;
+        }
+        let text = match span.texts.iter().filter(|t| text_width(t, size) <= room).max_by_key(|t| t.chars().count()) {
+            Some(t) => t.clone(),
+            None => {
+                // The shortest, cut to the room with an ellipsis.
+                let shortest = span.texts.last().expect("not empty");
+                let fit = (room / (size * 0.6)).floor() as usize;
+                if fit < 1 {
+                    continue;
+                }
+                let mut t: String = shortest.chars().take(fit.saturating_sub(1)).collect();
+                t.push('…');
+                t
+            }
+        };
+        labels.push(Label {
+            text,
+            x: ((tl + tr) / 2.0).round(),
+            y: text_y,
+            align: Align::Center,
+            size,
+            color: p.ann_fg,
+            clip_left: tl,
+            clip_right: tr,
+        });
     }
     true
 }
@@ -641,7 +926,7 @@ fn decode_lane(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::source::{AnnSpan, Busy, LogicColumns};
+    use crate::source::{AnnSpans, Busy, LogicColumns};
 
     /// Channel 0 is high everywhere.
     struct High;
@@ -663,7 +948,7 @@ mod tests {
                 columns: vec![column::DATA | column::LEVEL; columns as usize],
             }))
         }
-        fn decode_spans(&self, _d: &str, _r: i32, _s: f64, _spc: f64, _c: u32, _m: u32) -> Result<Option<Vec<AnnSpan>>, Busy> {
+        fn decode_spans(&self, _d: &str, _r: i32, _s: f64, _spc: f64, _c: u32, _m: u32) -> Result<Option<AnnSpans>, Busy> {
             Ok(None)
         }
         fn on_change(&self, _wake: Box<dyn Fn() + Send + Sync>) -> Box<dyn Send> {
@@ -673,7 +958,7 @@ mod tests {
 
     fn rects_for(scroll_y: f32) -> Vec<Rect> {
         let view = RenderView { width: 50.0, samples_per_point: 1.0, offset_samples: 0.0, cursors: vec![], y_cursors: vec![], trigger: None };
-        let lanes = [Lane { kind: LaneKind::Logic { channel: 0 }, y: 24.0, height: 40.0, color: None, axis: None }];
+        let lanes = [Lane { kind: LaneKind::Logic { channel: 0 }, y: 24.0, height: 40.0, color: None, axis: None, slot: None }];
         let palette = Palette::default();
         let input = Input {
             width: 50,
@@ -691,6 +976,11 @@ mod tests {
             marker: None,
             out_of_range: "",
             from_trigger: false,
+            pulse: None,
+            zoom_hint: "",
+            unshown: "",
+            lane_tint: false,
+            midline: false,
         };
         build(&input, &High, &mut LaneCache::default()).rects
     }
@@ -712,7 +1002,7 @@ mod tests {
 
     #[test]
     fn clip_cuts_to_the_rows() {
-        let r = Rect { rect: [0.0, 10.0, 5.0, 20.0], color: [1.0; 4] };
+        let r = Rect { rect: [0.0, 10.0, 5.0, 20.0], color: [1.0; 4], shape: [0.0; 4] };
         assert_eq!(clip_rect(r, 24.0, 100.0).unwrap().rect, [0.0, 24.0, 5.0, 6.0]);
         assert!(clip_rect(r, 30.0, 100.0).is_none());
     }

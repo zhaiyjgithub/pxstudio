@@ -446,6 +446,20 @@ pub struct AnnSpan {
     pub texts: Vec<String>,
 }
 
+/// A decoder lane's spans over the view, and what the renderer needs to
+/// draw them as PXTOOL does (DecodeTrace::paint_mid).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AnnSpans {
+    pub spans: Vec<AnnSpan>,
+    /// The row's shortest annotation (instants not counted) and its longest,
+    /// in samples: PXTOOL shows "Zoom in for details" from them.
+    pub min_len: u64,
+    pub max_len: u64,
+    /// The logic channels the decoder stack reads, each with the decoder's
+    /// channel type (`srd_channel.type`), for the marks drawn on them.
+    pub probes: Vec<(i32, i32)>,
+}
+
 /// Decoder `instance_id`'s lane `row` (`DecoderState.lanes[].index`) over
 /// the columns, at most `max` spans. `Ok(None)`: no such decoder or lane, or
 /// the lane or its layer is hidden.
@@ -456,12 +470,13 @@ pub fn decode_spans(
     samples_per_column: f64,
     columns: u32,
     max: u32,
-) -> Result<Option<Vec<AnnSpan>>, Busy> {
+) -> Result<Option<AnnSpans>, Busy> {
     let r = ffi::render_decode_spans(instance_id, row, start, samples_per_column, columns, max);
     match r.status {
         1 => Err(Busy),
-        0 => Ok(Some(
-            r.spans
+        0 => Ok(Some(AnnSpans {
+            spans: r
+                .spans
                 .into_iter()
                 .map(|s| AnnSpan {
                     start: s.start,
@@ -471,7 +486,10 @@ pub fn decode_spans(
                     texts: s.texts.into_iter().collect(),
                 })
                 .collect(),
-        )),
+            min_len: r.min_len,
+            max_len: r.max_len,
+            probes: r.probes.into_iter().map(|p| (p.channel, p.kind)).collect(),
+        })),
         _ => Ok(None),
     }
 }

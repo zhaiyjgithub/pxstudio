@@ -18,6 +18,8 @@ export interface WaveLane {
   color?: string;
   /** The values at the lane's bottom and top in volts (analog and dso lanes with a channel setting): the renderer draws a value axis from them. */
   axis?: { min: number; max: number };
+  /** A decode lane's decoder by order: its lanes are tinted with `decode-(slot % 8 + 1)`, the header swatch's color. */
+  slot?: number;
   /** What the header shows. */
   label: string;
 }
@@ -125,7 +127,7 @@ export function layoutLanes(
     lanes.push({ kind: "math", y, height: sizes.analog, label: t("fn.math") });
     y += sizes.analog;
   }
-  for (const d of decoders) {
+  decoders.forEach((d, slot) => {
     for (const r of shownRows(d)) {
       lanes.push({
         kind: "decode",
@@ -133,10 +135,11 @@ export function layoutLanes(
         height: sizes.decode,
         decoder: d.instanceId,
         row: r.index,
+        slot,
         label: r.title,
       });
       y += sizes.decode;
     }
-  }
+  });
   return lanes;
 }

@@ -100,8 +100,8 @@ static struct srd_channel spi_channels[] = {
 };
 
 static struct srd_channel spi_optional_channels[] = {
-    {"miso", "MISO", "Master in, slave out(主入从出)", 1, SRD_CHANNEL_SDATA, NULL},
-    {"mosi", "MOSI", "Master out, slave in(主出从入)", 2, SRD_CHANNEL_SDATA, NULL},
+    {"miso", "MISO", "Master in, slave out(主入从出)", 1, 107, NULL},
+    {"mosi", "MOSI", "Master out, slave in(主出从入)", 2, 109, NULL},
     {"cs", "CS#", "Chip-select(片选信号)", 3, SRD_CHANNEL_COMMON, NULL},
 };
 
@@ -120,8 +120,8 @@ static struct srd_decoder_option spi_options[] = {
 static const char *spi_ann_labels[][3] = {
     {"", "MISO", "MISO data"},
     {"", "MOSI", "MOSI data"},
-    {"", "MISO bit", "MISO bit"},
-    {"", "MOSI bit", "MOSI bit"},
+    {"207", "MISO bit", "MISO bit"},
+    {"209", "MOSI bit", "MOSI bit"},
     {"", "Warning", "Warning"},
     {"", "MISO transfer", "MISO transfer"},
     {"", "MOSI transfer", "MOSI transfer"},

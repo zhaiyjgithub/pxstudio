@@ -1,7 +1,7 @@
 //! Where the renderer's data comes from: the core (`pxstudio_core::render`)
 //! in the app, a synthetic source in the pixel tests.
 
-pub use pxstudio_core::render::{AnalogColumns, AnnSpan, Busy, LogicColumns, MathColumns, RenderView, SpectrumColumns, XyPoints, column};
+pub use pxstudio_core::render::{AnalogColumns, AnnSpan, AnnSpans, Busy, LogicColumns, MathColumns, RenderView, SpectrumColumns, XyPoints, column};
 
 /// What a frame reads. Called on the render thread; every call returns at
 /// once (a busy core answers [`Busy`]).
@@ -40,7 +40,7 @@ pub trait Source: Send {
         spc: f64,
         columns: u32,
         max: u32,
-    ) -> Result<Option<Vec<AnnSpan>>, Busy>;
+    ) -> Result<Option<AnnSpans>, Busy>;
     /// Calls `wake` from any thread when [`Self::revision`] changes; the
     /// registration lasts as long as the returned value.
     fn on_change(&self, wake: Box<dyn Fn() + Send + Sync>) -> Box<dyn Send>;
@@ -87,7 +87,7 @@ impl Source for CoreSource {
         spc: f64,
         columns: u32,
         max: u32,
-    ) -> Result<Option<Vec<AnnSpan>>, Busy> {
+    ) -> Result<Option<AnnSpans>, Busy> {
         pxstudio_core::render::decode_spans(decoder, row, start, spc, columns, max)
     }
 

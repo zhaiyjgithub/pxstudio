@@ -232,8 +232,8 @@ static void uart_destroy_impl(struct srd_decoder_inst *di)
 
 /* ---- Channel definitions — match Python optional_channels ---- */
 static struct srd_channel uart_optional_channels[] = {
-    {"rx", "RX", "UART receive line", 0, SRD_CHANNEL_SDATA, NULL},
-    {"tx", "TX", "UART transmit line", 1, SRD_CHANNEL_SDATA, NULL},
+    {"rx", "RX", "UART receive line", 0, 209, NULL},
+    {"tx", "TX", "UART transmit line", 1, 210, NULL},
 };
 
 /* ---- Annotation labels — match Python annotations tuple ---- */
@@ -250,8 +250,8 @@ static const char *uart_ann_labels[][3] = {
     {"", "tx-parity-err",    "TX parity error bit"},
     {"", "rx-stop",          "RX stop bit"},
     {"", "tx-stop",          "TX stop bit"},
-    {"", "rx-data-bit",      "RX data bit"},
-    {"", "tx-data-bit",      "TX data bit"},
+    {"209", "rx-data-bit",      "RX data bit"},
+    {"210", "tx-data-bit",      "TX data bit"},
     {"", "rx-break",         "RX break"},
     {"", "tx-break",         "TX break"},
     {"", "rx-packet",        "RX packet"},

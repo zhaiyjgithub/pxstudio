@@ -43,6 +43,15 @@ export interface WaveContextMenu {
   volts: number | null;
 }
 
+/** The hover pulse measure the renderer draws: arrows along a logic lane's middle (`y`, layout points) from the
+ * edge before the pointer to the next edge (`mid`) and on to the one after (`end`), in samples. */
+export interface WavePulse {
+  y: number;
+  start: number;
+  mid: number;
+  end?: number;
+}
+
 /** What the renderer draws: the lanes on the time axis, the FFT spectrum or the XY plot. */
 export type WaveView = "time" | "spectrum" | "xy";
 /** Where the ruler's zero is: the capture start or the trigger (the start without one). */
@@ -61,10 +70,34 @@ type RendererProps = {
   marker: number | null;
   outOfRange: string;
   timeOrigin: WaveTimeOrigin;
+  pulse: WavePulse | null;
+  zoomHint: string;
+  unshown: string;
+  laneTint: boolean;
+  midline: boolean;
 };
 
 const WaveRenderer = gpuView<RendererProps, { frame: WaveFrameStats }>("pxstudio/waveform", {
-  props: ["session", "layout", "palette", "hoverX", "ruler", "scrollY", "viewMix", "stats", "view", "traceColor", "marker", "outOfRange", "timeOrigin"],
+  props: [
+    "session",
+    "layout",
+    "palette",
+    "hoverX",
+    "ruler",
+    "scrollY",
+    "viewMix",
+    "stats",
+    "view",
+    "traceColor",
+    "marker",
+    "outOfRange",
+    "timeOrigin",
+    "pulse",
+    "zoomHint",
+    "unshown",
+    "laneTint",
+    "midline",
+  ],
   events: ["frame"],
 });
 
@@ -78,6 +111,8 @@ export interface WaveformProps {
   traceColor?: string;
   /** The search hit to mark (a sample): a line and a ruler triangle; none when `null` or left out. */
   marker?: number | null;
+  /** The hover pulse measure to draw (PXTOOL's arrows between a pulse's edges); none when `null` or left out. */
+  pulse?: WavePulse | null;
   /** Where the ruler counts from (`"start"` when left out). */
   timeOrigin?: WaveTimeOrigin;
   /** The ruler's height in points (24 when left out). */
@@ -221,6 +256,11 @@ export function Waveform(props: WaveformProps) {
         marker={view() === "time" ? (props.marker ?? null) : null}
         outOfRange={t("wave.outOfRange")}
         timeOrigin={props.timeOrigin ?? "start"}
+        pulse={view() === "time" ? (props.pulse ?? null) : null}
+        zoomHint={t("wave.zoomHint")}
+        unshown={t("wave.unshown")}
+        laneTint
+        midline
         onFrame={(s) => props.onFrame?.(s)}
       />
       {props.children}

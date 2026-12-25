@@ -301,7 +301,16 @@ fn demo_capture_decode_save_export_reopen() {
         let values = api::measurements().await.unwrap();
         assert_eq!(values.len(), 4, "{values:?}");
         assert!(values[0].valid && values[0].value > 0.0 && values[0].unit == "s", "{values:?}");
+        // The hover measure reads the same pulse and keeps no measure point.
+        let pulse = api::pulse_at(5, mid).await.unwrap();
+        assert!(pulse.valid && pulse.start <= mid as f64 && pulse.mid > mid as f64, "{pulse:?}");
+        assert_eq!(pulse.width, values[0].value);
+        assert_eq!(pulse.period_valid, values[1].valid);
         api::clear_measure_point().await.unwrap();
+        assert!(api::measurements().await.unwrap().is_empty());
+        assert!(api::pulse_at(5, mid).await.unwrap().valid);
+        assert!(!api::pulse_at(99, mid).await.unwrap().valid);
+        assert!(!api::pulse_at(5, u64::MAX / 2).await.unwrap().valid);
 
         // ---- save, export ----
         let saved = scratch("capture.dsl");
