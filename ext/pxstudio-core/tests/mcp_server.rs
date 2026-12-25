@@ -2,7 +2,7 @@
 //! `initialize`, `ping`, `tools/list`, notifications (204), the paths and
 //! methods, the `Origin` and `Host` checks (403), the body limit (413), a
 //! port that is taken (the start fails, the state is `Stopped`) and a
-//! restart. The tools are not in this phase, so `tools/list` is empty.
+//! restart. `tools/list` is the 17 PXTOOL tools (`tests/mcp_tools.rs` checks them).
 //!
 //! The server needs no device here; the core is not started.
 use std::{
@@ -88,7 +88,7 @@ fn initialize_ping_and_lists() {
     assert!(r["result"]["capabilities"]["tools"].is_object());
     assert!(r["result"]["capabilities"]["prompts"].is_object());
     assert_eq!(rpc(port, "ping", Value::Null)["result"], json!({}));
-    assert_eq!(rpc(port, "tools/list", Value::Null)["result"], json!({ "tools": [] }));
+    assert_eq!(rpc(port, "tools/list", Value::Null)["result"]["tools"].as_array().unwrap().len(), 17, "the PXTOOL tools");
     assert_eq!(rpc(port, "prompts/list", Value::Null)["result"], json!({ "prompts": [] }));
     assert_eq!(rpc(port, "nope", Value::Null)["error"]["code"], -32601);
     let r = rpc(port, "tools/call", json!({ "name": "missing", "arguments": {} }));

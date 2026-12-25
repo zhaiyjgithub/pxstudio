@@ -2,11 +2,11 @@
 //! §4.6): the schema check, the optional `session_id`, the handler, and the
 //! mapping of its result or error to MCP's `tools/call` result.
 //!
-//! The registry is empty in this phase; the tool groups register in
-//! [`all`].
+//! The tool groups register in [`all`]: the 17 PXTOOL-compatible tools
+//! (`pxtool`, with their code in `capture`, `files` and `analyzers`).
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
-    sync::OnceLock,
+    sync::{Arc, OnceLock, atomic::AtomicBool},
 };
 
 use futures_util::{FutureExt, future::BoxFuture};
@@ -19,6 +19,13 @@ use crate::{
 };
 
 use super::audit::{self, Level};
+pub mod analyzers;
+pub mod capture;
+pub mod files;
+pub mod paths;
+pub mod pxtool;
+pub mod schemas;
+pub mod util;
 
 /// What a handler gets: the validated arguments (an object) and the session
 /// the call is for, already active.
@@ -26,6 +33,8 @@ pub struct Args {
     pub params: Map<String, Value>,
     /// The `session_id` the caller passed, if any.
     pub session_id: Option<i32>,
+    /// Set when the client has left; a handler that waits ends then.
+    pub cancel: Arc<AtomicBool>,
 }
 
 /// One tool.
@@ -42,7 +51,7 @@ pub struct Tool {
 
 /// The tools of every group.
 fn all() -> Vec<Tool> {
-    Vec::new()
+    pxtool::tools()
 }
 
 /// The registry, built once.
@@ -194,7 +203,11 @@ pub fn error_result(e: &PxError) -> Value {
     })
 }
 
-fn success_result(v: Value) -> Value {
+fn success_result(mut v: Value) -> Value {
+    // A handler can split the text from the structured part (`util::with_text`).
+    if let Some(text) = v.as_object_mut().and_then(|o| o.remove(util::TEXT_KEY)) {
+        return json!({ "content": [{ "type": "text", "text": text.to_string() }], "structuredContent": v, "isError": false });
+    }
     let mut result = json!({ "content": [{ "type": "text", "text": v.to_string() }], "isError": false });
     if v.is_object() {
         result["structuredContent"] = v;
@@ -210,6 +223,10 @@ fn failure(e: PxError) -> Outcome {
 /// checks the arguments against its schema, selects the session, runs the
 /// handler. Blocks the calling thread until it finishes.
 pub fn call(tools: &[Tool], name: &str, arguments: Option<&Value>) -> Outcome {
+    call_cancellable(tools, name, arguments, Arc::new(AtomicBool::new(false)))
+}
+/// [`call`] with a flag the caller sets when the client has gone away.
+pub fn call_cancellable(tools: &[Tool], name: &str, arguments: Option<&Value>, cancel: Arc<AtomicBool>) -> Outcome {
     let Some(tool) = tools.iter().find(|t| t.name == name) else {
         return failure(PxError::invalid(format!("Unknown tool: {name}")));
     };
@@ -233,7 +250,7 @@ pub fn call(tools: &[Tool], name: &str, arguments: Option<&Value>) -> Outcome {
     let params = params.clone();
     let run = async move {
         select_session(session_id).await?;
-        (tool.handler)(Args { params, session_id }).await
+        (tool.handler)(Args { params, session_id, cancel }).await
     };
     match catch_unwind(AssertUnwindSafe(|| futures_executor::block_on(AssertUnwindSafe(run).catch_unwind()))) {
         Ok(Ok(Ok(value))) => Outcome { result: success_result(value), error_code: None },

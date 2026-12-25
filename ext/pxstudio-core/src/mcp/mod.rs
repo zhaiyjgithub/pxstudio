@@ -11,6 +11,7 @@ pub mod audit;
 pub mod exports;
 pub mod rpc;
 pub mod server;
+pub mod stream;
 pub mod tools;
 
 pub use audit::McpCall;

@@ -1,6 +1,9 @@
 //! JSON-RPC 2.0 and the MCP methods (design §4.2, §4.3). Pure over a tool
 //! registry: no sockets here, so the server and the tests share it.
-use std::time::Instant;
+use std::{
+    sync::{Arc, atomic::AtomicBool},
+    time::Instant,
+};
 
 use serde_json::{Value, json};
 
@@ -110,8 +113,13 @@ fn tools_call(tools: &[Tool], params: Option<&Value>) -> Result<Value, (i64, Str
         .and_then(Value::as_str)
         .ok_or((INVALID_PARAMS, "tools/call needs a tool name".to_string()))?;
     let arguments = params.and_then(|p| p.get("arguments"));
+    Ok(run_tool_call(tools, name, arguments, Arc::new(AtomicBool::new(false))).result)
+}
+/// Runs and audits one tool call; `cancel` is set by the caller when the
+/// client has gone (the streamed `wait_capture`).
+pub fn run_tool_call(tools: &[Tool], name: &str, arguments: Option<&Value>, cancel: Arc<AtomicBool>) -> tools::Outcome {
     let started = Instant::now();
-    let outcome = tools::call(tools, name, arguments);
+    let outcome = tools::call_cancellable(tools, name, arguments, cancel);
     audit::record(Call {
         tool: name,
         ok: outcome.error_code.is_none(),
@@ -119,7 +127,7 @@ fn tools_call(tools: &[Tool], params: Option<&Value>) -> Result<Value, (i64, Str
         ms: started.elapsed().as_millis() as u64,
         args: arguments.unwrap_or(&Value::Null),
     });
-    Ok(outcome.result)
+    outcome
 }
 
 #[cfg(test)]

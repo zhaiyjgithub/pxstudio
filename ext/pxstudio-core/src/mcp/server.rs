@@ -21,6 +21,7 @@ use super::{
     audit::{self, Level, McpCall},
     notify,
     rpc::{self, Reply},
+    stream,
 };
 
 /// PXTOOL's port.
@@ -212,6 +213,12 @@ fn handle(mut request: Request) {
     }
     if body.len() > MAX_BODY {
         return refuse(request, 413, rpc::INVALID_REQUEST, "Request body too large");
+    }
+    // `wait_capture` answers as an event stream when the client accepts one.
+    if header(&request, "Accept").is_some_and(|a| a.contains("text/event-stream")) {
+        if let Some(call) = stream::detect(&body) {
+            return stream::serve(request, call);
+        }
     }
     match rpc::handle_body(&body) {
         Reply::NoContent => send(request, 204, None, false),
