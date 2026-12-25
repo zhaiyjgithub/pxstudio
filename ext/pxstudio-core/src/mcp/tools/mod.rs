@@ -19,6 +19,7 @@ use crate::{
 };
 
 use super::audit::{self, Level};
+pub mod analysis;
 pub mod analyzers;
 pub mod capture;
 pub mod data;
@@ -54,6 +55,7 @@ pub struct Tool {
 fn all() -> Vec<Tool> {
     let mut tools = pxtool::tools();
     tools.extend(data::tools());
+    tools.extend(analysis::tools());
     tools
 }
 

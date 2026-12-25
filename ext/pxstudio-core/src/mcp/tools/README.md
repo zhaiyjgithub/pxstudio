@@ -64,3 +64,39 @@ result `edges[{sample, time_s, level}]`, `returned`, `total` (edges in the whole
 gives `runs[{start_sample, time_s, level}]` with the same cursor, an oscilloscope or analog channel gives
 `points[{start_sample, min, max, avg}]`, `samples_per_point`, `unit` (`mV` for an oscilloscope).
 `count_edges`: `rising`, `falling`, `total`. How the bridge reads: `src/analysis/README.md`.
+## Analysis tools (`analysis.rs`, design §6.7)
+`analyze_signal`, `find_glitches`, `find_stalls`, `find_jitter`, `measure_delay`, `check_setup_hold`,
+`estimate_baud_rate` (scans of logic channels), `analyze_protocol` (annotations), `analyze_dso`
+(oscilloscope points), `locate` (the UI's view), `get_job`, `cancel_job`. All but the last two take
+`session_id`. The scans take `start_sample`, `end_sample` (default the whole capture), `limit` (1 to 2000,
+default 200: the longest result list; the lists have `total` and `truncated`) and `background`. Positions
+are `sample` and `time_s`; durations are in seconds, thresholds in nanoseconds. Errors: no capture `noData`,
+an unknown or disabled channel `channelNotFound`, a range outside the capture `invalidRequest`, a running
+capture `captureInProgress`, a decoder that has not finished `sessionBusy`.
+A scan reads through `api::logic_runs` in chunks (see `src/analysis/README.md`). One whose range has more
+than about 50 million edges, or that has `background: true`, answers `{job_id, state: "running",
+estimated_edges}` and runs on a thread of its own; the others run in line on a scan thread, since the
+request's worker is inside an executor and a scan blocks on the core. The result of a job is the result the
+same call would have returned. At most 4 jobs run at once (the fifth call is `sessionBusy`); a finished job
+is kept for 10 minutes. `locate` shows a single sample with 32 samples on each side (the view needs a region
+of two samples at least). `analyze_dso` computes the spectrum itself (see `src/analysis/README.md`).
+`tests/mcp_analysis.rs` sets `analysis::TEST_CHUNK`, `TEST_CHUNK_PAUSE_MS` and `TEST_JOB_EDGES`
+to make a demo capture slow enough to cancel; nothing else touches them.
+## Making `export_data` a job (for the merge, task 6.1)
+`export_data` is written in the phase 4 branch as a synchronous tool; this branch has only the mechanism
+(`mcp/jobs.rs`, `get_job`, `cancel_job`). To join it, in `export_data`'s handler, after the arguments and
+the path are checked and the export is planned (so that bad requests still fail at once), replace the
+call that runs the export with:
+```rust
+let wait = bool_arg(&args.params, "wait").unwrap_or(false);
+crate::mcp::jobs::run_job("export_data", wait, &args.cancel, move |_job| {
+    futures_executor::block_on(run_export(plan))   // whatever the synchronous handler awaited
+})
+```
+and add to its schema `"wait": { "type": "boolean", "description": "Wait for the export to finish and return its result (otherwise the answer is {job_id, state}; poll get_job). Default false." }` and to
+its description that without `wait` the answer is a job, plus `get_job` / `cancel_job`. `run_job` answers
+`{job_id, state: "running", kind}` without `wait`; with it, it returns the export's result or its error (the
+same `PxError` code), and cancels the job when the client leaves. The work must be `Send + 'static`, so
+it takes owned values (the plan, not `Args`). The export itself is a single core call and cannot be
+interrupted: `cancel_job` marks the job cancelled at once, and a file that was being written may still be
+completed. Tests that called `export_data` and expected the result in the answer then pass `"wait": true`.

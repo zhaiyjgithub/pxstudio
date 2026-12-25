@@ -105,24 +105,24 @@ fn read_samples(args: Args) -> Handler {
 fn count_edges(args: Args) -> Handler {
     count_edges_impl(args).boxed()
 }
-fn channel_arg(args: &Args) -> Result<i32, PxError> {
+pub(super) fn channel_arg(args: &Args) -> Result<i32, PxError> {
     args.params.get("channel").and_then(as_int).and_then(|c| i32::try_from(c).ok()).ok_or_else(|| PxError::invalid("/channel: expected an integer"))
 }
-fn u64_arg(args: &Args, key: &str) -> Option<u64> {
+pub(super) fn u64_arg(args: &Args, key: &str) -> Option<u64> {
     args.params.get(key).and_then(as_int).and_then(|v| u64::try_from(v).ok())
 }
 /// The seconds of `sample`, null when the rate is not known.
-fn time_s(sample: u64, rate: f64) -> Value {
+pub(super) fn time_s(sample: u64, rate: f64) -> Value {
     if rate > 0.0 { json!(sample as f64 / rate) } else { Value::Null }
 }
 /// What the capture holds on a logic channel: its sample count and rate. A
 /// one-sample read, so that the errors are the bridge's.
-async fn probe_logic(channel: i32) -> Result<(u64, f64), PxError> {
+pub(super) async fn probe_logic(channel: i32) -> Result<(u64, f64), PxError> {
     let probe = api::logic_runs(channel, 0, 0, 1).await?;
     Ok((probe.sample_count, probe.sample_rate))
 }
 /// The requested range, the defaults filled in and checked against `n` samples.
-fn range(args: &Args, n: u64) -> Result<(u64, u64), PxError> {
+pub(super) fn range(args: &Args, n: u64) -> Result<(u64, u64), PxError> {
     let start = u64_arg(args, "start_sample").unwrap_or(0);
     let end = u64_arg(args, "end_sample").unwrap_or(n.saturating_sub(1));
     if start > end {
