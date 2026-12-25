@@ -54,3 +54,43 @@ failed write (the client left) cancels the wait within a second.
 PXTOOL's `ErrorCode` names, as `PxErrorCode::name()`: a bad argument is `invalidRequest` (schema check
 before the handler); no device `missingDevice`; no data `noData`; an unknown decoder `decoderNotFound`; a
 channel that is not there `channelNotFound`; what PXTOOL refuses `configNotSupported`.
+
+# Log tools and prompts (phase 7)
+Code: `src/log/query.rs` (reading, filters, paging, summary, file list), `src/log/classify.rs` (templates and groups),
+`src/mcp/tools/logs.rs` (the six tools), `src/mcp/prompts.rs` (`prompts/list`, `prompts/get`). No tool here needs a
+device or a session, so none takes `session_id`.
+| Tool | Notes |
+| --- | --- |
+| `list_log_files` | Newest first. `count` and the times come from a scan cached per file by modification time and size; `end` of the current file is now. |
+| `query_log` | `limit` 1 to 1000 (default 100). `cursor` is a byte offset in a file (an index into the buffer in memory), `next_cursor` is `null` after the last page. `min_level` means "at least this serious". `module` is an exact match, `contains` is case-insensitive over the message and text fields. `source_of_data` is `file` or `memory`. |
+| `log_summary` | Counts per level and `source`, first and last time, the latest 20 errors and warnings (`recent_problems`, newest first). |
+| `group_log_errors` | Default `min_level` warning, `limit` 50 (max 500), `total` groups and `truncated`. |
+| `log_around` | By `time` (default 5 s each side) or by `session` + `capture_index` (window is the capture, margins default 0; a capture without `capture ended` runs to the end of the log). `before_s`/`after_s` at most 60. Warning and error records have `flagged: true`; `errors`, `warnings`, `total` count the whole window, `records` are cut at `limit`. `noData` when the log has no such capture. `capture_index` is the `capture_id` that `start_capture` returns. |
+| `compare_log_runs` | `only_in_a`, `only_in_b`, `in_both` (with `count_a`, `count_b`), each with `total`, `truncated`, `groups`. |
+Differences from design §6.8: `log_around` has no `tool_call_id` (MCP calls carry no id in the log; `time` or `session`
++ `capture_index` find the same place). When saving to the file is off, the current log is read from the memory
+buffer, also when it is named in `file`; the buffer holds the last 5000 records at the log level that is set.
+A group's key is the module and the template, not the template alone (see the open point below).
+Placeholders of a template: `<id>` UUID, `<path>` a quoted path (starting with `/`, `\`, `~`, `./`, `../` or a drive),
+`<hex>` `0x` numbers, `<n>` other numbers with their fraction (`12.5ms` is `<n>ms`; digits inside identifiers are
+numbers too: `ch0` is `ch<n>`).
+Prompts: `check_signal_quality` (optional `channels`), `check_protocol_errors` (required `analyzer_id`; PXStudio
+asks for it because the prompt is for one decoder, `list_analyzers` with `loaded: true` shows the ids),
+`analyze_last_run_errors`. A missing or empty required argument, a non-string argument and an unknown name are
+JSON-RPC `-32602`. The prompts name tools of the analysis phases that are built elsewhere: `analyze_signal`,
+`find_glitches`, `find_jitter`, `analyze_protocol`, `locate` (design §6.7), `get_analyzer_results`,
+`list_analyzers`, `get_capture_status` (phase 2).
+## Open point: sentence-like `module` values
+`log::record::split_prefix` takes the text before the first colon as the `module` when it is lowercase letters,
+underscores and spaces only and at most 40 characters. A core line such as `got decoder info: 3` becomes
+module `got decoder info`, message `3`. Effects:
+- `query_log` `module` filter: the value set is not a short list of components, so a filter by module finds a
+  message's first words rather than a component, and `source`/`contains` are the useful filters. The text is not
+  lost (module + msg together), but a `contains` search for the first words does not match the `msg`.
+- `group_log_errors`: grouping by the message alone would merge unrelated events (`got decoder info: 3` and
+  `got channel info: 3` are both `<n>`). The groups therefore include the module in the key; the result is correct
+  and the `module` field shows the lead words. Real prefixes (`dslogic`, `lib_main`) are unaffected.
+- Only lines that begin in lowercase are hit: `Failed to ...:`, `can't ...:` and `SigSession::...` have no module.
+Suggestion (not done: `record.rs` is phase 1 code and the call is the owner's): keep a module only when it is one
+word (`[a-z_]+`, no spaces), and leave sentence-like prefixes in `msg`. Then `module` is a short list of
+components, `contains` finds the lead words, and the module no longer needs to be part of the group key.

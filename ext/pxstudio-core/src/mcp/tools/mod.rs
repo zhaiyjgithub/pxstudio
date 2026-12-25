@@ -22,6 +22,7 @@ use super::audit::{self, Level};
 pub mod analyzers;
 pub mod capture;
 pub mod files;
+pub mod logs;
 pub mod paths;
 pub mod pxtool;
 pub mod schemas;
@@ -51,7 +52,7 @@ pub struct Tool {
 
 /// The tools of every group.
 fn all() -> Vec<Tool> {
-    pxtool::tools()
+    pxtool::tools().into_iter().chain(logs::tools()).collect()
 }
 
 /// The registry, built once.

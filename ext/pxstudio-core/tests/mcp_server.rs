@@ -88,8 +88,14 @@ fn initialize_ping_and_lists() {
     assert!(r["result"]["capabilities"]["tools"].is_object());
     assert!(r["result"]["capabilities"]["prompts"].is_object());
     assert_eq!(rpc(port, "ping", Value::Null)["result"], json!({}));
-    assert_eq!(rpc(port, "tools/list", Value::Null)["result"]["tools"].as_array().unwrap().len(), 17, "the PXTOOL tools");
-    assert_eq!(rpc(port, "prompts/list", Value::Null)["result"], json!({ "prompts": [] }));
+    let listed = rpc(port, "tools/list", Value::Null)["result"]["tools"].clone();
+    let names: Vec<&str> = listed.as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert!(names.len() >= 17 + 6 && names.contains(&"query_log"), "the PXTOOL tools, then the others");
+    assert_eq!(rpc(port, "prompts/list", Value::Null)["result"]["prompts"].as_array().unwrap().len(), 3);
+    let got = rpc(port, "prompts/get", json!({ "name": "check_signal_quality" }));
+    assert_eq!(got["result"]["messages"][0]["role"], "user");
+    let missing = rpc(port, "prompts/get", json!({ "name": "check_protocol_errors" }));
+    assert_eq!(missing["error"]["code"], -32602);
     assert_eq!(rpc(port, "nope", Value::Null)["error"]["code"], -32601);
     let r = rpc(port, "tools/call", json!({ "name": "missing", "arguments": {} }));
     assert_eq!(r["result"]["isError"], true);
