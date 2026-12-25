@@ -217,26 +217,24 @@ impl App {
             Err(text) => Err(PxError::new(crate::error::PxErrorCode::InvalidState, text).into()),
         }
     }
-    /// The core's log settings and the log file's state (path, whether it
+    /// The log settings and this start's log file's state (path, whether it
     /// exists, its size). Read it again after `setLogOptions`,
     /// `clearLogFile` and when the log is shown.
     pub async fn log_options() -> Result<LogOptions, JsError> {
         Ok(api::log_options().await?)
     }
-    /// Sets what the core logs (`level` 0 to 5: none, error, warning, info,
-    /// debug, detail) and whether it writes the log file; `append` keeps the
-    /// file's old content when the file is turned on. Rejects with
-    /// `invalidRequest` for another level and `invalidState` when the file
-    /// cannot be opened.
+    /// Sets what is logged (`level` 0 to 5: none, error, warning, info,
+    /// debug, detail) and whether it is written to the log file. Rejects with
+    /// `invalidRequest` for another level.
     pub async fn set_log_options(settings: LogSettings) -> Result<(), JsError> {
         Ok(api::set_log_options(settings).await?)
     }
-    /// Empties the log file while it is written, else deletes it.
+    /// Empties this start's log file.
     pub async fn clear_log_file() -> Result<(), JsError> {
         Ok(api::clear_log_file().await?)
     }
-    /// Opens the log file with the system's program for it. Rejects with
-    /// `invalidState` when there is no file.
+    /// Opens the folder of the log files with the system's program for it.
+    /// Rejects with `invalidState` when there is no folder.
     pub async fn open_log_file() -> Result<(), JsError> {
         Ok(api::open_log_file().await?)
     }

@@ -1,0 +1,4 @@
+# Tests start the app's core and log like the app: keep their log files out
+# of the user's own logs folder (and out of its 20-file retention).
+[env]
+PXSTUDIO_LOG_DIR = { value = "target/test-logs", relative = true }

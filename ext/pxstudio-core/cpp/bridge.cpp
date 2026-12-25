@@ -749,6 +749,17 @@ void init_app_options()
     o.triggersVisible = true;
     o.signalHeightMultiple = 0;
 }
+
+/* An xlog receiver (any thread, with xlog's lock held): the line goes to Rust,
+ * which only queues it. */
+void core_log_receiver(int level, const char *domain, const char *msg, int length)
+{
+    static const uint8_t none[1] = {0};
+    const uint8_t *d = domain ? reinterpret_cast<const uint8_t *>(domain) : none;
+    const uint8_t *m = msg ? reinterpret_cast<const uint8_t *>(msg) : none;
+    core_line(level, rust::Slice<const uint8_t>(d, domain ? std::strlen(domain) : 0),
+                  rust::Slice<const uint8_t>(m, (msg && length > 0) ? static_cast<size_t>(length) : 0));
+}
 } // namespace
 
 void init_core(const CoreOptions &options)
@@ -762,14 +773,16 @@ void init_core(const CoreOptions &options)
     // user data folder) and the folder the app's own files are beside.
     pv::util::set_application_name(g_arg0);
     pv::util::set_executable_dir(std::string(options.resource_dir));
-    // The core's own log: no console receiver (the app has none); a file is
-    // attached when the user turns "save to file" on (set_log_options).
+    // The core's own log: no console receiver; every line goes to Rust, which
+    // writes the log file (src/log). libsigrok logs through this same context
+    // (SigSession::init gives it dsv_log_context()), so one receiver gets both.
     init_app_options();
     dsv_log_init();
     if (xlog_context *log = dsv_log_context())
+    {
         xlog_remove_receiver_by_index(log, 0);
-    if (const char *log_file = std::getenv("PXSTUDIO_LOG_FILE"))
-        dsv_set_log_path(std::string(log_file));
+        xlog_add_receiver_ex(log, core_log_receiver, nullptr);
+    }
     c->loop.reset(new pv::util::EventLoop());
     c->loop->set_dispatch_hook(dispatch_under_render_lock);
     pv::util::EventLoop::set_instance(c->loop.get());
@@ -2327,55 +2340,13 @@ EdgeCountRaw count_edges(int32_t channel, uint64_t start, uint64_t end)
 // Log
 // ===========================================================================
 
-namespace {
-int g_log_level = 3; // XLOG_LEVEL_INFO, PXTOOL's default
-bool g_log_append = false;
-
-bool is_sane_level(int32_t level)
+/* The level the core logs at (xlog: 0 none, 1 error, 2 warning, 3 info, 4 debug,
+ * 5 detail). The log file and its settings are Rust's (src/log). */
+void set_log_level(int32_t level)
 {
-    return level >= 0 && level <= 5; // none, error, warning, info, debug, detail
-}
-} // namespace
-
-/* PXTOOL's log bar: the level the core logs at (xlog: 0 none, 1 error,
- * 2 warning, 3 info, 4 debug, 5 detail), whether it saves to the log file,
- * and whether it appends to the file when it opens it. The core keeps no
- * getters, so the bridge keeps the values it set. */
-LogOptionsRaw log_options()
-{
-    LogOptionsRaw r;
-    r.level = g_log_level;
-    r.save_to_file = dsv_log_file_enabled();
-    r.append = g_log_append;
-    const std::string path = get_dsv_log_path();
-    r.path = rust::String(path);
-        r.file_exists = pv::util::is_regular_file(path);
-    r.file_size = r.file_exists ? pv::util::file_size(path) : 0;
-    return r;
-}
-
-/* `append` applies when the file is opened: turning the file on, or on
- * again; changing it while the file is open takes effect the next time. */
-void set_log_options(int32_t level, bool save_to_file, bool append)
-{
-    if (!is_sane_level(level))
+    if (level < 0 || level > 5)
         fail(ErrorCode::InvalidRequest, "the log level is 0 to 5 (none, error, warning, info, debug, detail), not " + std::to_string(level));
-    g_log_append = append;
-    g_log_level = level;
     dsv_log_level(level);
-    if (save_to_file && !dsv_log_file_enabled()) {
-        dsv_log_enalbe_logfile(append);
-        if (!dsv_log_file_enabled())
-            fail(ErrorCode::InvalidState, "the log file cannot be opened: " + get_dsv_log_path());
-    } else if (!save_to_file && dsv_log_file_enabled()) {
-        dsv_remove_log_file();
-    }
-}
-
-/* Empties the log file when it is open; deletes it when it is not. */
-void clear_log_file()
-{
-    dsv_clear_log_file();
 }
 
 // ===========================================================================

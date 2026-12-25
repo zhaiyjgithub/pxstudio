@@ -1119,11 +1119,9 @@ impl From<ffi::EdgeCountRaw> for EdgeCount {
 pub struct LogOptions {
     /// What the core logs, 0 to 5: none, error, warning, info, debug, detail.
     pub level: i32,
-    /// Whether the core writes its log to the file at `path`.
+    /// Whether the log is written to the file at `path`.
     pub save_to_file: bool,
-    /// Whether turning the file on adds to it (else it starts empty).
-    pub append: bool,
-    /// The log file's path.
+    /// This start's log file (`logs/<start time>.jsonl`); empty when none could be created.
     pub path: String,
     /// Whether the file exists now.
     pub file_exists: bool,
@@ -1131,15 +1129,17 @@ pub struct LogOptions {
     pub file_size: f64,
 }
 
-impl From<ffi::LogOptionsRaw> for LogOptions {
-    fn from(l: ffi::LogOptionsRaw) -> Self {
+impl LogOptions {
+    /// The settings and the file's state, read now.
+    pub fn read() -> Self {
+        let o = crate::log::options();
+        let meta = std::fs::metadata(&o.path).ok().filter(|m| m.is_file());
         Self {
-            level: l.level,
-            save_to_file: l.save_to_file,
-            append: l.append,
-            path: l.path,
-            file_exists: l.file_exists,
-            file_size: l.file_size as f64,
+            level: o.level,
+            save_to_file: o.save_to_file,
+            path: o.path.to_string_lossy().into_owned(),
+            file_exists: meta.is_some(),
+            file_size: meta.map_or(0, |m| m.len()) as f64,
         }
     }
 }
@@ -1151,8 +1151,6 @@ pub struct LogSettings {
     pub level: i32,
     /// Write the log to the file.
     pub save_to_file: bool,
-    /// Add to the file when it is turned on, instead of starting it empty.
-    pub append: bool,
 }
 
 /// The display options the core acts on (PXTOOL's Display options).

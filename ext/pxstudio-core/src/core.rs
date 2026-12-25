@@ -45,6 +45,7 @@ pub fn subscribe() -> mpsc::UnboundedReceiver<CoreEvent> {
 /// Takes an event from a core callback (any thread, from C++).
 pub(crate) fn core_push_event(event: CoreEvent) {
     crate::render::core_event(&event);
+    crate::log::capture::core_event(&event);
     let mut subscribers = SUBSCRIBERS.lock().unwrap();
     subscribers.retain(|tx| tx.unbounded_send(event.clone()).is_ok());
 }
@@ -77,6 +78,7 @@ static STATE: AtomicU8 = AtomicU8::new(STARTING);
 /// meanwhile run once the core is initialised.
 pub fn start() {
     STARTED.get_or_init(|| {
+        crate::log::init();
         std::thread::Builder::new()
             .name("pxstudio-core".into())
             .spawn(run)

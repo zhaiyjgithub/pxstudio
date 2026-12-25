@@ -64,6 +64,12 @@ typedef struct xlog_writer xlog_writer;
  * 	define log data receiver type
 */
 typedef void (*xlog_receive_callback)(const char *data, int length);
+/**
+ * 	define log data receiver type that gets the level (see enum xlog_level_code),
+ * 	the domain and the message apart. The message has no domain and no newline.
+ * 	It is called with the context locked: it must not log into the same context.
+*/
+typedef void (*xlog_receive_callback_ex)(int level, const char *domain, const char *msg, int length);
 
 /*
 	create a log context, the console is default log receiver
@@ -85,6 +91,10 @@ XLOG_API void xlog_free(xlog_context* ctx);
  * 	append a log data receiver, return 0 if success.
  */
 XLOG_API int xlog_add_receiver(xlog_context* ctx, xlog_receive_callback rev, int *out_index);
+/**
+ * 	append a log data receiver that gets the level and the domain apart, return 0 if success.
+ */
+XLOG_API int xlog_add_receiver_ex(xlog_context* ctx, xlog_receive_callback_ex rev, int *out_index);
 
 /**
  * 	append a log data receiver, return 0 if success.

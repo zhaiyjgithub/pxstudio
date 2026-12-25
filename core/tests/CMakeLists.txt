@@ -49,3 +49,10 @@ target_link_libraries(test_sr_demo PRIVATE sigrok)
 set_target_properties(test_sr_demo PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME sr_demo_capture COMMAND test_sr_demo ${PROJECT_SOURCE_DIR}/resources)
 set_tests_properties(sr_demo_capture PROPERTIES TIMEOUT 60)
+
+# xlog receivers that get the level and the domain apart.
+add_executable(test_xlog_receiver test_xlog_receiver.c)
+target_link_libraries(test_xlog_receiver PRIVATE common)
+set_target_properties(test_xlog_receiver PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME xlog_receiver COMMAND test_xlog_receiver)
+set_tests_properties(xlog_receiver PROPERTIES TIMEOUT 30)

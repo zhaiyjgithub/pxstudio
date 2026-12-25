@@ -14,6 +14,7 @@
 
 use crate::{
     core::{core_drain_jobs, core_push_event},
+    log::core_line,
     render::core_view_published,
 };
 
@@ -349,16 +350,6 @@ pub mod ffi {
         used_abort_data: bool,
     }
 
-    /// The core's log settings and the log file.
-    #[derive(Debug, Clone)]
-    struct LogOptionsRaw {
-        level: i32,
-        save_to_file: bool,
-        append: bool,
-        path: String,
-        file_exists: bool,
-        file_size: u64,
-    }
     #[derive(Debug, Clone)]
     struct MeasurementRaw {
         kind: i32,
@@ -733,6 +724,9 @@ pub mod ffi {
         fn core_drain_jobs();
         /// Takes an event from a core callback (any thread).
         fn core_push_event(event: CoreEvent);
+        /// A line of the core's xlog (any thread): its level (1 error to 5 detail),
+        /// its domain (`sr` or `DSView`) and its message, as bytes.
+        fn core_line(level: i32, domain: &[u8], msg: &[u8]);
     }
 
     unsafe extern "C++" {
@@ -860,9 +854,7 @@ pub mod ffi {
         fn clear_measure_point();
         fn measurements() -> Vec<MeasurementRaw>;
         fn count_edges(channel: i32, start: u64, end: u64) -> Result<EdgeCountRaw>;
-        fn log_options() -> LogOptionsRaw;
-        fn set_log_options(level: i32, save_to_file: bool, append: bool) -> Result<()>;
-        fn clear_log_file();
+        fn set_log_level(level: i32) -> Result<()>;
         fn display_options() -> DisplayOptionsRaw;
         fn set_display_options(auto_scroll: bool, trig_pos_middle: bool, used_abort_data: bool);
 

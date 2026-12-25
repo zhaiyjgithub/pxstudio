@@ -21,6 +21,7 @@ pub mod core;
 pub mod error;
 pub mod exports;
 mod ffi;
+pub mod log;
 pub mod model;
 pub mod paths;
 pub mod protocol_export;

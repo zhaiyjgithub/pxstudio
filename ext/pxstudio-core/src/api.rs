@@ -12,6 +12,7 @@ use crate::{
     core::{self, CoreEvent},
     error::{PxError, PxErrorCode},
     ffi::ffi,
+    log_op,
     model::*,
     ycursor,
 };
@@ -38,33 +39,47 @@ pub async fn current_device() -> Result<Option<CurrentDevice>, PxError> {
 
 /// Opens device `id` (from [`devices`]).
 pub async fn open_device(id: String) -> Result<(), PxError> {
-    core::try_call(move || cxx(ffi::open_device(&id))).await
+    let device = id.clone();
+    let r = core::try_call(move || cxx(ffi::open_device(&id))).await;
+    log_op!("open_device", r, "device" => device);
+    r
 }
 
 /// Opens a data file as the session's device and reads it (an instant
 /// capture); restores the decoders saved in it.
 pub async fn open_file(path: String) -> Result<Vec<DecoderLoadResult>, PxError> {
-    core::try_call(move || cxx(ffi::open_file(&path)).map(|r| r.into_iter().map(Into::into).collect()))
-        .await
+    let file = path.clone();
+    let r = core::try_call(move || cxx(ffi::open_file(&path)).map(|r| r.into_iter().map(Into::into).collect()))
+        .await;
+    log_op!("open_file", r, "path" => file);
+    r
 }
 
 /// Writes the session's configuration (device, options, channels, trigger,
 /// decoders) to a `.dsc` file.
 pub async fn store_config(path: String) -> Result<(), PxError> {
-    core::try_call(move || cxx(ffi::store_config(&path))).await
+    let file = path.clone();
+    let r = core::try_call(move || cxx(ffi::store_config(&path))).await;
+    log_op!("store_config", r, "path" => file);
+    r
 }
 
 /// Applies a `.dsc` file to the session. Typed errors for a missing or bad
 /// file, a version below 2 and another device or mode; parts that do not fit
 /// are reported in the result.
 pub async fn load_config(path: String) -> Result<ConfigLoadResult, PxError> {
-    core::try_call(move || cxx(ffi::load_config(&path)).map(Into::into)).await
+    let file = path.clone();
+    let r = core::try_call(move || cxx(ffi::load_config(&path)).map(Into::into)).await;
+    log_op!("load_config", r, "path" => file);
+    r
 }
 
 /// The driver's default configuration: its shipped profile, or a reset of
 /// decoders, channels and the logic trigger.
 pub async fn default_config() -> Result<ConfigLoadResult, PxError> {
-    core::try_call(|| cxx(ffi::default_config()).map(Into::into)).await
+    let r = core::try_call(|| cxx(ffi::default_config()).map(Into::into)).await;
+    log_op!("default_config", r);
+    r
 }
 
 // ---- sessions ----
@@ -78,20 +93,27 @@ pub async fn sessions() -> Result<Vec<SessionInfo>, PxError> {
 /// `path`) or on a data file, whose decoders come back too. Nothing is
 /// created when it fails.
 pub async fn create_session(path: String) -> Result<(i32, Vec<DecoderLoadResult>), PxError> {
-    core::try_call(move || {
+    let file = path.clone();
+    let r = core::try_call(move || {
         cxx(ffi::session_create(&path)).map(|r| (r.id, r.decoders.into_iter().map(Into::into).collect()))
     })
-    .await
+    .await;
+    log_op!("create_session", r, "path" => file, "session" => r.as_ref().ok().map(|s| s.0));
+    r
 }
 
 /// Makes session `id` the active one; the outgoing session's capture stops.
 pub async fn activate_session(id: i32) -> Result<(), PxError> {
-    core::try_call(move || cxx(ffi::session_activate(id))).await
+    let r = core::try_call(move || cxx(ffi::session_activate(id))).await;
+    log_op!("activate_session", r, "session" => id);
+    r
 }
 
 /// Closes session `id`; the last one stays.
 pub async fn close_session(id: i32) -> Result<(), PxError> {
-    core::try_call(move || cxx(ffi::session_close(id))).await
+    let r = core::try_call(move || cxx(ffi::session_close(id))).await;
+    log_op!("close_session", r, "session" => id);
+    r
 }
 
 // ---- capture ----
@@ -100,12 +122,28 @@ pub async fn capture_status() -> Result<CaptureStatus, PxError> {
     core::call(|| ffi::capture_status().into()).await
 }
 
+/// Starts a capture. `capture started` is logged before the core is asked, so
+/// it is first even when an instant capture ends at once; a start that fails
+/// ends it with the reason `error`.
 pub async fn start_capture(instant: bool) -> Result<(), PxError> {
-    core::try_call(move || cxx(ffi::start_capture(instant))).await
+    let session = match sessions().await {
+        Ok(list) => list.iter().find(|s| s.active).map(|s| i64::from(s.id)).unwrap_or(0),
+        Err(_) => 0,
+    };
+    crate::log::capture::started(session, instant);
+    let r = core::try_call(move || cxx(ffi::start_capture(instant))).await;
+    if r.is_err() {
+        crate::log::capture::failed();
+    }
+    log_op!("start_capture", r, "instant" => instant, "session" => session);
+    r
 }
 
 pub async fn stop_capture() -> Result<(), PxError> {
-    core::try_call(|| cxx(ffi::stop_capture())).await
+    crate::log::capture::stop_requested();
+    let r = core::try_call(|| cxx(ffi::stop_capture())).await;
+    log_op!("stop_capture", r);
+    r
 }
 
 /// Waits for the running capture to end; its final status.
@@ -142,22 +180,32 @@ pub async fn sample_config() -> Result<SampleConfig, PxError> {
 }
 
 pub async fn set_sample_rate(rate: u64) -> Result<(), PxError> {
-    core::try_call(move || cxx(ffi::set_sample_rate(rate))).await
+    let r = core::try_call(move || cxx(ffi::set_sample_rate(rate))).await;
+    log_op!("set_sample_rate", r, "hz" => rate);
+    r
 }
 
 pub async fn set_sample_limit(limit: u64) -> Result<(), PxError> {
-    core::try_call(move || cxx(ffi::set_sample_limit(limit))).await
+    let r = core::try_call(move || cxx(ffi::set_sample_limit(limit))).await;
+    log_op!("set_sample_limit", r, "samples" => limit);
+    r
 }
 
 pub async fn set_work_mode(mode: WorkMode) -> Result<(), PxError> {
-    core::try_call(move || cxx(ffi::set_work_mode(mode.raw()))).await
+    let name = format!("{mode:?}");
+    let r = core::try_call(move || cxx(ffi::set_work_mode(mode.raw()))).await;
+    log_op!("set_work_mode", r, "mode" => name);
+    r
 }
 
 pub async fn set_timebase(ns: u64) -> Result<(), PxError> {
     core::try_call(move || cxx(ffi::set_timebase(ns))).await
 }
 pub async fn set_collect_mode(mode: CollectMode) -> Result<(), PxError> {
-    core::try_call(move || cxx(ffi::set_collect_mode(mode.raw()))).await
+    let name = format!("{mode:?}");
+    let r = core::try_call(move || cxx(ffi::set_collect_mode(mode.raw()))).await;
+    log_op!("set_collect_mode", r, "mode" => name);
+    r
 }
 pub async fn set_repeat_interval(seconds: f64) -> Result<(), PxError> {
     core::try_call(move || cxx(ffi::set_repeat_interval(seconds))).await
@@ -392,30 +440,39 @@ pub async fn count_edges(channel: i32, start: u64, end: u64) -> Result<EdgeCount
 }
 // ---- log ----
 
-/// The core's log level and file settings, and the file's state.
+/// The log level and file settings, and the file's state. Needs no core.
 pub async fn log_options() -> Result<LogOptions, PxError> {
-    core::call(|| ffi::log_options().into()).await
+    Ok(LogOptions::read())
 }
 
-/// Sets what the core logs and whether it writes the log file. Rejects a
-/// level outside 0 to 5 with `invalidRequest`.
+/// Sets what is logged and whether it is written to the log file. Rejects a
+/// level outside 0 to 5 with `invalidRequest` and changes nothing.
 pub async fn set_log_options(settings: LogSettings) -> Result<(), PxError> {
-    core::try_call(move || cxx(ffi::set_log_options(settings.level, settings.save_to_file, settings.append))).await
-}
-
-/// Empties the log file when it is being written, else deletes it.
-pub async fn clear_log_file() -> Result<(), PxError> {
-    core::call(|| ffi::clear_log_file()).await
-}
-
-/// Opens the log file with the system's program for it. Rejects with
-/// `invalidState` when there is no file or the system has no program to run.
-pub async fn open_log_file() -> Result<(), PxError> {
-    let options = log_options().await?;
-    if !options.file_exists {
-        return Err(PxError::new(PxErrorCode::InvalidState, "there is no log file yet"));
+    if !(0..=5).contains(&settings.level) {
+        return Err(PxError::invalid(format!(
+            "the log level is 0 to 5 (none, error, warning, info, debug, detail), not {}",
+            settings.level
+        )));
     }
-    open_with_system(&options.path)
+    // The log's own level first: the core's "Set log level" line is logged
+    // at the new level and must pass it.
+    crate::log::set_options(settings.level, settings.save_to_file);
+    core::try_call(move || cxx(ffi::set_log_level(settings.level))).await
+}
+/// Empties this start's log file and writes its first line again.
+pub async fn clear_log_file() -> Result<(), PxError> {
+    crate::log::clear_file();
+    Ok(())
+}
+/// Opens the folder of the log files with the system's program for it.
+/// Rejects with `invalidState` when the folder does not exist or the system
+/// has no program to run.
+pub async fn open_log_file() -> Result<(), PxError> {
+    let dir = crate::log::dir();
+    if !dir.is_dir() {
+        return Err(PxError::new(PxErrorCode::InvalidState, "there is no log folder yet"));
+    }
+    open_with_system(&dir.to_string_lossy())
 }
 
 fn open_with_system(path: &str) -> Result<(), PxError> {
@@ -432,7 +489,7 @@ fn open_with_system(path: &str) -> Result<(), PxError> {
         .stderr(std::process::Stdio::null())
         .spawn()
         .map(drop)
-        .map_err(|e| PxError::new(PxErrorCode::InvalidState, format!("the log file cannot be opened: {e}")))
+        .map_err(|e| PxError::new(PxErrorCode::InvalidState, format!("the log folder cannot be opened: {e}")))
 }
 
 // ---- display options ----
@@ -456,7 +513,8 @@ pub async fn available_decoders() -> Result<Vec<DecoderInfo>, PxError> {
 /// Adds a decoder; its instance id. It decodes the data there is (and
 /// every capture after).
 pub async fn add_decoder(spec: DecoderSpec) -> Result<String, PxError> {
-    core::try_call(move || {
+    let decoder = spec.id.clone();
+    let r = core::try_call(move || {
         cxx(ffi::add_decoder(
             &spec.id,
             spec.option_pairs(),
@@ -465,14 +523,17 @@ pub async fn add_decoder(spec: DecoderSpec) -> Result<String, PxError> {
             spec.stack_on.as_deref().unwrap_or(""),
         ))
     })
-    .await
+    .await;
+    log_op!("add_decoder", r, "decoder" => decoder, "instance" => r.as_ref().ok());
+    r
 }
 
 /// Changes decoder `instance_id`'s channels and options in place (its id and
 /// place in the order stay). Options the spec leaves out keep their value;
 /// the channels are replaced by `spec.channels`. It decodes again.
 pub async fn update_decoder(instance_id: String, spec: DecoderSpec) -> Result<(), PxError> {
-    core::try_call(move || {
+    let instance = instance_id.clone();
+    let r = core::try_call(move || {
         cxx(ffi::update_decoder(
             &instance_id,
             spec.option_pairs(),
@@ -480,7 +541,9 @@ pub async fn update_decoder(instance_id: String, spec: DecoderSpec) -> Result<()
             spec.label.as_deref().unwrap_or(""),
         ))
     })
-    .await
+    .await;
+    log_op!("update_decoder", r, "instance" => instance);
+    r
 }
 
 // ---- glitch filter ----
@@ -519,17 +582,24 @@ pub fn read_trigger_state() -> TriggerState {
 
 /// Applies the logic trigger.
 pub async fn set_logic_trigger(trigger: LogicTrigger) -> Result<(), PxError> {
-    core::try_call(move || cxx(ffi::set_logic_trigger(&(&trigger).into()))).await
+    let r = core::try_call(move || cxx(ffi::set_logic_trigger(&(&trigger).into()))).await;
+    log_op!("set_logic_trigger", r);
+    r
 }
 
 /// Applies the oscilloscope trigger.
 pub async fn set_dso_trigger(trigger: DsoTrigger) -> Result<(), PxError> {
     let raw = trigger.to_raw()?;
-    core::try_call(move || cxx(ffi::set_dso_trigger(&raw))).await
+    let r = core::try_call(move || cxx(ffi::set_dso_trigger(&raw))).await;
+    log_op!("set_dso_trigger", r);
+    r
 }
 
 pub async fn remove_decoder(instance_id: String) -> Result<(), PxError> {
-    core::try_call(move || cxx(ffi::remove_decoder(&instance_id))).await
+    let instance = instance_id.clone();
+    let r = core::try_call(move || cxx(ffi::remove_decoder(&instance_id))).await;
+    log_op!("remove_decoder", r, "instance" => instance);
+    r
 }
 
 pub async fn decoders() -> Result<Vec<DecoderState>, PxError> {
@@ -565,7 +635,10 @@ pub async fn annotations(query: AnnotationQuery) -> Result<AnnotationPage, PxErr
 /// Removes layer `index` of the decoders stacked on `instance_id` (0 is the
 /// first above it) and the layers above that one.
 pub async fn remove_stacked_decoder(instance_id: String, index: u32) -> Result<(), PxError> {
-    core::try_call(move || cxx(ffi::remove_stacked_decoder(&instance_id, index))).await
+    let instance = instance_id.clone();
+    let r = core::try_call(move || cxx(ffi::remove_stacked_decoder(&instance_id, index))).await;
+    log_op!("remove_stacked_decoder", r, "instance" => instance, "layer" => index);
+    r
 }
 /// Sets options of stacked layer `index` of `instance_id` (0 is the first
 /// above it); options left out keep their value. It decodes again.
@@ -575,7 +648,10 @@ pub async fn update_stacked_decoder(
     options: BTreeMap<String, JsonValue>,
 ) -> Result<(), PxError> {
     let pairs = DecoderSpec { options: Some(options), ..Default::default() }.option_pairs();
-    core::try_call(move || cxx(ffi::update_stacked_decoder(&instance_id, index, pairs))).await
+    let instance = instance_id.clone();
+    let r = core::try_call(move || cxx(ffi::update_stacked_decoder(&instance_id, index, pairs))).await;
+    log_op!("update_stacked_decoder", r, "instance" => instance, "layer" => index);
+    r
 }
 /// Shows or hides lane `lane` (`DecoderLane.index`) of `instance_id` on the
 /// waveform.
@@ -677,19 +753,28 @@ pub async fn cancel_store() -> Result<(), PxError> {
 }
 /// Writes a decoder's annotations to a file (PXTOOL's protocol list export).
 pub async fn export_protocol(options: ProtocolExportOptions, progress: impl FnMut(f64)) -> Result<(), PxError> {
-    crate::protocol_export::export(options, progress).await
+    let (file, instance) = (options.path.clone(), options.instance_id.clone());
+    let r = crate::protocol_export::export(options, progress).await;
+    log_op!("export_protocol", r, "path" => file, "instance" => instance);
+    r
 }
 
 /// Saves the session (data and decoders) to `path` (`.dsl`).
 pub async fn save(path: String, progress: impl FnMut(f64)) -> Result<(), PxError> {
     let request = ExportOptions::default().request()?;
-    store(true, path, String::new(), request, progress).await
+    let file = path.clone();
+    let r = store(true, path, String::new(), request, progress).await;
+    log_op!("save", r, "path" => file);
+    r
 }
 
 /// Exports the data to `options.path`.
 pub async fn export(options: ExportOptions, progress: impl FnMut(f64)) -> Result<(), PxError> {
     let request = options.request()?;
-    store(false, options.path, options.format.unwrap_or_default(), request, progress).await
+    let (file, format) = (options.path.clone(), options.format.clone().unwrap_or_default());
+    let r = store(false, options.path, options.format.unwrap_or_default(), request, progress).await;
+    log_op!("export", r, "path" => file, "format" => format);
+    r
 }
 
 // ---- search ----
@@ -722,7 +807,8 @@ pub async fn set_device_option(id: String, value: DeviceOptionValue) -> Result<(
         return Err(PxError::invalid("a device option value has exactly one of boolValue, numberValue and choiceValue"));
     }
     let given = set.iter().position(|s| *s).unwrap_or(0) as i32;
-    core::try_call(move || {
+    let option = id.clone(); let value_log = format!("{value:?}");
+    let r = core::try_call(move || {
         cxx(ffi::set_device_option(
             &id,
             given,
@@ -731,7 +817,9 @@ pub async fn set_device_option(id: String, value: DeviceOptionValue) -> Result<(
             value.choice_value.as_deref().unwrap_or(""),
         ))
     })
-    .await
+    .await;
+    log_op!("set_device_option", r, "option" => option, "value" => value_log);
+    r
 }
 // ---- functions ----
 /// Math, FFT and the XY plot.

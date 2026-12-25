@@ -38,7 +38,7 @@ enum xlog_receiver_type{
 
 struct xlog_receiver_info;
 
-typedef void (*xlog_print_func)(struct xlog_receiver_info *info, const char *domain, const char *format, va_list args);
+typedef void (*xlog_print_func)(struct xlog_receiver_info *info, int level, const char *domain, const char *format, va_list args);
 
 struct xlog_receiver_info
 {
@@ -47,6 +47,7 @@ struct xlog_receiver_info
     FILE    *_file;
     xlog_print_func _fn; // print function
     xlog_receive_callback _rev; //user callback
+    xlog_receive_callback_ex _rev_ex; //user callback with the level and domain apart
 };
 
 struct xlog_context
@@ -66,9 +67,10 @@ struct xlog_writer{
 /**
  * the default mode process
  */
-static void print_to_console(struct xlog_receiver_info *info, const char *domain, const char *format, va_list args)
+static void print_to_console(struct xlog_receiver_info *info, int level, const char *domain, const char *format, va_list args)
 {
     (void)info;
+    (void)level;
 
     if (domain && *domain){
         fprintf(stderr, "%s", domain);
@@ -83,8 +85,9 @@ static void print_to_console(struct xlog_receiver_info *info, const char *domain
 /**
  * the file mode process
  */
-static void print_to_file(struct xlog_receiver_info *info, const char *domain, const char *format, va_list args)
+static void print_to_file(struct xlog_receiver_info *info, int level, const char *domain, const char *format, va_list args)
 {
+    (void)level;
     char buf[LOG_MAX_LENGTH + 1];
     int fmtl;
     int wr=0;
@@ -114,8 +117,9 @@ static void print_to_file(struct xlog_receiver_info *info, const char *domain, c
 /**
  * the callback mode process
  */
-static void print_to_user_callback(struct xlog_receiver_info *info, const char *domain, const char *format, va_list args)
+static void print_to_user_callback(struct xlog_receiver_info *info, int level, const char *domain, const char *format, va_list args)
 {
+    (void)level;
     char buf[LOG_MAX_LENGTH + 1];
     int fmtl;
     int wr=0;
@@ -141,6 +145,31 @@ static void print_to_user_callback(struct xlog_receiver_info *info, const char *
 	info->_rev(buf, wr);
 }
 
+/**
+ * the callback mode process, with the level and the domain given apart:
+ * the message is only what was formatted (no domain, no newline)
+ */
+static void print_to_user_callback_ex(struct xlog_receiver_info *info, int level, const char *domain, const char *format, va_list args)
+{
+    char buf[LOG_MAX_LENGTH + 1];
+    int fmtl;
+
+    if (info->_rev_ex == NULL){
+        return;
+    }
+
+    fmtl = vsnprintf(buf, sizeof(buf), format, args);
+    if (fmtl < 0){
+        fmtl = 0;
+    }
+    else if (fmtl > LOG_MAX_LENGTH){
+        fmtl = LOG_MAX_LENGTH;
+    }
+    buf[fmtl] = 0;
+
+	info->_rev_ex(level, domain ? domain : "", buf, fmtl);
+}
+
 static xlog_context* xlog_new_context(int bConsole)
 {
     int i=0;
@@ -152,6 +181,7 @@ static xlog_context* xlog_new_context(int bConsole)
             ctx->_receivers[i]._file = NULL;
             ctx->_receivers[i]._enable = 0;
             ctx->_receivers[i]._rev = NULL;
+            ctx->_receivers[i]._rev_ex = NULL;
             ctx->_receivers[i]._type = -1;
         }
         ctx->_count = 0;
@@ -249,6 +279,49 @@ XLOG_API int xlog_add_receiver(xlog_context* ctx, xlog_receive_callback rev, int
     
     pthread_mutex_unlock(&ctx->_mutext);
     
+    return 0;
+}
+
+/**
+ * 	append a log data receiver that gets the level and the domain apart from
+ * 	the message, return 0 if success.
+ */
+XLOG_API int xlog_add_receiver_ex(xlog_context* ctx, xlog_receive_callback_ex rev, int *out_index)
+{
+    int i;
+
+    if (ctx == NULL){
+        return -1;
+    }
+    if (rev == NULL){
+        strcpy(ctx->_error, "param @rev is null");
+        return -1;
+    }
+
+    pthread_mutex_lock(&ctx->_mutext);
+
+    for (i = 0; i < RECEIVER_MAX_COUNT; i++){
+        if (ctx->_receivers[i]._fn == NULL)
+            break;
+    }
+
+    if (i == RECEIVER_MAX_COUNT){
+        strcpy(ctx->_error, "receiver count is full");
+        pthread_mutex_unlock(&ctx->_mutext);
+        return -1;
+    }
+
+    ctx->_receivers[i]._type = RECEIVER_TYPE_CALLBACK;
+    ctx->_receivers[i]._rev = NULL;
+    ctx->_receivers[i]._rev_ex = rev;
+    ctx->_receivers[i]._fn = print_to_user_callback_ex;
+    ctx->_receivers[i]._enable = 1;
+    ctx->_count++;
+
+    if (out_index)
+        *out_index = i;
+
+    pthread_mutex_unlock(&ctx->_mutext);
     return 0;
 }
 
@@ -370,6 +443,7 @@ XLOG_API int xlog_remove_receiver_by_index(xlog_context* ctx, int index)
         ctx->_receivers[index-1]._fn = ctx->_receivers[index]._fn;
         ctx->_receivers[index-1]._type = ctx->_receivers[index]._type;
         ctx->_receivers[index-1]._rev = ctx->_receivers[index]._rev;
+        ctx->_receivers[index-1]._rev_ex = ctx->_receivers[index]._rev_ex;
         ctx->_receivers[index-1]._file = ctx->_receivers[index]._file;
         ctx->_receivers[index-1]._enable = ctx->_receivers[index]._enable;
         index++;
@@ -533,7 +607,7 @@ XLOG_API int xlog_err(xlog_writer *wr, const char *format, ...)
 
         if (inf->_fn != NULL && inf->_enable){
             va_start(args, format);
-            inf->_fn(inf, wr->_domain, format, args);
+            inf->_fn(inf, XLOG_LEVEL_ERR, wr->_domain, format, args);
             va_end(args);
         }        
     }
@@ -569,7 +643,7 @@ XLOG_API int xlog_warn(xlog_writer *wr, const char *format, ...)
 
         if (inf->_fn != NULL && inf->_enable){
             va_start(args, format);
-            inf->_fn(inf, wr->_domain, format, args);
+            inf->_fn(inf, XLOG_LEVEL_WARN, wr->_domain, format, args);
             va_end(args);
         }        
     }
@@ -605,7 +679,7 @@ XLOG_API int xlog_info(xlog_writer *wr, const char *format, ...)
 
         if (inf->_fn != NULL && inf->_enable){
             va_start(args, format);
-            inf->_fn(inf, wr->_domain, format, args);
+            inf->_fn(inf, XLOG_LEVEL_INFO, wr->_domain, format, args);
             va_end(args);
         }        
     }
@@ -641,7 +715,7 @@ XLOG_API int xlog_dbg(xlog_writer *wr, const char *format, ...)
 
         if (inf->_fn != NULL && inf->_enable){
             va_start(args, format);
-            inf->_fn(inf, wr->_domain, format, args);
+            inf->_fn(inf, XLOG_LEVEL_DBG, wr->_domain, format, args);
             va_end(args);
         }        
     }
@@ -677,7 +751,7 @@ XLOG_API int xlog_detail(xlog_writer *wr, const char *format, ...)
 
         if (inf->_fn != NULL && inf->_enable){
             va_start(args, format);
-            inf->_fn(inf, wr->_domain, format, args);
+            inf->_fn(inf, XLOG_LEVEL_DETAIL, wr->_domain, format, args);
             va_end(args);
         }        
     }
