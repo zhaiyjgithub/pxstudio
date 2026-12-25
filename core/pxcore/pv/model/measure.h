@@ -26,6 +26,7 @@
 #include <string>
 #include <cstdint>
 #include <stdint.h>
+#include <vector>
 
 namespace pv {
 namespace data {
@@ -68,6 +69,26 @@ struct EdgeCount
 };
 
 EdgeCount count_edges(data::LogicSnapshot *snapshot, int channel, uint64_t start, uint64_t end);
+
+/** One run of a logic channel: the level that starts at `sample`. */
+struct LogicRun
+{
+    uint64_t sample = 0;
+    bool level = false;
+};
+
+/** The runs of a channel in [start, end]: the level at `start`, then each edge in
+ *  (start, end] with the level after it (the same traversal as count_edges). At most
+ *  `max_runs` are returned; `more` says an edge follows, at `next_sample`. */
+struct LogicRuns
+{
+    bool valid = false;   // false: no data, or the range is not inside the capture
+    std::vector<LogicRun> runs;
+    bool more = false;
+    uint64_t next_sample = 0;
+};
+
+LogicRuns logic_runs(data::LogicSnapshot *snapshot, int channel, uint64_t start, uint64_t end, uint64_t max_runs);
 
 /** Unknown / not measurable, as shown by the old UI. */
 extern const char *const UnknownStr;

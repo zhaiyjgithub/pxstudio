@@ -28,6 +28,19 @@ struct Reply {
     body: String,
 }
 
+/// The body of a chunked response.
+fn unchunk(mut rest: &str) -> String {
+    let mut out = String::new();
+    while let Some((size, after)) = rest.split_once("\r\n") {
+        let size = usize::from_str_radix(size.trim(), 16).expect("a chunk size");
+        if size == 0 {
+            break;
+        }
+        out.push_str(&after[..size]);
+        rest = &after[size + 2..];
+    }
+    out
+}
 /// Sends `raw` and reads the reply until the server closes the connection or
 /// the body is complete.
 fn exchange(port: u16, raw: &[u8]) -> Reply {
@@ -52,7 +65,8 @@ fn exchange(port: u16, raw: &[u8]) -> Reply {
             }
             if !chunked && (n == 0 || length.is_some_and(|l| body.len() >= l)) {
                 let status = head.split_whitespace().nth(1).unwrap().parse().unwrap();
-                return Reply { status, headers: head.to_string(), body: body.to_string() };
+                let body = if chunked { unchunk(body) } else { body.to_string() };
+                return Reply { status, headers: head.to_string(), body };
             }
         }
         if n == 0 {

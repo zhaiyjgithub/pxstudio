@@ -1,6 +1,6 @@
 //! Sessions and files (design §6.3): `list_sessions`, `create_session`,
 //! `activate_session`, `load_config`, `store_config`, `default_config`,
-//! `list_export_formats` and `export_data` (synchronous in this phase).
+//! `list_export_formats` and `export_data` (a job, see `mcp/jobs.rs`).
 use futures_util::FutureExt;
 use serde_json::{Value, json};
 use crate::{
@@ -68,7 +68,7 @@ pub fn tools() -> Vec<super::Tool> {
         ),
         tool(
             "export_data",
-            desc("Export the captured data to one file in a format of list_export_formats (default: the first). Optional sample range, channels and format options. It runs to the end before it answers. Requires captured data and no capture running.", &[OVERWRITE, SESSION]),
+            desc("Export the captured data to one file in a format of list_export_formats (default: the first). Optional sample range, channels and format options. Without `wait` it answers at once with a job ({job_id, state, kind}): poll get_job for the result, cancel_job to cancel (a file being written may still be completed). With `wait: true` it answers with the result. Requires captured data and no capture running.", &[OVERWRITE, SESSION]),
             true,
             || {
                 object(
@@ -82,6 +82,7 @@ pub fn tools() -> Vec<super::Tool> {
                         "options": { "type": "array", "description": "Format options.", "items": {
                             "type": "object", "required": ["id", "value"], "properties": { "id": string("The option id."), "value": { "type": ["boolean", "number", "string"] } } } },
                         "overwrite": boolean("Replace an existing file."),
+                        "wait": boolean("Wait for the export to finish and return its result (otherwise the answer is {job_id, state}; poll get_job). Default false."),
                     }),
                     &["path"],
                     true,
@@ -215,9 +216,12 @@ async fn export_data(args: Args) -> Result<Value, PxError> {
         original: opt_bool(p, "original"),
         options: (!options.is_empty()).then_some(options),
     };
-    let result = api::export(request, |_| {}).await;
-    commit_temps(vec![(temp, path.clone())], result.is_ok())?;
-    result?;
-    let bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-    Ok(json!({ "status": "exported", "path": path, "format": format, "bytes": bytes }))
+    let wait = bool_arg(p, "wait").unwrap_or(false);
+    crate::mcp::jobs::run_job("export_data", wait, &args.cancel, move |_job| {
+        let result = futures_executor::block_on(api::export(request, |_| {}));
+        commit_temps(vec![(temp, path.clone())], result.is_ok())?;
+        result?;
+        let bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        Ok(json!({ "status": "exported", "path": path, "format": format, "bytes": bytes }))
+    })
 }

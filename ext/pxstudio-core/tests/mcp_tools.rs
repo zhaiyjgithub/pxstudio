@@ -40,7 +40,7 @@ fn tools_list_has_the_17_pxtool_tools_with_their_schemas() {
     let names: Vec<&str> = v["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     let names = &names[..17];
     let want: Vec<&str> = fixture.iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, want);
+    assert_eq!(names[..17], want[..]);
 }
 // ---- calls ----
 fn run(name: &str, args: Value) -> tools::Outcome {

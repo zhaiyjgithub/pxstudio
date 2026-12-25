@@ -16,6 +16,7 @@
 //! transport calls the same `api` functions, so agents and the UI share
 //! one session.
 
+pub mod analysis;
 pub mod api;
 pub mod core;
 pub mod error;

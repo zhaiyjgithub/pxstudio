@@ -402,13 +402,13 @@ fn the_studio_tools_on_the_demo_device() {
     assert_eq!(code("export_data", json!({ "path": path(&out), "start_sample": 9, "end_sample": 3 })), "invalidRequest");
     assert_eq!(code("export_data", json!({ "path": path(&scratch("no-dir").join("deeper").join("x.csv")) })), "invalidRequest");
     assert!(!out.exists(), "a refused export made nothing");
-    let done = ok("export_data", json!({ "path": path(&out), "format": "csv", "start_sample": 0, "end_sample": 999, "channels": [0, 1] }));
+    let done = ok("export_data", json!({ "path": path(&out), "format": "csv", "start_sample": 0, "end_sample": 999, "channels": [0, 1], "wait": true }));
     assert!(done["bytes"].as_u64().unwrap() > 0 && out.is_file(), "{done}");
     let size = std::fs::metadata(&out).unwrap().len();
     let (c, m) = err("export_data", json!({ "path": path(&out), "format": "csv" }));
     assert_eq!((c.as_str(), m.contains("file exists")), ("invalidRequest", true), "{m}");
     assert_eq!(std::fs::metadata(&out).unwrap().len(), size, "a refused overwrite left the file alone");
-    ok("export_data", json!({ "path": path(&out), "format": "csv", "channels": [0, 1], "overwrite": true }));
+    ok("export_data", json!({ "path": path(&out), "format": "csv", "channels": [0, 1], "overwrite": true, "wait": true }));
     assert!(std::fs::metadata(&out).unwrap().len() > size, "the whole capture is longer than 1000 samples");
     let dsc = scratch("session.dsc");
     let _ = std::fs::remove_file(&dsc);

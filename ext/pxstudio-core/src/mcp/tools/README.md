@@ -35,8 +35,8 @@ must equal PXTOOL's; it is in each description). See design §4.4.
 
 `filepath` and `directory` must be absolute; for a file its parent folder must exist (a `directory` is made
 when its parent exists). A file that exists is `invalidRequest` ("file exists") unless the extra argument
-`overwrite: true` is passed (not in PXTOOL's schema, so it is in the descriptions). Overwriting removes the
-old file first. Only the form is checked, not the place. Each path a call writes is noted with
+`overwrite: true` is passed (not in PXTOOL's schema, so it is in the descriptions). Overwriting writes a
+temporary sibling and renames it over the old file, so a failed write keeps the old file. Only the form is checked, not the place. Each path a call writes is noted with
 `audit::note`, in full (the audit's arguments summary is cut at 256 bytes).
 
 ## The `wait_capture` event stream
@@ -70,7 +70,7 @@ tab does, and that stops the capture of the session that was active. The tools t
 | --- | --- | --- |
 | Device, channels (4.1) | `list_device_options`, `set_device_option`, `open_device`, `get_channel_config`, `set_channel_config`, `get_sample_config`, `set_sample_config`, `set_collect_mode`, `set_demo_pattern` | Two read tools beyond design §6.1 (`get_channel_config`, `get_sample_config`): without them a write could not be read back. `set_device_option` takes a boolean, a number, or a choice's id or label by the option's kind. `set_channel_config` covers the trace (`name`, `enabled`, `color`) and the vertical settings (`vdiv_mv`, `offset`, `coupling`, `factor`). `set_sample_config` applies work mode, rate, limit, timebase in that order. `open_device` closes the device that was open in the session. |
 | Trigger, glitch filter (4.2) | `get_trigger`, `set_logic_trigger`, `set_dso_trigger`, `get_glitch_filter`, `apply_glitch_filter`, `clear_glitch_filter` | The setters change only the fields passed. The demo has no advanced or serial trigger (`configNotSupported`). DSO trigger `level` is in millivolts. `apply_glitch_filter` rewrites the captured data (`clear_glitch_filter` restores it). |
-| Sessions, files (4.3) | `list_sessions`, `create_session`, `activate_session`, `load_config`, `store_config`, `default_config`, `list_export_formats`, `export_data` | `create_session` makes a new tab (demo, or a .dsl by `path`) and activates it. `export_data` is synchronous (the job mechanism is phase 6) and writes through a temp sibling like the PXTOOL exports, with the path rules above and `overwrite`. `default_config` drops the decoders you added. |
+| Sessions, files (4.3) | `list_sessions`, `create_session`, `activate_session`, `load_config`, `store_config`, `default_config`, `list_export_formats`, `export_data` | `create_session` makes a new tab (demo, or a .dsl by `path`) and activates it. `export_data` runs as a job (answer `{job_id}`, or the result with `wait: true`) and writes through a temp sibling like the PXTOOL exports, with the path rules above and `overwrite`. `default_config` drops the decoders you added. |
 | Measurements, cursors, view (4.4) | `get_measurements`, `get_dso_measurements`, `dso_auto_set`, `add_cursor`, `move_cursor`, `remove_cursor`, `clear_cursors`, `add_y_cursor`, `move_y_cursor`, `remove_y_cursor`, `clear_y_cursors`, `set_measure_point`, `clear_measure_point`, `get_view`, `zoom`, `zoom_fit`, `show_region`, `set_scale_offset` | The view tools move the waveform the user sees (stated in their descriptions). They return the view: width, scale, offset, cursors with `time_s`. `clear_measure_point` is its own tool. `show_region` leaves a margin around the region. `dso_auto_set` needs a running capture. |
 | Decoders, search, functions, display (4.5) | `update_analyzer`, `add_stacked_analyzer`, `update_stacked_analyzer`, `remove_stacked_analyzer`, `set_decode_range`, `set_annotation_format`, `get_analyzer_state`, `wait_analyzers`, `search_annotations`, `export_protocol`, `search_pattern`, `get_functions`, `set_math`, `set_fft`, `set_xy`, `get_display_options`, `set_display_options` | `get_analyzer_state` is an extra read tool (range, annotation format and stack, which `list_analyzers` does not show). `search_pattern` has one mode for the next or previous match and `all: true` for the list. `set_math` takes `sources: [a, b]`. The demo device opens with default decoders (I2C with an EEPROM layer, UART), so a fresh session already has analyzers. |
 ## Side effects
@@ -119,3 +119,33 @@ module `got decoder info`, message `3`. Effects:
 Suggestion (not done: `record.rs` is phase 1 code and the call is the owner's): keep a module only when it is one
 word (`[a-z_]+`, no spaces), and leave sentence-like prefixes in `msg`. Then `module` is a short list of
 components, `contains` finds the lead words, and the module no longer needs to be part of the group key.
+## Data reading tools (`data.rs`, design §6.4)
+`read_edges`, `read_samples`, `count_edges`: read-only, they take `session_id`. An edge is the sample
+where the level changes; sample 0 is never one. Ranges are inclusive and default to the whole capture;
+a range outside it is `invalidRequest`, no capture `noData`, an unknown or disabled channel
+`channelNotFound`, a running capture `captureInProgress`. `read_edges`: `limit` 1 to 10000 (default 1000),
+result `edges[{sample, time_s, level}]`, `returned`, `total` (edges in the whole range), `truncated`,
+`next_start_sample`. `read_samples`: `channels`, `max_points` 1 to 4096 (default 1024); a logic channel
+gives `runs[{start_sample, time_s, level}]` with the same cursor, an oscilloscope or analog channel gives
+`points[{start_sample, min, max, avg}]`, `samples_per_point`, `unit` (`mV` for an oscilloscope).
+`count_edges`: `rising`, `falling`, `total`. How the bridge reads: `src/analysis/README.md`.
+## Analysis tools (`analysis.rs`, design §6.7)
+`analyze_signal`, `find_glitches`, `find_stalls`, `find_jitter`, `measure_delay`, `check_setup_hold`,
+`estimate_baud_rate` (scans of logic channels), `analyze_protocol` (annotations), `analyze_dso`
+(oscilloscope points), `locate` (the UI's view), `get_job`, `cancel_job`. All but the last two take
+`session_id`. The scans take `start_sample`, `end_sample` (default the whole capture), `limit` (1 to 2000,
+default 200: the longest result list; the lists have `total` and `truncated`) and `background`. Positions
+are `sample` and `time_s`; durations are in seconds, thresholds in nanoseconds. Errors: no capture `noData`,
+an unknown or disabled channel `channelNotFound`, a range outside the capture `invalidRequest`, a running
+capture `captureInProgress`, a decoder that has not finished `sessionBusy`.
+A scan reads through `api::logic_runs` in chunks (see `src/analysis/README.md`). One whose range has more
+than about 50 million edges, or that has `background: true`, answers `{job_id, state: "running",
+estimated_edges}` and runs on a thread of its own; the others run in line on a scan thread, since the
+request's worker is inside an executor and a scan blocks on the core. The result of a job is the result the
+same call would have returned. At most 4 jobs run at once (the fifth call is `sessionBusy`); a finished job
+is kept for 10 minutes. `locate` shows a single sample with 32 samples on each side (the view needs a region
+of two samples at least). `analyze_dso` computes the spectrum itself (see `src/analysis/README.md`).
+`tests/mcp_analysis.rs` sets `analysis::TEST_CHUNK`, `TEST_CHUNK_PAUSE_MS` and `TEST_JOB_EDGES`
+to make a demo capture slow enough to cancel; nothing else touches them.
+## `export_data` is a job (task 6.1)
+Done at the merge: `run_job("export_data", wait, ...)`; the export is one core call and cannot be interrupted, so `cancel_job` marks the job cancelled and a file being written may still be completed.

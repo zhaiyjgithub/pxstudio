@@ -19,8 +19,10 @@ use crate::{
 };
 
 use super::audit::{self, Level};
+pub mod analysis;
 pub mod analyzers;
 pub mod capture;
+pub mod data;
 pub mod files;
 pub mod logs;
 pub mod paths;
@@ -59,7 +61,7 @@ pub struct Tool {
 /// The tools of every group.
 fn all() -> Vec<Tool> {
     let mut tools = pxtool::tools();
-    for group in [device::tools, trigger::tools, sessions::tools, view::tools, decode::tools, logs::tools] {
+    for group in [device::tools, trigger::tools, sessions::tools, view::tools, decode::tools, logs::tools, data::tools, analysis::tools] {
         tools.extend(group());
     }
     tools

@@ -10,6 +10,7 @@ use futures_channel::mpsc;
 pub mod audit;
 pub mod exports;
 pub mod prompts;
+pub mod jobs;
 pub mod rpc;
 pub mod server;
 pub mod stream;

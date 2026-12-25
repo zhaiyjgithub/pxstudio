@@ -144,6 +144,8 @@ public:
 
     /** Voltage in mV at a sample. */
     double get_voltage(uint64_t index);
+    /** Voltage in mV of a raw sample value; `hw_offset` is [get_hw_offset()]. */
+    double code_to_mv(double code, int hw_offset);
     /** Formats a raw-sample delta as a voltage; `scaled` means v is a height ratio. */
     std::string get_voltage(double v, int p, bool scaled = false);
     static std::string get_time(double t);

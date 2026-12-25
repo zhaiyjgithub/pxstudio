@@ -438,6 +438,14 @@ pub async fn measurements() -> Result<Vec<Measurement>, PxError> {
 pub async fn count_edges(channel: i32, start: u64, end: u64) -> Result<EdgeCount, PxError> {
     core::try_call(move || cxx(ffi::count_edges(channel, start, end)).map(Into::into)).await
 }
+/// The runs of logic channel `channel` in `start..=end` (at most `max_runs`, 1M).
+pub async fn logic_runs(channel: i32, start: u64, end: u64, max_runs: u64) -> Result<crate::analysis::data::LogicRuns, PxError> {
+    core::try_call(move || cxx(ffi::logic_runs(channel, start, end, max_runs)).map(Into::into)).await
+}
+/// An analog or oscilloscope channel over `start..=end` in at most `max_points` blocks (1M).
+pub async fn analog_block(channel: i32, start: u64, end: u64, max_points: u64) -> Result<crate::analysis::data::AnalogBlock, PxError> {
+    core::try_call(move || cxx(ffi::analog_block(channel, start, end, max_points)).map(Into::into)).await
+}
 // ---- log ----
 
 /// The log level and file settings, and the file's state. Needs no core.

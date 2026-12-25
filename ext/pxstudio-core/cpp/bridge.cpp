@@ -2336,6 +2336,112 @@ EdgeCountRaw count_edges(int32_t channel, uint64_t start, uint64_t end)
     r.falling = c.falling;
     return r;
 }
+/* The most runs or points one call returns. */
+constexpr uint64_t kMaxRuns = 1000000;
+/* The runs of logic channel `channel` in [start, end] (design §8): the level
+ * at `start`, then each edge after it with the level it starts. At most
+ * `max_runs` (1M) come back; `more` and `next_sample` say where the next call
+ * continues. The traversal is count_edges': LogicSnapshot::get_nxt_edge, which
+ * walks the snapshot's block tree and skips runs of equal samples. */
+LogicRunsRaw logic_runs(int32_t channel, uint64_t start, uint64_t end, uint64_t max_runs)
+{
+    require_idle();
+    if (max_runs == 0 || max_runs > kMaxRuns)
+        fail(ErrorCode::InvalidRequest, "max_runs is 1 to " + std::to_string(kMaxRuns));
+    pv::model::Signal *s = find_signal(channel);
+    if (!s || s->signal_type() != SR_CHANNEL_LOGIC)
+        fail(ErrorCode::ChannelNotFound, "no enabled logic channel has the index " + std::to_string(channel));
+    std::shared_lock<std::shared_mutex> view(core().session->view_data_lock());
+    pv::data::LogicSnapshot *logic = core().session->get_view_logic_snapshot();
+    const uint64_t n = logic ? logic->get_ring_sample_count() : 0;
+    if (!logic || logic->empty() || n == 0 || !logic->has_data(channel))
+        fail(ErrorCode::NoData, "there is no captured data on channel " + std::to_string(channel));
+    if (start > end || end >= n)
+        fail(ErrorCode::InvalidRequest, "the range must lie inside the capture: samples 0 to " + std::to_string(n - 1));
+    const pv::model::LogicRuns found = pv::model::logic_runs(logic, channel, start, end, max_runs);
+    LogicRunsRaw r;
+    r.sample_count = n;
+    r.samplerate = logic->samplerate() > 0 ? logic->samplerate() : static_cast<double>(core().session->cur_snap_samplerate());
+    r.more = found.more;
+    r.next_sample = found.next_sample;
+    r.runs.reserve(found.runs.size());
+    for (const auto &run : found.runs) {
+        LogicRunRaw o;
+        o.sample = run.sample;
+        o.level = run.level;
+        r.runs.push_back(o);
+    }
+    return r;
+}
+/* An analog or oscilloscope channel over [start, end] in blocks of `step`
+ * samples (the smallest step that makes at most `max_points` blocks): the
+ * lowest, highest and mean value of each. Oscilloscope values are mV; an
+ * analog channel's are its own unit. With step 1 the points are the samples. */
+AnalogBlockRaw analog_block(int32_t channel, uint64_t start, uint64_t end, uint64_t max_points)
+{
+    require_idle();
+    if (max_points == 0 || max_points > kMaxRuns)
+        fail(ErrorCode::InvalidRequest, "max_points is 1 to " + std::to_string(kMaxRuns));
+    pv::model::Signal *s = find_signal(channel);
+    const int type = s ? s->signal_type() : -1;
+    if (type != SR_CHANNEL_DSO && type != SR_CHANNEL_ANALOG)
+        fail(ErrorCode::ChannelNotFound, "no enabled analog or oscilloscope channel has the index " + std::to_string(channel));
+    pv::SigSession *session = core().session.get();
+    std::shared_lock<std::shared_mutex> view(session->view_data_lock());
+    uint64_t n = 0;
+    std::function<double(uint64_t)> value;
+    AnalogBlockRaw r;
+    r.kind = 0;
+    if (type == SR_CHANNEL_DSO) {
+        auto *dso = as_dso(s);
+        auto *snap = static_cast<pv::data::DsoSnapshot *>(session->get_snapshot(SR_CHANNEL_DSO));
+        if (!dso || !snap || snap->empty() || !snap->has_data(channel) || snap->get_sample_count() == 0)
+            fail(ErrorCode::NoData, "there is no captured data on channel " + std::to_string(channel));
+        n = snap->get_sample_count();
+        const uint8_t *data = snap->get_samples(0, static_cast<int64_t>(n - 1), static_cast<uint16_t>(channel));
+        const int hw_offset = dso->get_hw_offset();
+        value = [dso, data, hw_offset](uint64_t i) { return dso->code_to_mv(data[i], hw_offset); };
+        r.kind = 1;
+        r.samplerate = snap->samplerate();
+    } else {
+        auto *snap = static_cast<pv::data::AnalogSnapshot *>(session->get_snapshot(SR_CHANNEL_ANALOG));
+        if (!snap || snap->empty() || !snap->has_data(channel) || snap->get_sample_count() == 0)
+            fail(ErrorCode::NoData, "there is no captured data on channel " + std::to_string(channel));
+        n = snap->get_sample_count();
+        const int order = snap->get_ch_order(channel);
+        if (order < 0)
+            fail(ErrorCode::NoData, "there is no captured data on channel " + std::to_string(channel));
+        value = [snap, order](uint64_t i) { return snap->sample_as_double(order, i); };
+        r.kind = 2;
+        r.samplerate = snap->samplerate();
+    }
+    if (r.samplerate <= 0)
+        r.samplerate = static_cast<double>(session->cur_snap_samplerate());
+    if (start > end || end >= n)
+        fail(ErrorCode::InvalidRequest, "the range must lie inside the capture: samples 0 to " + std::to_string(n - 1));
+    const uint64_t length = end - start + 1;
+    r.sample_count = n;
+    r.step = (length + max_points - 1) / max_points;
+    const uint64_t points = (length + r.step - 1) / r.step;
+    r.min.reserve(points);
+    r.max.reserve(points);
+    r.avg.reserve(points);
+    for (uint64_t p = 0; p < points; p++) {
+        const uint64_t a = start + p * r.step;
+        const uint64_t b = std::min(end, a + r.step - 1);
+        double lo = INFINITY, hi = -INFINITY, sum = 0;
+        for (uint64_t i = a; i <= b; i++) {
+            const double v = value(i);
+            lo = std::min(lo, v);
+            hi = std::max(hi, v);
+            sum += v;
+        }
+        r.min.push_back(lo);
+        r.max.push_back(hi);
+        r.avg.push_back(sum / static_cast<double>(b - a + 1));
+    }
+    return r;
+}
 // ===========================================================================
 // Log
 // ===========================================================================
