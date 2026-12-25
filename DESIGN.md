@@ -981,43 +981,42 @@ The bottom Log panel (`src/features/log/`). PXTOOL reference: `pv/dock/logdock.c
 - The Fixture replaces `messages` with a signal the test adds to; the real core emits messages only from device events a test cannot cause on demand.
 
 ### MCP
+The MCP sidebar panel (`src/features/mcp/`) and the MCP server in `ext/pxstudio-core/src/mcp/` (spec
+`.kiro/specs/pxstudio-mcp/`). PXTOOL reference: `pv/dock/mcpcontroldock.cpp`, `pv/api/mcp_transport.cpp`,
+`pv/api/rpc_dispatcher.cpp`, `docs/superpowers/specs/2026-06-15-pxtool-mcp-design.md` (DSView repo).
 
-The MCP sidebar panel (`src/features/mcp/`). PXTOOL reference: `pv/dock/mcpcontroldock.cpp`, `pv/api/mcp_transport.cpp`,
-`docs/superpowers/specs/2026-06-15-pxtool-mcp-design.md` (DSView repo).
+The server (`tiny_http`, `127.0.0.1:10110`, JSON-RPC 2.0, protocol `2025-03-26`, `POST /` and `/mcp`) starts
+with the app, like PXTOOL's, and calls the same `api` functions as the UI, so an agent and the user share one
+session. It checks `Origin` and `Host` (local only, 403 otherwise), has no token (user decision), and refuses
+bodies over 4 MB. The 17 PXTOOL tools keep their names and input schemas
+(`ext/pxstudio-core/tests/fixtures/pxtool-tools.json` is the contract). `wait_capture` streams progress as SSE when
+asked. Files are written only to absolute paths; an existing file needs `overwrite: true` and is replaced through
+a temporary sibling, so a failed write keeps the old file. Every `tools/call` and every server event goes to the
+structured log (source `mcp`) and to the panel's list of recent calls. The headless `nsh test` runner does not
+start the server (the test processes would fight for the port).
 
-PXTOOL runs an MCP server in the app (HTTP on `127.0.0.1:10110`, JSON-RPC, protocol `2025-03-26`) with tools for
-devices, capture, analyzers and export. The bridge has no server, so this panel shows what needs none and says
-what is missing. Nothing fakes a running server.
+#### What was redesigned, and why
 
-### Motion inventory
-
-| Change | Motion | Reduced motion |
+| PXTOOL / the old panel | PXStudio | Reason |
 | --- | --- | --- |
-| Copy pressed | The button's icon and label change to a check and "Copied" for 1.5 s: no animation, a state change | Same |
-| Status badge | No motion: it never changes until the core has a server | Same |
-| Panel shown | The sidebar's own show and hide (shell) | Shell's |
+| An on/off switch plus a Restart button | Three buttons: Start, Stop, Restart. Start is on while the server is off, Stop while it runs, Restart always. | A switch cannot say "it tried and failed". When the port is taken the switch would snap back; with Start the user fixes the cause and presses it again. |
+| A badge ("Running"/"Stopped") | A status dot (success, muted, destructive) with the state, and the address under it | The dot reads at a glance; the address is the thing the user copies. |
+| Port conflict: a message box or nothing | A destructive `Alert` in the panel: "Port 10110 is in use", what to do, and the system's text as details | The reason stays on screen while the user acts on it. It is the status, not a toast. |
+| "Open Web Console" button | Removed | The web console is out of scope (decision 5): a button that does nothing is worse than none. |
+| No call history | A table of the last 50 calls: time, tool, result (OK or the error code), milliseconds | The user can see what an AI tool did to the session without opening the log. The core keeps the list; the table is the shared `DataTable`. |
+| Connect commands | Kept, with their Copy buttons | Unchanged. |
 
-### Redesigns
+The core reports `reasonCode` (`portInUse`, `bindFailed`, or empty) and the system's English text as `reason`; the panel translates the code and shows the text only as details.
 
-| PXTOOL UI | Redesign | Reason |
-| --- | --- | --- |
-| Group boxes "Web Console" and "Connect AI Tool" | A status row, an Enable switch with Restart and Web Console buttons, then one row per tool with its command and a Copy button | One column in the sidebar's width; each control says why it is off (an Alert explains it once). |
-| The server starts on its own | An Enable switch, off | The server is local network access; the user decides. Needs core to do anything. |
-| The server is named `pxtool` in the commands | `pxstudio` | The product name. |
+#### Motion inventory
 
-### Parity
-
-| PXTOOL function | Status | Note |
-| --- | --- | --- |
-| Server start, stop, restart, status | needs core | The panel shows "Not available"; Enable, Restart and Open Web Console are disabled. |
-| Web Console (`http://127.0.0.1:10110/`) | needs core | The address is shown in text; the button is off. |
-| Token and default off | needs core | PXTOOL has no token; the NSH design asks the server to be off by default and to take a token. |
-| Connect commands for Claude Code, Codex, OpenCode | done | With a Copy button (`Clipboard.writeText`); "Copied" shows for 1.5 s; a failed write toasts an error. |
-| MCP tools (devices, capture, analyzers, export) | needs core | They belong to the server. |
-
-### Open points
-
-- Requests for the orchestrator: an MCP server API on the core (start, stop, status, port, token, the tools) that the panel can read as `McpStatus` (`mcp.ts` already has the running and stopped states).
+| Where | What moves | How | Reduced motion |
+| --- | --- | --- | --- |
+| Status dot | Colour changes between muted, success and destructive when the state changes | `motionClass.wash` (colour transition, 120 ms, ease-out) | No transition |
+| Start / Stop / Restart | The pressed button shows a spinner in place of its icon and reads as busy; the other two are disabled meanwhile | The shared `Button` `busy` state and press scale (`motionClass.press`) | No scale, the spinner stays (it is state, not decoration) |
+| Failure alert | Appears and disappears with the state; no animation of its own | none | none |
+| Copy | The icon becomes a check and the label "Copied" for 1.5 s | Same as before the redesign | unchanged |
+| Calls table | A new call is a new top row; the table does not animate rows | none | none |
 
 ### About
 
@@ -2323,6 +2322,35 @@ is not animated (tabular numerals). The Select and the checkboxes change at once
   grows it, Clear file empties it, settings are saved and applied at startup, bad saved data, Chinese.
 #### Needs hardware
 None. Pressing Open file launches the system's program; not pressed in tests.
+
+
+#### Update (MCP spec phase 1): one JSONL file per start
+The log moved to one structured file per start of the app (spec `.kiro/specs/pxstudio-mcp/`, R1, R2). Each line
+is a JSON object (`ts`, `level`, `source`, `module`, `session`, `msg`, extra fields); the core's xlog lines,
+the user's operations (`log_op!` in `api.rs`) and MCP calls share the file. Files live in `logs/` of the user
+data folder; the newest 20 starts and 100 MB at most are kept, a file stops at 100 MB. This supersedes the
+behaviour above where they differ:
+
+- **No "Add to the existing file".** Every start of the app writes a new
+  `logs/<start time>.jsonl`, so there is nothing to append to. PXTOOL's option
+  (`logobar.cpp`) is gone from the options popover and from `LogSettings`. A
+  saved `pxstudio.log.file.v1` that has `append` is still read; the field is
+  ignored (`parseFileSettings`).
+- **Save to file is on by default** (level info). PXTOOL's default was off.
+  A user who changed any log option before this change has `saveToFile: false`
+  saved (the first version saved all three fields); that value is kept, so
+  they keep what they had until they turn it on.
+- **"Open file" is "Open log folder".** The log is one file per start and the
+  useful action is to see all of them (and the newest 20 kept, 100 MB at
+  most), so the button opens `logs/` in Finder / Explorer.
+- **"Clear file" empties this start's file** (and writes its first line again)
+  instead of deleting it when saving is off: the file always exists now.
+- The popover shows the path of this start's file and its size, as before.
+
+Motion: none new (one checkbox and its help text were removed from the popover).
+Findings: xlog calls receivers with its lock held, so the receiver only queues; libsigrok logs through the same
+xlog context (domain `sr`), so one receiver gets both; libsigrokdecode's own `srd:` lines go to stderr and are not
+in the file; no exit record is written.
 
 ### Display options
 
