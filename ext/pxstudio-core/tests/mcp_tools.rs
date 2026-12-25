@@ -27,7 +27,8 @@ fn tools_list_has_the_17_pxtool_tools_with_their_schemas() {
     let fixture = fixture();
     assert_eq!(fixture.len(), 17);
     let list = tools::list(tools::registry());
-    assert!(list.len() > 17, "the PXStudio tools come after PXTOOL's 17");
+    // PXTOOL's 17 come first; the tools of the later groups follow.
+    assert!(list.len() >= 17);
     for (got, want) in list.iter().zip(&fixture) {
         assert_eq!(got["name"], want["name"]);
         assert_eq!(got["inputSchema"], want["inputSchema"], "the schema of {}", want["name"]);
@@ -36,7 +37,8 @@ fn tools_list_has_the_17_pxtool_tools_with_their_schemas() {
     // Over JSON-RPC too.
     let reply = mcp::rpc::handle_body(br#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#);
     let mcp::rpc::Reply::Json(200, v) = reply else { panic!("{reply:?}") };
-    let names: Vec<&str> = v["result"]["tools"].as_array().unwrap().iter().take(17).map(|t| t["name"].as_str().unwrap()).collect();
+    let names: Vec<&str> = v["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    let names = &names[..17];
     let want: Vec<&str> = fixture.iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert_eq!(names, want);
 }

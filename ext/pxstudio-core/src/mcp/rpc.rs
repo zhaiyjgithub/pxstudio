@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use super::{
     audit::{self, Call},
+    prompts,
     tools::{self, Tool},
 };
 
@@ -96,11 +97,8 @@ fn dispatch(tools: &[Tool], method: &str, params: Option<&Value>) -> Result<Valu
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({ "tools": tools::list(tools) })),
         "tools/call" => tools_call(tools, params),
-        "prompts/list" => Ok(json!({ "prompts": [] })),
-        "prompts/get" => {
-            let name = params.and_then(|p| p.get("name")).and_then(Value::as_str);
-            Err((INVALID_PARAMS, format!("Unknown prompt: {}", name.unwrap_or(""))))
-        }
+        "prompts/list" => Ok(prompts::list()),
+        "prompts/get" => prompts::get(params),
         _ => Err((METHOD_NOT_FOUND, format!("Method not found: {method}"))),
     }
 }
@@ -161,13 +159,22 @@ mod tests {
     }
 
     #[test]
-    fn ping_lists_and_empty_prompts() {
+    fn ping_and_lists() {
         assert_eq!(result(handle(&[], request("ping", Value::Null))), json!({}));
         assert_eq!(result(handle(&[], request("tools/list", Value::Null))), json!({ "tools": [] }));
-        assert_eq!(result(handle(&[], request("prompts/list", Value::Null))), json!({ "prompts": [] }));
         assert_eq!(result(handle(&registry(), request("tools/list", Value::Null)))["tools"][0]["name"], "t");
         let e = handle(&[], request("prompts/get", json!({ "name": "x" }))).unwrap();
         assert_eq!(e["error"]["code"], INVALID_PARAMS);
+    }
+    #[test]
+    fn prompts_list_and_get() {
+        let list = result(handle(&[], request("prompts/list", Value::Null)));
+        assert_eq!(list["prompts"].as_array().unwrap().len(), 3);
+        let got = result(handle(&[], request("prompts/get", json!({ "name": "analyze_last_run_errors" }))));
+        assert_eq!(got["messages"][0]["role"], "user");
+        let e = handle(&[], request("prompts/get", json!({ "name": "check_protocol_errors", "arguments": {} }))).unwrap();
+        assert_eq!(e["error"]["code"], INVALID_PARAMS);
+        assert!(e["error"]["message"].as_str().unwrap().contains("analyzer_id"));
     }
 
     #[test]

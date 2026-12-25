@@ -11,6 +11,8 @@
 //! `PXSTUDIO_LOG_DIR` replaces the folder (tests).
 
 pub mod capture;
+pub mod classify;
+pub mod query;
 pub mod record;
 pub mod ring;
 pub mod sink;
