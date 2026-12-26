@@ -48,6 +48,8 @@ const initial: TriggerState = {
 const traces: TraceInfo[] = Array.from({ length: CHANNELS }, (_, index) => ({
   index,
   name: String(index),
+  baseName: String(index),
+  custom: false,
   kind: "logic",
   enabled: true,
   color: "",

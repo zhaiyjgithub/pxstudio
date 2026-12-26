@@ -12,6 +12,8 @@ import { channelList, decoderChannels } from "./TraceHeaders";
 const trace = (index: number, extra: Partial<TraceInfo> = {}): TraceInfo => ({
   index,
   name: `D${index}`,
+  baseName: `D${index}`,
+  custom: false,
   kind: "logic",
   enabled: true,
   color: "#ff0000ff",

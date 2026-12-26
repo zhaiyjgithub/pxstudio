@@ -33,12 +33,12 @@ export function plain(name: string): string {
 export function plainDesc(desc: string): string {
   return desc.replace(/\s*[(（][^()（）]*[\u3400-\u9fff][^()（）]*[)）]/g, "").trim();
 }
-/** The decoder's channels matched to traces by name (case insensitive), and its options at their defaults. */
+/** The decoder's channels matched to traces by their base name (typed or the driver's, not a decoder's automatic one; case insensitive), and its options at their defaults. */
 export function initialDraft(info: DecoderInfo, traces: readonly TraceInfo[]): Draft {
   const channels: Record<string, number> = {};
   for (const c of info.channels) {
     const names = [c.id, c.name].map((n) => n.toLowerCase());
-    const trace = traces.find((t) => t.enabled && names.includes(t.name.toLowerCase()));
+    const trace = traces.find((t) => t.enabled && names.includes(t.baseName.toLowerCase()));
     if (trace) channels[c.id] = trace.index;
   }
   const options: Record<string, unknown> = {};

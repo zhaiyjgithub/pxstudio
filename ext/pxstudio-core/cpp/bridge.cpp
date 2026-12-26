@@ -335,6 +335,10 @@ struct Slot
     std::shared_ptr<TriggerSlotState> trigger;
     // Captures started in this session (DSV_MSG_START_COLLECT_WORK_PREV).
     uint64_t captures = 0;
+    // Channel index -> the name the user typed (or a file gave) for it, and
+    // the name the driver had before; both only for typed channels.
+    std::map<int, std::string> typed_names;
+    std::map<int, std::string> driver_names;
 };
 
 Slot *find_slot(int id)
@@ -353,6 +357,27 @@ pv::SigSession *slot_session(int id)
     return s ? s->session.get() : nullptr;
 }
 
+/* Drops the typed names of `slot` before its device is closed, giving the
+ * driver its own channel names back: a driver that outlives the switch
+ * (the device opened again later) does not keep them. */
+void reset_channel_names(Slot &slot)
+{
+    DeviceAgent *dev = slot.session->get_device();
+    if (dev->have_instance()) {
+        for (GSList *l = dev->get_channels(); l; l = l->next) {
+            auto *ch = static_cast<sr_channel *>(l->data);
+            if (!ch)
+                continue;
+            auto typed = slot.typed_names.find(ch->index);
+            auto driver = slot.driver_names.find(ch->index);
+            if (typed != slot.typed_names.end() && driver != slot.driver_names.end() && ch->name &&
+                typed->second == ch->name)
+                dev->set_channel_name(ch->index, driver->second.c_str());
+        }
+    }
+    slot.typed_names.clear();
+    slot.driver_names.clear();
+}
 void slot_message(int id, int msg)
 {
     Slot *slot = find_slot(id);
@@ -372,6 +397,9 @@ void slot_message(int id, int msg)
         vs->capture_init();
         break;
     case DSV_MSG_CURRENT_DEVICE_CHANGED:
+        // Typed channel names never carry over to another device.
+        slot->typed_names.clear();
+        slot->driver_names.clear();
         if (dev->have_instance() && dev->get_work_mode() == LOGIC && !dev->is_file())
             vs->auto_set_max_scale();
         // PXTOOL's MainWindow loads the demo pattern's decoders here
@@ -893,6 +921,8 @@ void open_device(rust::Str id)
         if (other->have_instance() && other->handle() == handle && !other->is_demo())
             fail(ErrorCode::DeviceError, "the device is open in another tab");
     }
+    if (core().active)
+        reset_channel_names(*core().active);
     if (!core().session->set_device(handle))
         fail(ErrorCode::DeviceError, "the device could not be opened");
     trigger_device_opened();
@@ -1413,12 +1443,71 @@ void set_demo_pattern(rust::Str pattern)
 // Traces
 // ===========================================================================
 
+/* The name a decoder gives a channel it reads: `<protocol> <channel>` of the
+ * oldest decoder that uses it (stacked decoders use no channels). */
+std::map<int, std::string> decoder_channel_names()
+{
+    std::map<int, std::string> out;
+    for (auto *trace : core().session->get_decode_signals()) {
+        pv::data::DecoderStack *stack = trace ? trace->decoder() : nullptr;
+        if (!stack || stack->stack().empty())
+            continue;
+        pv::data::decode::Decoder *dec = stack->stack().front();
+        const srd_decoder *desc = dec->decoder();
+        // The implementation tag the core appends ("I²C(C)") is not part of the protocol.
+        std::string protocol = desc->name ? desc->name : "";
+        for (const char *tag : {"(C)", "(Py)"}) {
+            const size_t at = protocol.find(tag);
+            if (at != std::string::npos)
+                protocol.erase(at, strlen(tag));
+        }
+        while (!protocol.empty() && protocol.back() == ' ')
+            protocol.pop_back();
+        for (const GSList *l : {desc->channels, desc->opt_channels}) {
+            for (const GSList *c = l; c; c = c->next) {
+                const auto *ch = static_cast<const srd_channel *>(c->data);
+                const int index = ch ? dec->binded_probe_index(ch) : -1;
+                if (index >= 0 && ch->name && !out.count(index))
+                    out[index] = protocol + " " + ch->name;
+            }
+        }
+    }
+    return out;
+}
+sr_channel *find_channel(int32_t index)
+{
+    DeviceAgent *dev = core().session->get_device();
+    if (!dev->have_instance())
+        return nullptr;
+    for (GSList *l = dev->get_channels(); l; l = l->next) {
+        auto *ch = static_cast<sr_channel *>(l->data);
+        if (ch && ch->index == index)
+            return ch;
+    }
+    return nullptr;
+}
+bool channel_typed(int32_t index)
+{
+    return core().active && core().active->typed_names.count(index);
+}
+/* The channel's name without a decoder: the typed one, else the driver's. */
+std::string channel_base_name(int32_t index)
+{
+    if (core().active) {
+        auto it = core().active->typed_names.find(index);
+        if (it != core().active->typed_names.end())
+            return it->second;
+    }
+    const sr_channel *ch = find_channel(index);
+    return ch && ch->name ? ch->name : "";
+}
 rust::Vec<TraceRaw> traces()
 {
     rust::Vec<TraceRaw> out;
     DeviceAgent *dev = core().session->get_device();
     if (!dev->have_instance())
         return out;
+    const std::map<int, std::string> auto_names = decoder_channel_names();
     for (GSList *l = dev->get_channels(); l; l = l->next) {
         auto *ch = static_cast<sr_channel *>(l->data);
         if (!ch)
@@ -1427,29 +1516,44 @@ rust::Vec<TraceRaw> traces()
         t.index = ch->index;
         t.kind = ch->type;
         t.enabled = ch->enabled;
-        t.name = rust::String(ch->name ? ch->name : "");
+        t.custom = channel_typed(ch->index);
+        t.base_name = rust::String(channel_base_name(ch->index));
+        auto automatic = auto_names.find(ch->index);
+        t.name = (!t.custom && automatic != auto_names.end()) ? rust::String(automatic->second) : t.base_name;
         t.color = 0;
-        if (auto *s = find_signal(ch->index)) {
-            t.name = rust::String(s->get_name());
+        if (auto *s = find_signal(ch->index))
             t.color = s->get_colour();
-        }
         out.push_back(std::move(t));
     }
     return out;
 }
-
+/* Sets the name the user types for a channel; an empty name (or the
+ * driver's own) goes back to the driver's name and the automatic one. */
 void set_trace_name(int32_t index, rust::Str name)
 {
-    const std::string text = std::string(name);
+    Slot *slot = core().active;
+    sr_channel *ch = find_channel(index);
+    std::string text = pv::util::trim(std::string(name));
+    if (slot && ch) {
+        auto known = slot->driver_names.find(index);
+        const std::string driver = known != slot->driver_names.end() ? known->second : std::string(ch->name ? ch->name : "");
+        if (text.empty() || text == driver) {
+            slot->typed_names.erase(index);
+            slot->driver_names.erase(index);
+            text = driver;
+        } else {
+            slot->driver_names.emplace(index, driver);
+            slot->typed_names[index] = text;
+        }
+    }
     auto *s = find_signal(index);
     if (s) {
         core().session->set_trace_name(s, text);
     } else {
-        check(core().service->set_channel_name(static_cast<int16_t>(index), std::string(name)));
+        check(core().service->set_channel_name(static_cast<int16_t>(index), text));
     }
     core().session->notify_signals_changed();
 }
-
 void set_trace_enabled(int32_t index, bool enabled)
 {
     require_idle();
@@ -4299,7 +4403,7 @@ void gen_config_json(pv::util::Json &root)
         o["type"] = ch->type;
         o["enabled"] = static_cast<bool>(ch->enabled);
         pv::model::Signal *s = find_signal(ch->index);
-        o["name"] = s ? s->get_name() : std::string(ch->name ? ch->name : "");
+        o["name"] = channel_base_name(ch->index);
         o["colour"] = colour_text(s ? s->get_colour() : 0);
         if (s)
             o["view_index"] = s->get_view_index();
@@ -4517,11 +4621,11 @@ void apply_channels(const pv::util::Json &root, ConfigLoadRaw &r)
     }
     for (const auto &w : wants) {
         pv::model::Signal *s = find_signal(w.index);
-        std::string name = pv::util::trim(pv::util::json_string(pv::util::json_member(w.obj, "name")));
-        if (name.empty())
-            name = pv::util::int_to_string(w.index);
+        const std::string name = pv::util::trim(pv::util::json_string(pv::util::json_member(w.obj, "name")));
         try {
-            if (!s || s->get_name() != name)
+            // A name that differs from the driver's is a typed one; an empty
+            // name or the driver's own clears it.
+            if (name != channel_base_name(w.index) && !(name.empty() && !channel_typed(w.index)))
                 set_trace_name(w.index, rust::Str(name));
             s = find_signal(w.index);
             if (!s)
@@ -4700,11 +4804,8 @@ ConfigLoadRaw default_config()
         try {
             if (!dev->is_file())
                 set_trace_enabled(index, true);
-            if (pv::model::Signal *s = find_signal(index)) {
-                const std::string name = pv::util::int_to_string(index);
-                if (s->get_name() != name)
-                    set_trace_name(index, rust::Str(name));
-            }
+            if (channel_typed(index))
+                set_trace_name(index, rust::Str(""));
         } catch (const std::exception &e) {
             skip(r, "channels", "channel " + std::to_string(index) + ": " + error_text(e));
         }

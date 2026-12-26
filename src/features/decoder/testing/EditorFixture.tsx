@@ -16,7 +16,7 @@ const info = {
     { id: "tag", desc: "Tag", kind: "string", default: "abc", values: [] },
   ],
 } as unknown as DecoderInfo;
-const traces = [{ index: 0, name: "D0", enabled: true }] as unknown as TraceInfo[];
+const traces = [{ index: 0, name: "D0", baseName: "D0", custom: false, enabled: true }] as unknown as TraceInfo[];
 function Fixture() {
   const draft = signal<Draft>(initialDraft(info, traces));
   return (

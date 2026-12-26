@@ -39,6 +39,8 @@ const off = async (session: Awaited<ReturnType<typeof App.session>>) => {
 const trace = (index: number, extra: Partial<TraceInfo> = {}): TraceInfo => ({
   index,
   name: `CH${index}`,
+  baseName: `CH${index}`,
+  custom: false,
   kind: "dso",
   enabled: true,
   color: "#ff0000ff",

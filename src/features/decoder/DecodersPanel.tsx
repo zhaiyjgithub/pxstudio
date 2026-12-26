@@ -147,7 +147,7 @@ export function DecoderCard(props: {
     layerEdit.set(null);
     open.set(!open());
   };
-  // The channels it runs with, in the decoder's channel order: `SDA → 0 · SDA`.
+  // The channels it runs with, in the decoder's channel order: `SDA → 0 · I²C SDA`.
   const bindings = () => {
     const channels = props.state.channels;
     const order = props.info

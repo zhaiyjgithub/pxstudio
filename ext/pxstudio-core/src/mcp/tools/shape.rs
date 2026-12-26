@@ -225,7 +225,7 @@ pub fn sample_config(s: &SampleConfig) -> Value {
 /// analog channel, its vertical settings.
 pub fn channel(t: &TraceInfo, c: Option<&ChannelConfig>) -> Value {
     let mut v = json!({
-        "index": t.index, "name": t.name, "type": name(&t.kind), "enabled": t.enabled, "color": t.color,
+        "index": t.index, "name": t.name, "base_name": t.base_name, "custom": t.custom, "type": name(&t.kind), "enabled": t.enabled, "color": t.color,
     });
     if let Some(c) = c {
         v["vdiv_mv"] = num(c.vdiv_mv);

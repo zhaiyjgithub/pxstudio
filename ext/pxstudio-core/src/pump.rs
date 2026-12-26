@@ -306,7 +306,7 @@ pub async fn refresh(dirty: Dirty) -> Result<(), PxError> {
         Snapshot {
             capture: d.capture.then(|| ffi::capture_status().into()),
             config: d.config.then(|| ffi::sample_config().into()),
-            traces: d.traces.then(|| ffi::traces().into_iter().map(Into::into).collect()),
+            traces: (d.traces || d.decoders).then(|| ffi::traces().into_iter().map(Into::into).collect()),
             view: d.view.then(|| ffi::view_state().into()),
             decoders: d.decoders.then(|| ffi::decoders().into_iter().map(Into::into).collect()),
             device: d.device.then(|| {

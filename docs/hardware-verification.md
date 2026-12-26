@@ -47,6 +47,7 @@ PXStudio 到 P5 为止只在 demo 设备上测过。这份清单列出必须用�
 | L7 | 毛刺滤波（Filter 面板） | 对真实采集的数据滤掉短脉冲，结果与 PXTOOL 相同 |
 | L8 | 两光标间边沿计数 | 上升沿、下降沿数与信号一致 |
 | L9 | 大深度采集（设备最大深度） | 采集、缩放、平移流畅；内存不暴涨；保存、导出能完成，可以取消 |
+| L10 | PX-Logic U2：先选 Upstream Compat Demo，再切到 PX-Logic；设备面板 Options 里 Operation Mode 选 Stream Mode，打开 PWM0 EN / PWM1 EN | 通道列表的数量等于设备通道数，名字是 "0" 到 "31"（不残留 SDA 等旧名字）；名字输入框为空、灰色提示显示当前名字；加一个 I²C 解码器并采集后，它用到的通道显示为 `I²C SDA`、`I²C SCL`，删掉解码器后恢复成数字；Log 面板能看到设备打开的记录和 `ui/ops` 的 `set_device_option` 行 |
 
 ## 示波器（DSCope）
 

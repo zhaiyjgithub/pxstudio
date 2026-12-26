@@ -3088,3 +3088,37 @@ the panel empty while the log file had the whole story. The panel now shows the 
   log tools keep using `recent()` and the file query; `seq` is internal to the ring (`last_seq()`, `since()`).
   `Log.test.tsx` uses synthetic lines; `LogReal.test.tsx` is its own file (one core per test process) and reads the
   real core's records.
+
+Channel names. Redesign note: PXTOOL keeps one name per channel, set by the user or by a file, and the demo's pattern
+files name its channels after their signals; a decoder never renames a channel. On a real device the Device panel then
+showed a name left from an earlier device or pattern. Decisions D9 to D16:
+- **D9 Stale list.** Reproduced with `ext/pxstudio-core/tests/channel_names.rs` and the Capture.test.tsx device-switch
+  test: the count and the list follow a device switch and an option change (the events were complete). The stale part
+  was the name: `bridge.cpp traces()` read the Signal's name, which survives a switch, and the field was an
+  uncontrolled `Input` with `defaultValue`. `pump::refresh` now also reads the traces when the decoders are dirty
+  (`d.traces || d.decoders`), because the automatic names follow the decoders.
+- **D10 Name model in the core.** Each session `Slot` in `bridge.cpp` has `typed_names` (channel index to the name the
+  user typed or a file gave, when it differs from the driver's) and `driver_names` (the driver's name before it was
+  typed over). The base name is the typed name, else the driver's `sr_channel->name`; the Signal and the driver
+  channel always carry the base name. `TraceInfo.name` is the typed name, else `<protocol> <decoder channel name>`
+  when a decoder reads the channel, else the driver's. `TraceInfo` has `baseName` and `custom` (typed). The MCP
+  channel shape carries `base_name` and `custom` as well.
+- **D11 Several decoders.** The oldest decoder in the session's order that reads the channel names it; stacked layers
+  read no channels. The protocol is the root decoder's name without the core's implementation tag (`I²C(C)` reads
+  `I²C`), with the decoder channel's name: `I²C SDA`, `UART RX`. A decoder takes its channels when it first decodes
+  (the core commits bindings on decode), so before a capture the name stays the base name.
+- **D12 Device change.** `open_device` gives the old driver its own names back and drops the typed names before
+  switching; `DSV_MSG_CURRENT_DEVICE_CHANGED` clears them for any other switch. Names never carry over. Each session
+  slot keeps its own map. A pattern, mode or option change on the same device keeps the typed names.
+- **D13 Saved files.** `.dsc` and `.dsl` write the base name, never the automatic one, so files stay byte-compatible
+  with PXTOOL. On load, a name that differs from the driver's is typed; an empty name or the driver's own clears it.
+  Restore Default clears every typed name.
+- **D14 Back to automatic.** Clearing the field and pressing Enter (or leaving it) sends `setTrace(index, {name: ""})`,
+  which removes the typed name. No extra button.
+- **D15 The field.** The Device panel's name `Input` is controlled: its value is the typed name only (empty when none),
+  the placeholder is the name in use. A local draft holds the text while the user types and is committed on Enter or
+  blur, so the field is always current after a switch. No new motion.
+- **D16 Decoder suggestion.** `spec.ts initialDraft` matches by `baseName`, so a channel shown as `I²C SDA` still
+  matches SDA. The demo's SDA and SCL are the driver's channel names (the demo pattern names them in libsigrok), so
+  they are base names, not typed and not automatic, and the new-decoder dialog still suggests them. The card line and
+  the editor's channel options show `index · name` with the name in use: `SCL → 1 · I²C SCL, SDA → 0 · I²C SDA`.

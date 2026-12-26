@@ -98,10 +98,10 @@ test("the demo's cards show the channels each decoder runs with", async () => {
   await openDecoders(app);
   const line = (n: number) => app.accessibility(`id:decoder:${decoders()[n].instanceId}:channels`)?.name ?? "";
   await app.waitUntil(() => line(0) !== "", { timeout: 10000 });
-  expect(line(0)).toBe("SCL → 1 · SCL, SDA → 0 · SDA");
-  expect(line(1)).toBe("RX → 5 · UART");
-  expect(line(3)).toBe("CAN FD → 9 · CAN-FD");
-  expect(app.texts()).toContain("SCL → 1 · SCL, SDA → 0 · SDA");
+  expect(line(0)).toBe("SCL → 1 · I²C SCL, SDA → 0 · I²C SDA");
+  expect(line(1)).toBe("RX → 5 · UART RX");
+  expect(line(3)).toBe("CAN FD → 9 · CAN-FD CAN FD");
+  expect(app.texts()).toContain("SCL → 1 · I²C SCL, SDA → 0 · I²C SDA");
 }, 240000);
 test("the I²C Rows popover has a section per layer with the demo's row flags", async () => {
   const { app, decoders } = await demo();
@@ -368,7 +368,7 @@ test("settings are edited inline and applying keeps the decoder where it is", as
   await app.press("label:Settings of UART");
   await app.waitFor(`id:decoder:${before}:edit:editor`);
   // The settings it runs with are what the editor shows.
-  expect(app.accessibility("label:RX channel")?.value).toBe("5 · UART");
+  expect(app.accessibility("label:RX channel")?.value).toBe("5 · UART RX");
   await app.press(`id:decoder:${before}:edit:option:parity`);
   await app.press("role:option[even]");
   await app.press(`id:decoder:${before}:apply`);
@@ -407,7 +407,7 @@ test("a decoder restored from a session file opens its editor with its saved val
   await app.waitFor(`id:decoder:${id}`, { timeout: 10000 });
   await app.press("label:Settings of UART");
   await app.waitFor(`id:decoder:${id}:edit:editor`);
-  expect(app.accessibility("label:RX channel")?.value).toBe("5 · UART");
+  expect(app.accessibility("label:RX channel")?.value).toBe("5 · UART RX");
   expect(app.accessibility("label:Parity")?.value).toBe("odd");
   expect(app.value("label:Baud rate")).toBe("9600");
   await app.press("label:Cancel");
@@ -682,4 +682,26 @@ test("File > Export Protocol List… shows the Protocol panel and opens its expo
     await app.waitFor("No decoders");
     await session.setDemoPattern(pattern);
   }
+}, 240000);
+test("a decoder names the channels it reads, and removing it gives back the driver's names", async () => {
+  const app = await shell();
+  const { session, decoders } = await ready(app);
+  const pattern = await capture(session);
+  const traces = await session.traces();
+  await openDecoders(app);
+  await choose(app, "UART");
+  await app.press("id:decoder:new:channel:rx");
+  await app.press("role:option[6 · 6]");
+  await app.press("id:decoder:new:add");
+  await app.waitUntil(() => decoders().length === 1, { timeout: 10000 });
+  await session.waitForDecoders();
+  // `<protocol> <channel>`; the base name stays the driver's, so a new decoder still matches by it.
+  await app.waitUntil(() => traces()[6].name === "UART RX", { timeout: 10000 });
+  expect(traces()[6]).toMatchObject({ baseName: "6", custom: false });
+  await app.waitFor(`id:decoder:${decoders()[0].instanceId}:channels`);
+  expect(app.accessibility(`id:decoder:${decoders()[0].instanceId}:channels`)?.name).toBe("RX → 6 · UART RX");
+  await app.press("label:Remove UART");
+  await app.waitFor("0 added");
+  await app.waitUntil(() => traces()[6].name === "6", { timeout: 10000 });
+  await session.setDemoPattern(pattern);
 }, 240000);

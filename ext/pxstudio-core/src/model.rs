@@ -372,8 +372,13 @@ impl TraceKind {
 pub struct TraceInfo {
     /// The channel's index.
     pub index: i32,
-    /// Its name.
+    /// The name shown: the typed one, else `<protocol> <channel>` of the
+    /// decoder that reads it, else the driver's.
     pub name: String,
+    /// The typed name, else the driver's (what a configuration file keeps).
+    pub base_name: String,
+    /// Whether the name was typed (or came from a file), not the driver's.
+    pub custom: bool,
     /// What it carries.
     pub kind: TraceKind,
     /// Whether it is captured.
@@ -388,6 +393,8 @@ impl From<ffi::TraceRaw> for TraceInfo {
         Self {
             index: t.index,
             name: t.name,
+            base_name: t.base_name,
+            custom: t.custom,
             kind: TraceKind::from_raw(t.kind),
             enabled: t.enabled,
             color: if t.color == 0 { String::new() } else { format!("#{:08x}", t.color) },

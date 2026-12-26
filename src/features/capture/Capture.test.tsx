@@ -178,15 +178,60 @@ test("the Device panel lists the channels and switches them", async () => {
   await app.waitUntil(() => traces().every((t) => t.enabled), { timeout: 5000 });
   await app.waitFor("16 of 16");
 }, 180000);
-test("a channel is renamed in the Device panel", async () => {
+test("a channel is renamed in the Device panel; an empty name goes back to the automatic one", async () => {
   const app = await shell();
   const { traces } = await ready(app);
-  const name = traces()[2].name;
-  await app.clear("label:Name of channel 2");
+  // The demo's I²C decoder reads channel 0: the field is empty and its placeholder is the decoder's name.
+  await app.waitUntil(() => traces()[0].name === "I²C SDA", { timeout: 5000 });
+  expect(traces()[0].baseName).toBe("SDA");
+  expect(app.value("label:Name of channel 0")).toBe("");
+  expect(app.count("text:I²C SDA")).toBeGreaterThan(0);
+  // A typed name wins and stays in the field.
+  await app.type("label:Name of channel 0", "CLK");
+  await app.submit("label:Name of channel 0");
+  await app.waitUntil(() => traces()[0].name === "CLK" && traces()[0].custom, { timeout: 5000 });
+  expect(app.value("label:Name of channel 0")).toBe("CLK");
+  // Cleared, the automatic name comes back.
+  await app.clear("label:Name of channel 0");
+  await app.submit("label:Name of channel 0");
+  await app.waitUntil(() => traces()[0].name === "I²C SDA" && !traces()[0].custom, { timeout: 5000 });
+  expect(app.value("label:Name of channel 0")).toBe("");
+  // A channel no decoder reads goes back to the driver's name.
   await app.type("label:Name of channel 2", "CLK");
+  await app.submit("label:Name of channel 2");
   await app.waitUntil(() => traces()[2].name === "CLK", { timeout: 5000 });
-  const session = await App.session();
-  await session.setTrace(2, { name });
+  await app.clear("label:Name of channel 2");
+  await app.submit("label:Name of channel 2");
+  await app.waitUntil(() => traces()[2].name === "2" && !traces()[2].custom, { timeout: 5000 });
+}, 180000);
+test("the channel list follows a device switch and a device option change", async () => {
+  const app = await shell();
+  await ready(app);
+  await app.waitFor("16 of 16");
+  await app.type("label:Name of channel 3", "data");
+  await app.submit("label:Name of channel 3");
+  await app.waitUntil(() => app.value("label:Name of channel 3") === "data", { timeout: 5000 });
+  const devices = await App.devices();
+  const upstream = devices().find((d) => d.name === "Upstream Compat Demo")!;
+  const demo = devices().find((d) => d.name === "Demo Device")!;
+  let session = await App.openDevice(upstream.id);
+  await app.waitFor("8 of 8", { timeout: 10000 });
+  expect(app.count("label:Name of channel 8")).toBe(0);
+  expect(app.value("label:Name of channel 3")).toBe("");
+  expect(app.count("text:D3")).toBeGreaterThan(0);
+  session = await App.openDevice(demo.id);
+  await app.waitFor("16 of 16", { timeout: 10000 });
+  // The typed name stayed with the other device.
+  expect(app.value("label:Name of channel 3")).toBe("");
+  const traces = await session.traces();
+  expect(traces()[3]).toMatchObject({ name: "3", custom: false });
+  // An option change keeps the list.
+  const options = await session.deviceOptions();
+  const height = options().find((o) => o.id === "max_height")!;
+  const other = height.choices.find((c) => c.id !== height.choiceValue)!.id;
+  await session.setDeviceOption("max_height", { choiceValue: other });
+  await app.waitFor("16 of 16");
+  await session.setDeviceOption("max_height", { choiceValue: height.choiceValue! });
 }, 180000);
 test("the demo pattern is chosen in the Device panel", async () => {
   const app = await shell();

@@ -305,7 +305,12 @@ pub mod ffi {
     #[derive(Debug, Clone)]
     struct TraceRaw {
         index: i32,
+        /// The name shown: typed, else the one a decoder gives, else the driver's.
         name: String,
+        /// The typed name, else the driver's.
+        base_name: String,
+        /// Whether `base_name` was typed (or came from a file).
+        custom: bool,
         /// libsigrok's channel type: 10000 logic, 10001 dso, 10002 analog.
         kind: i32,
         enabled: bool,

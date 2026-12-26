@@ -1,12 +1,39 @@
 // The Device panel: the demo device's pattern, the options the driver
 // lists (a Switch, Select or NumberInput per option kind), and the
 // channels, each switched on or off and named.
-import { Text, View } from "nsh";
-import type { DeviceOption, DeviceOptionValue } from "pxstudio-core";
+import { signal, Text, View } from "nsh";
+import type { DeviceOption, DeviceOptionValue, TraceInfo } from "pxstudio-core";
 import { Button, Checkbox, Field, FieldLabel, Input, NumberInput, ScrollArea, Select, Switch } from "../../ui";
 import { t } from "../../i18n";
 import { act } from "../../store/act";
 import type { Core } from "../../store/core";
+/* A channel's name field: it holds only the name the user typed; the
+ * placeholder shows the name in use (a decoder's `I²C SDA` or the driver's).
+ * The text is set on Enter or when the field loses focus; an empty field goes
+ * back to the automatic name. While the user types, the draft is the field's. */
+function ChannelName(props: { core: Core; channel: TraceInfo; disabled: boolean }) {
+  const draft = signal<string | null>(null);
+  const typed = () => (props.channel.custom ? props.channel.name : "");
+  const commit = () => {
+    const text = draft();
+    draft.set(null);
+    if (text === null || text.trim() === typed()) return;
+    act(props.core.session()?.setTrace(props.channel.index, { name: text.trim() }));
+  };
+  return (
+    <Input
+      size="sm"
+      accessibilityLabel={t("device.channelName", { index: props.channel.index })}
+      class="min-w-0 flex-1"
+      value={draft() ?? typed()}
+      placeholder={props.channel.name}
+      disabled={props.disabled}
+      onChange={({ value }) => draft.set(value)}
+      onSubmit={commit}
+      onBlur={commit}
+    />
+  );
+}
 function OptionRow(props: { core: Core; option: DeviceOption }) {
   const core = props.core;
   const o = () => props.option;
@@ -119,14 +146,7 @@ export function DevicePanel(props: { core: Core }) {
                 {/* The channel's own color is user data (the trace model), not a theme token. */}
                 <View class="size-2.5 rounded-full" style={{ backgroundColor: ch().color || undefined }} />
                 <Text class="w-6 text-xs tabular-nums text-muted-foreground">{String(ch().index)}</Text>
-                <Input
-                  size="sm"
-                  accessibilityLabel={t("device.channelName", { index: ch().index })}
-                  class="min-w-0 flex-1"
-                  defaultValue={ch().name}
-                  disabled={locked()}
-                  onChange={({ value }) => act(core.session()?.setTrace(ch().index, { name: value }))}
-                />
+                <ChannelName core={core} channel={ch()} disabled={locked()} />
               </View>
             )}
           </Each>

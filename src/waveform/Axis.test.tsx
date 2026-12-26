@@ -7,6 +7,8 @@ import { channelAxis, layoutLanes } from "./lanes";
 const trace = (index: number, extra: Partial<TraceInfo> = {}): TraceInfo => ({
   index,
   name: `CH${index}`,
+  baseName: `CH${index}`,
+  custom: false,
   kind: "dso",
   enabled: true,
   color: "#ff0000ff",
