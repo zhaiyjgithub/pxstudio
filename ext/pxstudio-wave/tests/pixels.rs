@@ -364,7 +364,9 @@ fn cursors_trigger_and_grid_lines() {
     let img = render(&g, &mut r, 300, 120, 1.0);
     // 1 µs per point: major ticks every 100 µs, at x = 0, 100, 200.
     assert_eq!(img.columns(100, GRID), vec![0, 100, 200]);
-    assert_eq!(img.columns(100, GREEN), vec![150]);
+    // The cursor is dashed from the ruler down: four on, three off (y = 101 is on a dash, 100 in a gap).
+    assert_eq!(img.columns(101, GREEN), vec![150]);
+    assert_eq!(img.columns(100, GREEN), Vec::<u32>::new());
     assert_eq!(img.columns(100, MAGENTA), vec![250]);
     // The cursor's flag in the ruler, and the ruler's labels.
     assert_eq!(img.at(144, 15), GREEN);

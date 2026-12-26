@@ -429,7 +429,7 @@ pub fn build(input: &Input<'_>, source: &dyn Source, cache: &mut LaneCache) -> S
         if x < -20.0 * s || x > w + 20.0 * s {
             continue;
         }
-        push(&mut scene.rects, x, ruler, line, h - ruler, p.cursor);
+        v_dashes(&mut scene.rects, x, (ruler, h), line, p.cursor);
         if ruler > 0.0 {
             let fw = (16.0 * s).round();
             let fh = (14.0 * s).round();
@@ -451,13 +451,7 @@ pub fn build(input: &Input<'_>, source: &dyn Source, cache: &mut LaneCache) -> S
     if let Some(sample) = input.marker {
         let x = x_of(sample);
         if x >= -line && x <= w + line {
-            // Dashes of four line widths with three between, as PXTOOL draws it.
-            let (dash, gap) = (4.0 * line, 3.0 * line);
-            let mut y = ruler;
-            while y < h {
-                push(&mut scene.rects, x, y, line, dash.min(h - y), p.cursor.alpha(MARKER_ALPHA));
-                y += dash + gap;
-            }
+            v_dashes(&mut scene.rects, x, (ruler, h), line, p.cursor.alpha(MARKER_ALPHA));
             if ruler > 0.0 {
                 let rows = MARKER_ROWS;
                 for i in 0..rows {
@@ -474,6 +468,16 @@ pub fn build(input: &Input<'_>, source: &dyn Source, cache: &mut LaneCache) -> S
     scene
 }
 
+/// A dashed vertical line at `x` from `top` to `bottom`, as PXTOOL draws its time cursors and
+/// markers: dashes of four line widths with three between.
+fn v_dashes(rects: &mut Vec<Rect>, x: f32, (top, bottom): (f32, f32), line: f32, color: Color) {
+    let (dash, gap) = (4.0 * line, 3.0 * line);
+    let mut y = top;
+    while y < bottom {
+        push(rects, x, y, line, dash.min(bottom - y), color);
+        y += dash + gap;
+    }
+}
 /// A Y (voltage) cursor on an analog lane: a dashed line at its level across
 /// the lane, in the cursor color, and a flag at the right edge with its number
 /// and value. The level maps as the trace does (the lane less a 10% pad, the
