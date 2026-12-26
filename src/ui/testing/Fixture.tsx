@@ -4,7 +4,7 @@
 import { Menu } from "nsh/desktop";
 import { mount, resource, signal, Storage, Text, View, type JSX } from "nsh";
 import { Window } from "nsh/desktop";
-import { ActivityBar, AppMenuBar, DataTable, Select, Dock, type DockAreaLayout, NumberInput, Toolbar } from "../index";
+import { ActivityBar, AppMenuBar, DataTable, type DocumentTab, DocumentTabs, IconButton, Select, Dock, type DockAreaLayout, NumberInput, Toolbar } from "../index";
 
 function ToolbarFixture() {
   const last = signal("none");
@@ -206,7 +206,41 @@ function SelectFixture() {
   );
 }
 
+// A title bar's row: the tabs, a spacer, two buttons at the right end. The
+// first tab has a long name; the plus adds a tab and selects it.
+function TabsFixture() {
+  const tabs = signal<DocumentTab[]>([
+    { id: "1", title: "A device with a name far longer than a tab", icon: "usb", closeLabel: "Close 1" },
+  ]);
+  const active = signal<string | null>("1");
+  const add = () => {
+    const id = String(tabs().length + 1);
+    tabs.set([...tabs(), { id, title: `Device ${id}`, icon: "usb", closeLabel: `Close ${id}` }]);
+    active.set(id);
+  };
+  return (
+    <View class="gap-2 p-4">
+      <View testID="row" class="h-9 flex-row items-center">
+        <DocumentTabs
+          label="Sessions"
+          testID="tabs"
+          tabs={tabs()}
+          active={active()}
+          onSelect={(id) => active.set(id)}
+          onClose={(id) => tabs.set(tabs().filter((t) => t.id !== id))}
+          onAdd={add}
+          addLabel="New session"
+          trailing={() => <IconButton icon="chevron-down" size="sm" label="Device" testID="trailing" />}
+        />
+        <View class="flex-1" />
+        <IconButton icon="x" size="sm" label="Dock" testID="dock" />
+      </View>
+      <Text class="text-foreground">{`Tabs: ${tabs().length}`}</Text>
+    </View>
+  );
+}
 const fixtures: Record<string, () => JSX.Element> = {
+  tabs: TabsFixture,
   activity: ActivityFixture,
   select: SelectFixture,
   toolbar: ToolbarFixture,
