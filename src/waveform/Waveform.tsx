@@ -52,6 +52,13 @@ export interface WavePulse {
   end?: number;
 }
 
+/** The annotation to mark with a triangle under its box: the decoder's instance id and its first and last sample. */
+export interface WaveAnnMark {
+  decoder: string;
+  start: number;
+  end: number;
+}
+
 /** What the renderer draws: the lanes on the time axis, the FFT spectrum or the XY plot. */
 export type WaveView = "time" | "spectrum" | "xy";
 /** Where the ruler's zero is: the capture start or the trigger (the start without one). */
@@ -61,6 +68,9 @@ type RendererProps = {
   layout: WaveLane[];
   palette: WavePalette;
   hoverX: number | null;
+  hoverY: number | null;
+  hoverMeasure: boolean;
+  annMark: WaveAnnMark | null;
   ruler: number;
   scrollY: number;
   viewMix: number;
@@ -83,6 +93,9 @@ const WaveRenderer = gpuView<RendererProps, { frame: WaveFrameStats }>("pxstudio
     "layout",
     "palette",
     "hoverX",
+    "hoverY",
+    "hoverMeasure",
+    "annMark",
     "ruler",
     "scrollY",
     "viewMix",
@@ -113,6 +126,10 @@ export interface WaveformProps {
   marker?: number | null;
   /** The hover pulse measure to draw (PXTOOL's arrows between a pulse's edges); none when `null` or left out. */
   pulse?: WavePulse | null;
+  /** Show the value under the pointer on analog and oscilloscope lanes (PXTOOL's floating measurement); off when left out. */
+  hoverMeasure?: boolean;
+  /** The annotation the protocol list selected: a triangle under it; none when `null` or left out. */
+  annMark?: WaveAnnMark | null;
   /** Where the ruler counts from (`"start"` when left out). */
   timeOrigin?: WaveTimeOrigin;
   /** The ruler's height in points (24 when left out). */
@@ -145,6 +162,7 @@ export interface WaveformProps {
  * secondary click asks for a context menu. */
 export function Waveform(props: WaveformProps) {
   const hoverX = signal<number | null>(null);
+  const hoverY = signal<number | null>(null);
   const view = () => props.view ?? "time";
   const width = signal(1);
   // The spectrum's drag: the last dx, so each move pans by its own part.
@@ -232,10 +250,12 @@ export function Waveform(props: WaveformProps) {
       onWheel={(e) => (view() === "time" ? timeWheel(e) : view() === "spectrum" ? spectrumWheel(e) : undefined)}
       onMouseMove={(e) => {
         hoverX.set(e.position.x);
+        hoverY.set(e.position.y);
         props.onPointer?.({ x: e.position.x, y: e.position.y, dragging: e.pressedButton != null });
       }}
       onMouseLeave={() => {
         hoverX.set(null);
+        hoverY.set(null);
         props.onPointer?.(null);
       }}
       onContextMenu={(e) => view() === "time" && contextMenu(e)}
@@ -247,6 +267,9 @@ export function Waveform(props: WaveformProps) {
         layout={props.lanes}
         palette={props.palette}
         hoverX={hoverX()}
+        hoverY={hoverY()}
+        hoverMeasure={view() === "time" && (props.hoverMeasure ?? false)}
+        annMark={view() === "time" ? (props.annMark ?? null) : null}
         ruler={props.ruler ?? 24}
         scrollY={props.scrollY ?? 0}
         viewMix={viewMix() ?? 1}

@@ -7,7 +7,7 @@ use nsh_gpu::{GpuContext, GpuFrame, GpuRenderer};
 
 use crate::{
     gpu::Gpu,
-    props::{Color, Lane, Palette, PulseMark, View, lanes_from_json},
+    props::{AnnMark, Color, Lane, Palette, PulseMark, View, lanes_from_json},
     scene::{self, Input, LaneCache},
     source::{CoreSource, RenderView, Source},
 };
@@ -29,7 +29,12 @@ pub struct FrameStats {
 /// - `layout`: the lanes, `[{ kind, y, height, channel?, decoder?, row?,
 ///   color? }]` in points ([`lanes_from_json`]).
 /// - `palette`: the theme's waveform colors ([`Palette::from_json`]).
-/// - `hoverX`: the pointer's x in points, or `null`.
+/// - `hoverX`, `hoverY`: the pointer's position in points, or `null`.
+/// - `hoverMeasure`: on an analog or oscilloscope lane with a value axis, a
+///   dashed line at the pointer, a point on the trace and its value (PXTOOL
+///   `paint_hover_measure`). Off when left out.
+/// - `annMark`: `{ decoder, start, end }`, the annotation the protocol list
+///   selected: a triangle under its box; `null` for none.
 /// - `ruler`: the ruler's height in points (24 when left out; 0: none).
 /// - `scrollY`: how far the lanes are scrolled up, in points (0 when left
 ///   out); lanes draw below the ruler only.
@@ -66,6 +71,9 @@ pub struct Waveform {
     lanes: Vec<Lane>,
     palette: Palette,
     hover_x: Option<f32>,
+    hover_y: Option<f32>,
+    hover_measure: bool,
+    ann_mark: Option<AnnMark>,
     ruler: f32,
     scroll_y: f32,
     view_kind: View,
@@ -101,6 +109,9 @@ impl Waveform {
             lanes: Vec::new(),
             palette: Palette::default(),
             hover_x: None,
+            hover_y: None,
+            hover_measure: false,
+            ann_mark: None,
             ruler: 24.0,
             scroll_y: 0.0,
             view_kind: View::Time,
@@ -147,6 +158,9 @@ impl GpuRenderer for Waveform {
             "layout" => self.lanes = lanes_from_json(value),
             "palette" => self.palette = Palette::from_json(value),
             "hoverX" => self.hover_x = value.and_then(JsonValue::as_f64).map(|v| v as f32),
+            "hoverY" => self.hover_y = value.and_then(JsonValue::as_f64).map(|v| v as f32),
+            "hoverMeasure" => self.hover_measure = value.and_then(JsonValue::as_bool).unwrap_or(false),
+            "annMark" => self.ann_mark = AnnMark::from_json(value),
             "ruler" => self.ruler = value.and_then(JsonValue::as_f64).map_or(24.0, |v| v.max(0.0) as f32),
             "scrollY" => self.scroll_y = value.and_then(JsonValue::as_f64).map_or(0.0, |v| v.max(0.0) as f32),
             "view" => self.view_kind = View::parse(value),
@@ -196,6 +210,9 @@ impl GpuRenderer for Waveform {
             lanes: &self.lanes,
             palette: &self.palette,
             hover_x: self.hover_x,
+            hover_y: self.hover_y,
+            hover_measure: self.hover_measure,
+            ann_mark: self.ann_mark.as_ref(),
             ruler: self.ruler,
             scroll_y: self.scroll_y,
             view_kind: self.view_kind,

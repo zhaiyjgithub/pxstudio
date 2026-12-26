@@ -249,6 +249,7 @@ export const en = {
   "measure.channel": "Channel %{index}",
   "measure.readout": "Measurements",
   "measure.samples": "%{count} samples",
+  "measure.hover": "Floating measurement",
   "measure.width": "Width",
   "measure.period": "Period",
   "measure.frequency": "Frequency",

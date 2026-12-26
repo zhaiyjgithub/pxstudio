@@ -8,7 +8,7 @@ use bytemuck::{Pod, Zeroable};
 
 use crate::{
     axis,
-    props::{Color, Lane, LaneKind, Palette, PulseMark, View},
+    props::{AnnMark, Color, Lane, LaneKind, Palette, PulseMark, View},
     ruler,
     source::{RenderView, Source, column},
 };
@@ -94,6 +94,11 @@ pub struct Input<'a> {
     pub palette: &'a Palette,
     /// Pointer position (points), when over the view.
     pub hover_x: Option<f32>,
+    pub hover_y: Option<f32>,
+    /// Show the value under the pointer on analog lanes with an axis.
+    pub hover_measure: bool,
+    /// The annotation to mark with a triangle.
+    pub ann_mark: Option<&'a AnnMark>,
     /// The ruler's height (points; 0: no ruler).
     pub ruler: f32,
     /// How far the lanes are scrolled up (points). Lanes draw below the
@@ -277,7 +282,14 @@ pub fn build(input: &Input<'_>, source: &dyn Source, cache: &mut LaneCache) -> S
                 spc,
                 input.width,
                 (top, bottom),
-                &DecodeStyle { line, scale: s, palette: p, zoom_hint: input.zoom_hint, unshown: input.unshown },
+                &DecodeStyle {
+                    line,
+                    scale: s,
+                    palette: p,
+                    zoom_hint: input.zoom_hint,
+                    unshown: input.unshown,
+                    mark: input.ann_mark.filter(|m| &m.decoder == decoder).map(|m| (m.start, m.end)),
+                },
                 &mut rects,
                 &mut labels,
                 &mut marks,
@@ -348,6 +360,15 @@ pub fn build(input: &Input<'_>, source: &dyn Source, cache: &mut LaneCache) -> S
                 if ch == *channel {
                     y_cursor(&mut rects, &mut labels, (top, bottom), axis, volts, i + 1, (w, line, s), p);
                 }
+            }
+        }
+        // The value under the pointer on an analog lane with an axis.
+        if let (true, LaneKind::Analog { channel, .. }, Some(axis), Some(hx), Some(hy)) =
+            (input.hover_measure, &lane.kind, lane.axis, input.hover_x, input.hover_y)
+        {
+            let py = hy * s + scroll;
+            if py >= top && py < bottom && hy * s >= ruler {
+                hover_value(source, *channel, (hx, view.offset_samples, spp), (top, bottom), axis, (w, line, s), p, &mut rects, &mut labels);
             }
         }
         // The decoder's marks on the logic lanes of its channels.
@@ -716,6 +737,16 @@ fn mark(rects: &mut Vec<Rect>, m: &Mark, y: f32, s: f32) {
     }
 }
 
+/// The selected annotation's mark: a small triangle pointing up, its base on
+/// the lane's bottom (PXTOOL's three rows of 1, 3 and 5 pixels).
+fn mark_triangle(rects: &mut Vec<Rect>, x: f32, bottom: f32, s: f32, color: Color) {
+    let px = s.round().max(1.0);
+    for i in 0..3 {
+        let half = i as f32 * px;
+        push(rects, x - half, bottom - (3 - i) as f32 * px, 2.0 * half + px, px, color);
+    }
+}
+
 /// A measure arrow from `a` to `b` at height `y` (pixels): a line with a
 /// small head at each end pointing outwards (PXTOOL `paintMeasure`).
 fn arrow(rects: &mut Vec<Rect>, a: f32, b: f32, y: f32, line: f32, s: f32, color: Color) {
@@ -741,6 +772,62 @@ struct DecodeStyle<'a> {
     palette: &'a Palette,
     zoom_hint: &'a str,
     unshown: &'a str,
+    /// The annotation (first, last sample) to mark with a triangle under it.
+    mark: Option<(u64, u64)>,
+}
+
+/// The value of an analog lane's trace at the pointer (PXTOOL
+/// `DsoSignal::paint_hover_measure`, with `Viewport::paintMeasure`'s dashed
+/// line): a dashed line down the lane, a small square on the trace and the
+/// level beside it ("/out" when the sample is at an end of the range). The
+/// sample is the one under the pointer, read alone.
+#[allow(clippy::too_many_arguments)]
+fn hover_value(
+    source: &dyn Source,
+    channel: i32,
+    (hx, offset, spp): (f32, f64, f64),
+    (top, bottom): (f32, f32),
+    (vmin, vmax): (f64, f64),
+    (w, line, s): (f32, f32, f32),
+    p: &Palette,
+    rects: &mut Vec<Rect>,
+    labels: &mut Vec<Label>,
+) {
+    let sample = (offset + hx as f64 * spp).floor();
+    if sample < 0.0 {
+        return;
+    }
+    let Ok(Some(cols)) = source.analog_columns(channel, sample, 1.0, 1) else { return };
+    let Some(&v) = cols.min.first().filter(|v| !v.is_nan()) else { return };
+    if sample >= cols.sample_count as f64 {
+        return;
+    }
+    let x = (hx * s).round();
+    // The dashes: four line widths on, four off.
+    let (dash, gap) = (4.0 * line, 4.0 * line);
+    let mut y = top;
+    while y < bottom {
+        push(rects, x, y, line, dash.min(bottom - y), p.fg.alpha(FORE_ALPHA));
+        y += dash + gap;
+    }
+    // The trace point, as the analog lane maps it.
+    let pad = ((bottom - top) * 0.1).round().max(line);
+    let (hi, lo) = (top + pad, bottom - pad - line);
+    let py = (lo - v.clamp(0.0, 1.0) * (lo - hi)).round();
+    let k = (3.0 * s).round().max(2.0);
+    push(rects, x - k, py - k, 2.0 * k + line, 2.0 * k + line, p.fg);
+    push(rects, x - k + line, py - k + line, 2.0 * k - line, 2.0 * k - line, p.bg);
+    let volts = vmin + v as f64 * (vmax - vmin);
+    let mut text = axis::format_level(volts);
+    if v <= 0.0 || v >= 1.0 {
+        text.push_str("/out");
+    }
+    let size = TEXT_POINTS * s;
+    let tw = text_width(&text, size) + 10.0 * s;
+    // Right of the point, or left of it at the lane's right side; kept inside the lane.
+    let lx = if x + tw > w { x - tw } else { x + 6.0 * s };
+    let ly = (py - size * 0.62).clamp(top, (bottom - size * 1.25).max(top)).round();
+    labels.push(Label { text, x: lx.round(), y: ly, align: Align::Left, size, color: p.fg, clip_left: 0.0, clip_right: w });
 }
 
 /// An estimate of a text's width in pixels (no shaping here).
@@ -852,6 +939,9 @@ fn decode_lane(
         if span.start == span.end {
             // An instant: a rounded box as wide as the row's narrowest
             // annotation (at most as wide as it is tall), its last text in it.
+            if st.mark == Some((span.start, span.end)) {
+                mark_triangle(rects, fx0.round(), bottom - line, s, p.cursor);
+            }
             let bw = ((min_w as f32) * s).min(bh).max(line);
             push_shape(rects, fx0 - bw / 2.0, y0, bw, bh, color, Shape::Rounded(bh / 2.0));
             if let Some(text) = span.texts.last().filter(|t| text_width(t, size) <= bw) {
@@ -875,6 +965,9 @@ fn decode_lane(
         let cap = ((x1 - x0) / 4.0).min(5.0 * s);
         // Half a pixel in all round: PXTOOL outlines each box in the background color.
         push_shape(rects, x0 + 0.5, y0 + 0.5, x1 - x0 - 1.0, bh - 1.0, color, Shape::Hexagon(cap));
+        if st.mark == Some((span.start, span.end)) {
+            mark_triangle(rects, ((x0 + x1) / 2.0).round(), bottom - line, s, p.cursor);
+        }
         // Data bits mark the channels they were read from.
         if span.class / 100 == 2 && x1 - x0 > 20.0 * s {
             for &(channel, kind) in &spans.probes {
@@ -969,6 +1062,9 @@ mod tests {
             lanes: &lanes,
             palette: &palette,
             hover_x: None,
+            hover_y: None,
+            hover_measure: false,
+            ann_mark: None,
             ruler: 24.0,
             scroll_y,
             view_kind: View::Time,

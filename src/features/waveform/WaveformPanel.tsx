@@ -6,7 +6,8 @@ import { act } from "../../store/act";
 import type { Core } from "../../store/core";
 import { t } from "../../i18n";
 import { cursorRegion, selectCursor, selectYCursor, zoomRegion } from "../measure/cursors";
-import { timeOriginOf } from "../measure/state";
+import { hoverMeasureEnabled, timeOriginOf } from "../measure/state";
+import { markedAnnotation } from "../decoder/selection";
 import { searchHit } from "../search/state";
 import { defaultLaneSizes, layoutLanes } from "../../waveform/lanes";
 import { channelHeights, rowHeights } from "../../waveform/rows";
@@ -102,6 +103,8 @@ export function WaveformPanel(props: { core: Core }) {
                 onYCursorPick={(key) => selectYCursor(key)}
                 onPointer={(p) => pointer.set(p)}
                 pulse={hover.pulse()}
+                hoverMeasure={hoverMeasureEnabled() && !core.running() && !!core.capture()?.haveData}
+                annMark={markedAnnotation()}
               >
                 <EdgeNav core={core} session={s()} lanes={lanes()} scrollY={scrollY()} ruler={ruler} pointer={pointer()} />
                 <hover.Card />

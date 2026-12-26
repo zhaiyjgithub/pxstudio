@@ -15,6 +15,7 @@ import type { Core } from "../../store/core";
 import type { WaveLane } from "../../waveform/lanes";
 import type { WavePulse } from "../../waveform/Waveform";
 import { pulseRows } from "../measure/format";
+import { hoverMeasureEnabled } from "../measure/state";
 import type { EdgeNavPointer } from "./EdgeNav";
 
 /** How far the card sits from the pointer, and its size for keeping it inside the waveform (points). */
@@ -59,7 +60,8 @@ export function createPulseHover(props: {
   pointer: () => EdgeNavPointer | null;
 }): PulseHover {
   const core = props.core;
-  const ready = () => core.sampleConfig()?.workMode === "logic" && !core.running() && !!core.capture()?.haveData;
+  const ready = () =>
+    hoverMeasureEnabled() && core.sampleConfig()?.workMode === "logic" && !core.running() && !!core.capture()?.haveData;
 
   // The logic lane and the sample under the pointer; none while dragging.
   const query = computed((): string | null => {

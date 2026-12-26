@@ -249,6 +249,7 @@ export const zhCN: Record<keyof typeof en, string> = {
   "measure.channel": "通道 %{index}",
   "measure.readout": "测量结果",
   "measure.samples": "%{count} 个采样点",
+  "measure.hover": "悬浮测量",
   "measure.width": "宽度",
   "measure.period": "周期",
   "measure.frequency": "频率",

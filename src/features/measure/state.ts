@@ -16,6 +16,25 @@ void Storage.getItem(originKey).then((text) => {
     // An unreadable saved choice is the default.
   }
 });
+/** PXTOOL's "Enable floating measurement" (on by default, remembered): the hover pulse card and arrows on logic
+ * lanes, and the hover value on analog and oscilloscope lanes. */
+const hoverKey = "pxstudio.hoverMeasure.v1";
+const hoverOn = signal(true);
+let hoverTouched = false;
+void Storage.getItem(hoverKey).then((text) => {
+  if (hoverTouched || !text) return;
+  try {
+    if (JSON.parse(text)?.enabled === false) hoverOn.set(false);
+  } catch {
+    // An unreadable saved choice is the default.
+  }
+});
+export const hoverMeasureEnabled = hoverOn as () => boolean;
+export function setHoverMeasure(enabled: boolean) {
+  hoverTouched = true;
+  hoverOn.set(enabled);
+  void Storage.setItem(hoverKey, JSON.stringify({ enabled }));
+}
 /** Whether the capture has a trigger the times can count from. */
 export const hasTrigger = (core: Core) => core.viewState()?.triggerSample != null;
 /** What the user chose; the origin in use is `timeOriginOf`, which falls back to the start without a trigger. */

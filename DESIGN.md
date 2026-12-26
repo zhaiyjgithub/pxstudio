@@ -780,6 +780,8 @@ midline), `ext/pxstudio-wave/src/gpu.rs` (shapes), `src/features/waveform/PulseH
   dotted midline. Both are renderer props (`laneTint`, `midline`) that `Waveform` turns on.
 - Hover measure: resting the mouse on a logic lane of a stopped capture measures the pulse under it
   (`Session.pulseAt`, stateless, unlike the measure point) and draws arrows along the lane's middle between its edges.
+- The hover value on analog and DSO lanes reads the one sample under the pointer through the renderer's own
+  `analog_columns` query (one column of one sample), so it needs no bridge call.
 - Kept: decode row titles stay in the trace headers (PXTOOL also wrote them at the top of each row inside the
   waveform, which would show them twice here).
 
@@ -790,6 +792,7 @@ midline), `ext/pxstudio-wave/src/gpu.rs` (shapes), `src/features/waveform/PulseH
 | Change | Motion | Reduced motion |
 |---|---|---|
 | Pulse card appears, follows the pointer, goes | None: placed at once as a hover readout (PXTOOL's too) | Same |
+| Floating measurement switch | `Switch`'s own thumb motion | NSH's reduced-motion variant |
 | Annotation boxes, zoom hint, marks, tint | Redrawn with the waveform's frame; no motion of their own | Same |
 
 | PXTOOL function | PXStudio status | Note |
@@ -802,7 +805,9 @@ midline), `ext/pxstudio-wave/src/gpu.rs` (shapes), `src/features/waveform/PulseH
 | Channel tint behind each trace, dotted midline | done | |
 | Hover pulse measure: arrows and Width/Period/Frequency/Duty box | redesigned | Card style above |
 | Row headings drawn inside the waveform | redesigned | In the trace headers only |
-| Search mark triangle under the matched annotation | not done | The search marker line is drawn instead |
+| Triangle under the annotation selected in the protocol list (`set_mark_index`) | done | `markedAnnotation` in `src/features/decoder/selection.ts`, renderer prop `annMark`; cleared when the list shows another decoder |
+| Hover value on DSO and analog traces (dashed line, point, level, "/out") | done | On the lane under the pointer (PXTOOL's DSO traces share one area); needs the lane's value axis. Not on the math lane |
+| "Enable floating measurement" check box (Measure dock) | done | A Switch at the top of the Measure panel, remembered (`pxstudio.hoverMeasure.v1`); turns off the pulse card, its arrows and the analog hover value |
 
 ## Core gaps (P5, step 8)
 

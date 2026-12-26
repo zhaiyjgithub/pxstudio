@@ -1071,3 +1071,50 @@ fn xy_the_rect_budget_caps_a_noisy_capture() {
     assert!(stats.rects > 1000, "{stats:?}");
     assert!(red_count(&img) > 1000);
 }
+#[test]
+fn hover_measure_reads_the_analog_value_under_the_pointer() {
+    let g = gpu_or_skip!();
+    // The ramp of channel 9: 0..1 over 100 samples, on a 0..5 V axis; sample 50 is 2.5 V at y 50.
+    let layout = json!([{ "kind": "analog", "y": 0, "height": 100, "channel": 9, "color": "#ff0000ff", "axis": { "min": 0, "max": 5 } }]);
+    let mut r = renderer(&g, fake(200.0, 1.0), layout, 0.0);
+    r.set_prop("hoverX", Some(&json!(50)));
+    r.set_prop("hoverY", Some(&json!(30)));
+    let off = render(&g, &mut r, 200, 100, 1.0);
+    r.set_prop("hoverMeasure", Some(&json!(true)));
+    let img = render(&g, &mut r, 200, 100, 1.0);
+    // The square around the point: its outline in fg, its middle in bg.
+    let fg = [0xc0, 0xc0, 0xc0, 255];
+    assert_eq!(img.at(47, 50), fg);
+    assert_eq!(img.at(53, 47), fg);
+    assert_eq!(img.at(49, 49), BG);
+    // The dashed line down the lane.
+    assert!((0..8).any(|y| img.at(50, y)[0] > 100), "dashes");
+    // The value beside it, where the plain frame had none.
+    let text = |im: &Image| (56..120).filter(|&x| (36..60).any(|y| im.at(x, y)[1] > 100 && im.at(x, y)[2] > 100)).count();
+    assert!(text(&img) > 5 && text(&off) == 0);
+    // Not over another lane: the pointer below the lane.
+    r.set_prop("hoverY", Some(&json!(150)));
+    let img = render(&g, &mut r, 200, 100, 1.0);
+    assert_ne!(img.at(47, 50), fg);
+}
+#[test]
+fn the_selected_annotation_gets_a_triangle_under_it() {
+    let g = gpu_or_skip!();
+    let mut src = fake(200.0, 1.0);
+    src.spans = AnnSpans { spans: vec![span(40, 120, 2, false, &["55"])], min_len: 80, max_len: 80, probes: vec![] };
+    let layout = json!([{ "kind": "decode", "y": 0, "height": 30, "decoder": "uart", "row": 0 }]);
+    let mut r = renderer(&g, src, layout, 0.0);
+    let plain = render(&g, &mut r, 200, 40, 1.0);
+    r.set_prop("annMark", Some(&json!({ "decoder": "uart", "start": 40, "end": 120 })));
+    let img = render(&g, &mut r, 200, 40, 1.0);
+    // In the cursor color, at the box's middle on the lane's bottom: 1, 3, 5 pixels wide.
+    assert_eq!(img.at(80, 26), GREEN);
+    assert_eq!(img.at(79, 27), GREEN);
+    assert!((78..=82).all(|x| img.at(x, 28) == GREEN));
+    assert_ne!(img.at(79, 26), GREEN);
+    assert_ne!(plain.at(80, 26), GREEN);
+    // Another decoder's mark: none.
+    r.set_prop("annMark", Some(&json!({ "decoder": "spi", "start": 40, "end": 120 })));
+    let img = render(&g, &mut r, 200, 40, 1.0);
+    assert_ne!(img.at(80, 26), GREEN);
+}

@@ -278,6 +278,22 @@ pub struct PulseMark {
     pub end: Option<f64>,
 }
 
+/// The annotation the protocol list selected (`annMark` prop): a triangle
+/// under its box (PXTOOL `DecoderStack::set_mark_index`).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct AnnMark {
+    pub decoder: String,
+    pub start: u64,
+    pub end: u64,
+}
+
+impl AnnMark {
+    /// From `{ decoder, start, end }`; `null` or bad JSON is none.
+    pub fn from_json(value: Option<&JsonValue>) -> Option<Self> {
+        AnnMark::deserialize(value?).ok()
+    }
+}
+
 #[derive(Deserialize)]
 struct PulseJson {
     y: f32,

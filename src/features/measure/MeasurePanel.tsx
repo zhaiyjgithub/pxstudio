@@ -17,6 +17,7 @@ import {
   Input,
   ScrollArea,
   Select,
+  Switch,
 } from "../../ui";
 import { channelAxis } from "../../waveform/lanes";
 import { addAtCentre, cursorRegion, jumpTo, selectCursor, selectYCursor, yPair } from "./cursors";
@@ -34,7 +35,7 @@ import {
   pulseRows,
   yDeltas,
 } from "./format";
-import { createMeasureState, hasTrigger, setTimeOrigin, timeOriginOf, type TimeOrigin } from "./state";
+import { createMeasureState, hasTrigger, hoverMeasureEnabled, setHoverMeasure, setTimeOrigin, timeOriginOf, type TimeOrigin } from "./state";
 /** A cursor's time as a field: typing a time and pressing Enter moves the cursor; leaving the field puts the time back. */
 function CursorTime(props: { core: Core; cursorKey: number; sample: number; rate: number; origin: number; label: string }) {
   const draft = signal<string | null>(null);
@@ -329,6 +330,16 @@ export function MeasurePanel(props: { core: Core }) {
             )}
           </If>
         </If>
+        <View class="h-7 flex-row items-center gap-2">
+          <Text class="flex-1 text-sm">{t("measure.hover")}</Text>
+          <Switch
+            size="sm"
+            testID="measure:hover"
+            accessibilityLabel={t("measure.hover")}
+            checked={hoverMeasureEnabled()}
+            onCheckedChange={({ checked }) => setHoverMeasure(checked)}
+          />
+        </View>
         <View class="gap-2">
           <View class="h-7 flex-row items-center gap-1">
             <Text class="flex-1 text-sm font-medium">{t("measure.pulse")}</Text>

@@ -19,7 +19,7 @@ import { t } from "../../i18n";
 import { act } from "../../store/act";
 import type { Core } from "../../store/core";
 import { ProtocolExport } from "./ProtocolExport";
-import { annotationKeyword, listedDecoder } from "./selection";
+import { annotationKeyword, listedDecoder, markedAnnotation } from "./selection";
 import { formatSample, formatTime, plain, total } from "./spec";
 const ALL = "all";
 /** The formats `DecoderState.format` takes, with the text each shows as. */
@@ -158,7 +158,11 @@ export function ProtocolPanel(props: { core: Core }) {
   let shown: string | undefined;
   effect(() => {
     const id = decoder()?.instanceId;
-    if (shown !== undefined && id !== shown) untracked(() => annotationKeyword.set(""));
+    if (shown !== undefined && id !== shown)
+      untracked(() => {
+        annotationKeyword.set("");
+        markedAnnotation.set(null);
+      });
     shown = id;
   });
   let table: DataTableRef | undefined;
@@ -197,6 +201,8 @@ export function ProtocolPanel(props: { core: Core }) {
     }));
   };
   const showAnnotation = (a: Annotation) => {
+    const id = decoder()?.instanceId;
+    markedAnnotation.set(id ? { decoder: id, start: a.start, end: a.end } : null);
     const pad = Math.max((a.end - a.start) * 0.25, 4);
     act(core.session()?.showRegion(Math.max(0, a.start - pad), a.end + pad));
   };

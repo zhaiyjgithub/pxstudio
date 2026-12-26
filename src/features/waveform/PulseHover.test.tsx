@@ -40,4 +40,14 @@ test("hovering a logic lane shows the pulse under the pointer", async () => {
   // Its four readings; the hover sets no measure point.
   for (const kind of ["width", "period", "frequency", "duty"]) expect(app.count(`id:pulse-card:${kind}`)).toBe(1);
   expect((await session.measurements()).length).toBe(0);
+  // PXTOOL's "Enable floating measurement" (the Measure panel's switch) off: no card; on again: back.
+  await app.press("role:tab[Measure]");
+  await app.waitFor("id:measure:hover", { timeout: 5000 });
+  await app.press("id:measure:hover");
+  await app.hover("id:waveform");
+  await app.wait(500);
+  expect(app.shows("id:pulse-card")).toBe(false);
+  await app.press("id:measure:hover");
+  await app.hover("id:waveform");
+  await app.waitFor("id:pulse-card", { timeout: 5000 });
 }, 180000);
