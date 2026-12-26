@@ -4860,49 +4860,51 @@ std::string variant_text(GVariant *v)
  * 64-bit integer is decimal text (a double cannot hold 2^64-1). */
 bool option_raw(const sr_option *o, bool input, ExportOptionRaw &r)
 {
-    if (!o->id || !o->def)
-        return false;
-    r.id = rust::String(o->id);
-    r.name = rust::String(o->name ? o->name : o->id);
-    r.description = rust::String(o->desc ? o->desc : "");
-    r.kind = 3;
-    r.bool_default = false;
-    r.number_default = 0;
-    const char t = *g_variant_get_type_string(o->def);
-    if (input && o->values && t != 'b') {
-        r.kind = 1;
-        r.text_default = rust::String(variant_text(o->def));
-        for (const GSList *v = o->values; v; v = v->next)
-            r.choice_ids.push_back(rust::String(variant_text(static_cast<GVariant *>(v->data))));
-        return true;
-    }
-    if (t == 'b') {
-        r.kind = 0;
-        r.bool_default = g_variant_get_boolean(o->def) != FALSE;
-    } else if (t == 's') {
-        r.text_default = rust::String(g_variant_get_string(o->def, nullptr));
-        if (o->values) {
+    { // same indentation as the loop body this was lifted from
+        if (!o->id || !o->def)
+            return false;
+        r.id = rust::String(o->id);
+        r.name = rust::String(o->name ? o->name : o->id);
+        r.description = rust::String(o->desc ? o->desc : "");
+        r.kind = 3;
+        r.bool_default = false;
+        r.number_default = 0;
+        const char t = *g_variant_get_type_string(o->def);
+        if (input && o->values && t != 'b') {
             r.kind = 1;
+            r.text_default = rust::String(variant_text(o->def));
             for (const GSList *v = o->values; v; v = v->next)
-                r.choice_ids.push_back(rust::String(
-                    g_variant_get_string(static_cast<GVariant *>(v->data), nullptr)));
+                r.choice_ids.push_back(rust::String(variant_text(static_cast<GVariant *>(v->data))));
+            return true;
         }
-    } else if (t == 'd') {
-        r.kind = 2;
-        r.number_default = g_variant_get_double(o->def);
-    } else if (input && (t == 'x' || t == 't')) {
-        r.text_default = rust::String(variant_text(o->def));
-    } else {
-        r.kind = 2;
-        switch (t) {
-        case 'y': r.number_default = g_variant_get_byte(o->def); break;
-        case 'n': r.number_default = g_variant_get_int16(o->def); break;
-        case 'q': r.number_default = g_variant_get_uint16(o->def); break;
-        case 'i': r.number_default = g_variant_get_int32(o->def); break;
-        case 'u': r.number_default = g_variant_get_uint32(o->def); break;
-        case 'x': r.number_default = static_cast<double>(g_variant_get_int64(o->def)); break;
-        case 't': r.number_default = static_cast<double>(g_variant_get_uint64(o->def)); break;
-        default: return false;
+        if (t == 'b') {
+            r.kind = 0;
+            r.bool_default = g_variant_get_boolean(o->def) != FALSE;
+        } else if (t == 's') {
+            r.text_default = rust::String(g_variant_get_string(o->def, nullptr));
+            if (o->values) {
+                r.kind = 1;
+                for (const GSList *v = o->values; v; v = v->next)
+                    r.choice_ids.push_back(rust::String(
+                        g_variant_get_string(static_cast<GVariant *>(v->data), nullptr)));
+            }
+        } else if (t == 'd') {
+            r.kind = 2;
+            r.number_default = g_variant_get_double(o->def);
+        } else if (input && (t == 'x' || t == 't')) {
+            r.text_default = rust::String(variant_text(o->def));
+        } else {
+            r.kind = 2;
+            switch (t) {
+            case 'y': r.number_default = g_variant_get_byte(o->def); break;
+            case 'n': r.number_default = g_variant_get_int16(o->def); break;
+            case 'q': r.number_default = g_variant_get_uint16(o->def); break;
+            case 'i': r.number_default = g_variant_get_int32(o->def); break;
+            case 'u': r.number_default = g_variant_get_uint32(o->def); break;
+            case 'x': r.number_default = static_cast<double>(g_variant_get_int64(o->def)); break;
+            case 't': r.number_default = static_cast<double>(g_variant_get_uint64(o->def)); break;
+            default: return false;
+            }
         }
     }
     return true;
@@ -4917,8 +4919,9 @@ rust::Vec<ExportOptionRaw> format_options(const std::string &id)
     const sr_option **options = module ? sr_output_options_get(module) : nullptr;
     for (int i = 0; options && options[i]; i++) {
         ExportOptionRaw r;
-        if (option_raw(options[i], false, r))
-            out.push_back(std::move(r));
+        if (!option_raw(options[i], false, r))
+            continue;
+        out.push_back(std::move(r));
     }
     if (options)
         sr_output_options_free(options);
