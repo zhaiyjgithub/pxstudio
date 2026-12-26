@@ -108,7 +108,7 @@ export function CaptureControls(props: { core: Core }) {
             <Select
               accessibilityLabel={t("capture.sampleRate")}
               testID="capture:rate"
-              class="w-24"
+              class="w-fit min-w-24"
               items={rateItems(core.sampleConfig())}
               value={core.sampleConfig() ? String(core.sampleConfig()?.sampleRate) : null}
               disabled={locked()}
