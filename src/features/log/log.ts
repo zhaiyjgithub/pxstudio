@@ -1,17 +1,17 @@
-// The log controller: the core's messages kept as a list the Log panel shows.
-// `Core.messages()` is the core's last 100 messages with no time and no way to
-// clear them, so this keeps its own buffer: each message is stamped when it
-// arrives and Clear empties the buffer, not the core. One controller per core
-// (`logOf`), made when the shell mounts so the buffer outlives the panel
-// (the panel is mounted only while it is shown).
-import { effect, linkedSignal, signal, Storage, type Accessor } from "nsh";
-import { App, type LogOptions, type LogSettings, type Message } from "pxstudio-core";
+// The log controller: the core's log records (the same the log file gets) as a
+// list the Log panel shows. `Core.logLines()` is the core's newest 2000
+// records, batched by the pump; Clear hides what is there now (the file and the
+// core's memory are untouched). One controller per core (`logOf`), made when
+// the shell mounts so the cleared mark outlives the panel (the panel is
+// mounted only while it is shown).
+import { computed, signal, Storage, type Accessor } from "nsh";
+import { App, type LogLine, type LogOptions, type LogSettings } from "pxstudio-core";
 import { act, messageOf } from "../../store/act";
 import type { Core } from "../../store/core";
 import { toast } from "../../ui";
-export type LogLevel = Message["level"];
+export type LogLevel = "error" | "warning" | "info" | "debug" | "detail";
 /** From the most serious down: the level filter shows entries at or above its level. */
-export const levels: LogLevel[] = ["error", "warning", "info"];
+export const levels: LogLevel[] = ["error", "warning", "info", "debug", "detail"];
 export const storageKey = "pxstudio.log.v1";
 /** The core's log file settings (what it records, whether it writes the file): a separate key, applied again at startup. */
 export const fileStorageKey = "pxstudio.log.file.v1";
@@ -19,14 +19,25 @@ export const fileStorageKey = "pxstudio.log.file.v1";
 export const fileLevels = [0, 1, 2, 3, 4, 5] as const;
 /** Info, saved to the file (every start has its own file, so there is no "append"). */
 export const defaultFileSettings: LogSettings = { level: 3, saveToFile: true };
-/** Entries kept; the oldest go first. */
-export const capacity = 1000;
+/** Entries kept (what the core keeps in `logLines`); the oldest go first. */
+export const capacity = 2000;
 export interface LogEntry {
+  /** The core's `seq`: increasing, never reused. */
   id: number;
-  /** When it arrived: `HH:MM:SS`. */
+  /** When it was logged, local time: `HH:MM:SS.mmm`. */
   time: string;
   level: LogLevel;
+  /** `core`, `sr`, `decoder`, `ui`, `mcp` or `app`. */
+  source: string;
+  /** The part of a core message before its first colon; empty when none. */
+  module: string;
+  /** `source/module`, or `source` without a module. */
+  origin: string;
+  msg: string;
+  /** The message followed by its fields as `key=value`: what a row shows. */
   text: string;
+  /** What the search looks at. */
+  haystack: string[];
 }
 export interface Log {
   /** Everything kept (unfiltered). */
@@ -69,18 +80,35 @@ function hasWord(text: string, q: string): boolean {
   }
   return false;
 }
-const pad = (n: number) => String(n).padStart(2, "0");
-export const timeOf = (d: Date) => `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-const isLevel = (v: unknown): v is LogLevel => v === "error" || v === "warning" || v === "info";
-/** The saved level; anything else is the default (all). */
+const pad = (n: number, width = 2) => String(n).padStart(width, "0");
+export const timeOf = (d: Date) =>
+  `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)}`;
+const isLevel = (v: unknown): v is LogLevel => levels.includes(v as LogLevel);
+/** The saved level; anything else is the default (everything the core logged). */
 export function parseLevel(text: string | null): LogLevel {
-  if (!text) return "info";
+  if (!text) return "detail";
   try {
     const v = (JSON.parse(text) as { level?: unknown } | null)?.level;
-    return isLevel(v) ? v : "info";
+    return isLevel(v) ? v : "detail";
   } catch {
-    return "info";
+    return "detail";
   }
+}
+/** A core record as a row; the field values are text already. */
+export function entryOf(line: LogLine): LogEntry {
+  const fields = line.fields.map((f) => `${f.key}=${f.value}`);
+  const origin = line.module === "" ? line.source : `${line.source}/${line.module}`;
+  return {
+    id: line.id,
+    time: timeOf(new Date(line.tsMs)),
+    level: isLevel(line.level) ? line.level : "info",
+    source: line.source,
+    module: line.module,
+    origin,
+    msg: line.msg,
+    text: [line.msg, ...fields].join(" "),
+    haystack: [line.msg, line.source, line.module, origin, ...line.fields.map((f) => f.value), ...fields],
+  };
 }
 /** The saved file settings; anything else is none (the defaults). The `append` the first version saved is ignored. */
 export function parseFileSettings(text: string | null): LogSettings | null {
@@ -98,26 +126,18 @@ export function parseFileSettings(text: string | null): LogSettings | null {
 }
 
 const rank = (l: LogLevel) => levels.indexOf(l);
-export function createLog(core: Core, now: () => Date = () => new Date()): Log {
-  // The buffer follows the core's messages; Clear sets it empty until the next message.
-  let kept: LogEntry[] = [];
-  const level = signal<LogLevel>("info");
+export function createLog(core: Core): Log {
+  const level = signal<LogLevel>("detail");
   const query = signal("");
   const exact = signal(false);
   const current = signal(-1);
-  // Ids are the core's, increasing; a cleared entry is not brought back.
-  let seen = 0;
-  const entries = linkedSignal(() => {
-    const fresh = core.messages().filter((m) => m.id > seen);
-    if (fresh.length === 0) return kept;
-    seen = fresh[fresh.length - 1].id;
-    const time = timeOf(now());
-    const added = fresh.map((m): LogEntry => ({ id: m.id, time, level: m.level, text: m.text }));
-    kept = [...kept, ...added].slice(-capacity);
-    return kept;
+  // Clear hides the records up to this `seq`; later ones show.
+  const clearedTo = signal(0);
+  const entries = computed(() => {
+    const lines = core.logLines();
+    const from = clearedTo();
+    return (from === 0 ? lines : lines.filter((l) => l.id > from)).map(entryOf);
   });
-  // Read at once, so messages are stamped as they arrive, not when the panel first shows.
-  effect(() => void entries());
   // Storage is read asynchronously: the default shows until it answers.
   let touched = false;
   void Storage.getItem(storageKey).then((text) => {
@@ -156,7 +176,7 @@ export function createLog(core: Core, now: () => Date = () => new Date()): Log {
     const raw = query().trim();
     const q = exact() ? raw : raw.toLowerCase();
     const hit = (text: string) => (exact() ? hasWord(text, q) : text.toLowerCase().includes(q));
-    return entries().filter((e) => rank(e.level) <= max && (q === "" || hit(e.text)));
+    return entries().filter((e) => rank(e.level) <= max && (q === "" || e.haystack.some(hit)));
   };
   const step = (by: number) => {
     const n = shown().length;
@@ -196,8 +216,8 @@ export function createLog(core: Core, now: () => Date = () => new Date()): Log {
     prev: () => step(-1),
     clear: () => {
       current.set(-1);
-      kept = [];
-      entries.set(kept);
+      const lines = core.logLines();
+      if (lines.length > 0) clearedTo.set(lines[lines.length - 1].id);
     },
   };
 }

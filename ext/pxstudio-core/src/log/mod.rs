@@ -219,3 +219,40 @@ pub fn flush() {
 pub fn recent() -> Vec<LogRecord> {
     logger().ring.snapshot()
 }
+/// The newest record's `seq` (0 when none); one atomic load, so a poll
+/// that finds nothing new costs nothing.
+pub fn last_seq() -> u64 {
+    logger().ring.last_seq()
+}
+/// The records with a `seq` above `after`, oldest first, with their `seq`
+/// (at most [`ring::CAPACITY`]). `since(0)` is everything kept.
+pub fn since(after: u64) -> Vec<(u64, LogRecord)> {
+    logger().ring.since(after)
+}
+/// A message for the user (the core's `Message` events). Unlike [`event`] it
+/// ignores the xlog level, so it never vanishes when the level is `None`.
+/// Source `app`, module `message`.
+pub fn notice(level: Level, text: &str) {
+    logger().record(LogRecord::new(level, "app", Some("message"), text));
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn notice_ignores_the_level_and_since_sees_it() {
+        let before = last_seq();
+        let saved = options();
+        set_options(0, false);
+        event(Level::Error, "app", None, "dropped by the level", Vec::new());
+        assert_eq!(last_seq(), before);
+        notice(Level::Warning, "a message for the user");
+        set_options(saved.level, saved.save_to_file);
+        let new = since(before);
+        assert_eq!(new.len(), 1);
+        let (seq, record) = &new[0];
+        assert_eq!(*seq, before + 1);
+        assert_eq!((record.source.as_str(), record.module.as_deref()), ("app", Some("message")));
+        assert_eq!(record.level, Level::Warning);
+        assert!(since(last_seq()).is_empty());
+    }
+}

@@ -87,9 +87,9 @@ when its screen is built.
 | A table whose shortcut cell is edited by double click, with a modal warning on a duplicate | A list of commands, each with a keystroke field (Enter applies) and the refusal shown under the field | No modal for a typo; the refusal says why (not a keystroke, kept by the system, used by another command). |
 | Qt style themes (atom, ayu, cards …) | Appearance: System, Light, Dark | The app is themed by the NSH tokens; View > Appearance stays and writes the same key. |
 | Shortcuts are F-keys by default (F1 start, F8 zoom in …) | The app's `mod+…` shortcuts stay the defaults; every command can be rebound | PXTOOL's defaults are not adopted: they collide with the platform's (F11, macOS function keys). Reset restores the app's own. |
-| A plain-text log with a Level combo (Error, Warning, Info, Debug, Verbose) | A table (time, level, message) with a level Select ("All messages", "Warnings and errors", "Errors only") | Rows can be filtered, selected and copied; the levels are the ones the core reports. |
+| A plain-text log with a Level combo (Error, Warning, Info, Debug, Verbose) | A table (time, level, source, message) with a level Select ("All records", "Debug and above", "Info and above", "Warnings and errors", "Errors only") | Rows can be filtered, selected and copied; the levels are the log file's five. See "Log panel shows the log file; channel names". |
 | Search with Exact, Previous, Next and a match counter | Filter as you type | A narrowed list shows every match at once; stepping through matches in a long text is not needed. |
-| Time as a log-file prefix | Arrival time of each message (`HH:MM:SS`) | The core's messages carry no time; the panel stamps them as they arrive. |
+| Time as a log-file prefix | The record's own time (`HH:MM:SS.mmm`, local) | The core's records carry their time; the panel no longer stamps arrival. |
 | Group boxes "Web Console" and "Connect AI Tool" | A status row, an Enable switch with Restart and Web Console buttons, then one row per tool with its command and a Copy button | One column in the sidebar's width; each control says why it is off (an Alert explains it once). |
 | The server starts on its own | An Enable switch, off | The server is local network access; the user decides. Needs core to do anything. |
 | The server is named `pxtool` in the commands | `pxstudio` | The product name. |
@@ -1016,9 +1016,9 @@ The bottom Log panel (`src/features/log/`). PXTOOL reference: `pv/dock/logdock.c
 
 | PXTOOL UI | Redesign | Reason |
 | --- | --- | --- |
-| A plain-text log with a Level combo (Error, Warning, Info, Debug, Verbose) | A table (time, level, message) with a level Select ("All messages", "Warnings and errors", "Errors only") | Rows can be filtered, selected and copied; the levels are the ones the core reports. |
+| A plain-text log with a Level combo (Error, Warning, Info, Debug, Verbose) | A table (time, level, source, message) with a level Select ("All records", "Debug and above", "Info and above", "Warnings and errors", "Errors only") | Rows can be filtered, selected and copied; the levels are the log file's five. See "Log panel shows the log file; channel names". |
 | Search with Exact, Previous, Next and a match counter | Filter as you type | A narrowed list shows every match at once; stepping through matches in a long text is not needed. |
-| Time as a log-file prefix | Arrival time of each message (`HH:MM:SS`) | The core's messages carry no time; the panel stamps them as they arrive. |
+| Time as a log-file prefix | The record's own time (`HH:MM:SS.mmm`, local) | The core's records carry their time; the panel no longer stamps arrival. |
 
 ### Parity
 
@@ -3060,3 +3060,31 @@ Not tested in CI: the bridge's validation of stages and serial fields (`apply_lo
 The number and bool Device options lost their demo stand-ins too: the controls are tested on a fixture
 (`src/features/capture/Options.test.tsx`), the Rust test covers the demo's real choice (`max_height`), and the
 number/bool set path in the bridge is on the hardware checklist (G3).
+
+## Log panel shows the log file; channel names
+
+Redesign note: PXTOOL's log dock showed only the messages meant for the user, so a device that opened (or failed to) left
+the panel empty while the log file had the whole story. The panel now shows the file's records. Decisions D1 to D8
+(D9 onward are the channel names):
+
+- **D1 Source of rows.** The core's structured logger (`ext/pxstudio-core/src/log/`), the same records the file gets.
+  The panel no longer reads `core.messages()`.
+- **D2 Startup records are shown.** The pump's first read takes the whole in-memory ring (this start's records, with
+  the `app/start` header): the file has them, and the device opened at startup is what the user wants to see.
+- **D3 Batching.** Ring records get a monotonic `seq`. The pump polls `log::since(seq)` every 200 ms (one atomic compare
+  when idle) and writes one `global::<Vec<LogLine>>` signal per batch (newest 2000 lines), so a burst or a Detail flood
+  costs one update per 200 ms. The log call stays lock-only (it runs inside core callbacks); no waker or channel.
+- **D4 Bounded.** The ring keeps 5000, the signal and `log.ts` `capacity` 2000. Clear in the panel hides the lines up
+  to the current `seq` in the UI only (file and ring untouched; the file has its own "Clear file").
+- **D5 Messages still appear.** `pump::log_message` also records through `log::notice(level, text)` (source `app`,
+  module `message`), which ignores the xlog level so a user-facing message never vanishes when the file level is None.
+  `App.messages()` stays exported; `log.ts` stops reading it.
+- **D6 Levels.** Error, warning, info, debug, detail. The default filter is `detail` (everything the core logged; the
+  core's level already limits it). A saved `info`, `warning` or `error` in `pxstudio.log.v1` is still honored.
+- **D7 No source/module dropdown.** The search matches msg, source, module, `source/module` and field values (`ui/ops`
+  and `dslogic` work), also in Exact mode. Columns: Time, Level, Source (`source/module`), Message (msg followed by
+  `key=value` for the extra fields, e.g. `set_device_option ok=true option=stream value=true`). No new motion.
+- **D8 Tests.** Test-runner log files stay in `$TMPDIR/pxstudio-test-logs`, cargo tests in `target/test-logs`. The MCP
+  log tools keep using `recent()` and the file query; `seq` is internal to the ring (`last_seq()`, `since()`).
+  `Log.test.tsx` uses synthetic lines; `LogReal.test.tsx` is its own file (one core per test process) and reads the
+  real core's records.

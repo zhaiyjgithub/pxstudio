@@ -819,7 +819,14 @@ pub async fn set_device_option(id: String, value: DeviceOptionValue) -> Result<(
         return Err(PxError::invalid("a device option value has exactly one of boolValue, numberValue and choiceValue"));
     }
     let given = set.iter().position(|s| *s).unwrap_or(0) as i32;
-    let option = id.clone(); let value_log = format!("{value:?}");
+    let option = id.clone();
+    // The one value that is set, as the log shows it: `true`, `1.5` or `2X`.
+    let value_log = match (value.bool_value, value.number_value, &value.choice_value) {
+        (Some(b), _, _) => serde_json::json!(b),
+        (_, Some(n), _) => serde_json::json!(n),
+        (_, _, Some(c)) => serde_json::json!(c),
+        _ => serde_json::Value::Null,
+    };
     let r = core::try_call(move || {
         cxx(ffi::set_device_option(
             &id,

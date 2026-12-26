@@ -1849,6 +1849,60 @@ pub struct Message {
     pub text: String,
 }
 
+/// One field of a log line, as text.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct LogField {
+    pub key: String,
+    /// The value as JSON text without quotes around a string.
+    pub value: String,
+}
+
+/// A record of the core's log, the same the log file gets.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct LogLine {
+    /// Increasing per record; never reused while the app runs.
+    pub id: f64,
+    /// Milliseconds since the Unix epoch.
+    pub ts_ms: f64,
+    /// `error`, `warning`, `info`, `debug` or `detail`.
+    pub level: String,
+    /// `core`, `sr`, `decoder`, `ui`, `mcp` or `app`.
+    pub source: String,
+    /// The part of a core message before its first colon; empty when none.
+    pub module: String,
+    /// The session the record belongs to; -1 when none.
+    pub session: i32,
+    pub msg: String,
+    /// The extra fields, in the order they were logged.
+    pub fields: Vec<LogField>,
+}
+
+impl LogLine {
+    pub fn from_record(id: u64, r: crate::log::LogRecord) -> Self {
+        use serde_json::Value;
+        Self {
+            id: id as f64,
+            ts_ms: r.ts_ms as f64,
+            level: r.level.as_str().to_string(),
+            source: r.source,
+            module: r.module.unwrap_or_default(),
+            session: r.session.and_then(|s| i32::try_from(s).ok()).unwrap_or(-1),
+            msg: r.msg,
+            fields: r
+                .fields
+                .into_iter()
+                .map(|(key, value)| LogField {
+                    key,
+                    value: match value {
+                        Value::String(s) => s,
+                        other => other.to_string(),
+                    },
+                })
+                .collect(),
+        }
+    }
+}
+
 /// A file type the open dialog offers.
 #[derive(Debug, Clone, Default, PartialEq, JsObject)]
 pub struct PathFilter {

@@ -147,6 +147,12 @@ impl App {
         global::<Vec<Message>>()
     }
 
+    /// The core's log: the records the log file gets, oldest first (the
+    /// newest 2000, in batches about every 200 ms); each has a higher `id`.
+    pub fn log_lines(_cx: &mut ModuleCx) -> Signal<Vec<LogLine>> {
+        pump::ensure();
+        global::<Vec<LogLine>>()
+    }
     /// The active session, once the core has started.
     pub async fn session() -> Result<Session, JsError> {
         settle(DEVICE_CHANGE).await?;

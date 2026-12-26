@@ -17,6 +17,7 @@ import {
   type DeviceOption,
   type DsoMeasurement,
   type GlitchFilterState,
+  type LogLine,
   type Message,
   type SampleConfig,
   type Session,
@@ -47,6 +48,8 @@ export interface Core {
   devices: Accessor<DeviceInfo[]>;
   device: Accessor<CurrentDevice | null | undefined>;
   messages: Accessor<Message[]>;
+  /** The core's log: the records the log file gets, oldest first (the newest 2000). */
+  logLines: Accessor<LogLine[]>;
   capture: Accessor<CaptureStatus | undefined>;
   sampleConfig: Accessor<SampleConfig | undefined>;
   traces: Accessor<TraceInfo[]>;
@@ -75,6 +78,7 @@ export function createCore(): Core {
   const devices = resource(() => App.devices());
   const device = resource(() => App.device());
   const messages = resource(() => App.messages());
+  const logLines = resource(() => App.logLines());
   const session = resource(() => App.session());
   const sessions = resource(() => App.sessions());
   const live = <T,>(read: (s: Session) => Promise<Accessor<T>>) =>
@@ -120,6 +124,7 @@ export function createCore(): Core {
     devices: () => devices()?.() ?? [],
     device: () => device()?.(),
     messages: () => messages()?.() ?? [],
+    logLines: () => logLines()?.() ?? [],
     capture: () => capture()?.(),
     sampleConfig: () => sampleConfig()?.(),
     traces: () => traces()?.() ?? [],

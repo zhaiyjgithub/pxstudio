@@ -23,6 +23,10 @@ use crate::{
 
 /// How long a batch with high-frequency events stays open (~60 Hz).
 const FRAME: Duration = Duration::from_millis(16);
+/// How often the pump looks for new log records.
+const LOG_POLL: Duration = Duration::from_millis(200);
+/// Lines kept in `App.logLines()`.
+const LOG_LINES: usize = 2000;
 /// Messages kept in `App.messages()`.
 const MESSAGE_LOG: usize = 100;
 
@@ -189,7 +193,30 @@ pub fn ensure() {
     // Under no owner: the task lives as long as the surface.
     Owner::detached().run(|| {
         spawn(run());
+        spawn(run_log());
     });
+}
+/// Copies the core's log records into `App.logLines()`: the first pass takes
+/// the whole in-memory ring (this start's records), then one batch every
+/// [`LOG_POLL`] when something was logged (one atomic load when not).
+async fn run_log() {
+    let mut seen = 0;
+    loop {
+        if crate::log::last_seq() != seen {
+            let batch = crate::log::since(seen);
+            if let Some((last, _)) = batch.last() {
+                seen = *last;
+            }
+            global::<Vec<LogLine>>().update(|lines| fold_log(lines, batch));
+        }
+        timer(LOG_POLL).await;
+    }
+}
+/// Appends `batch` to `lines`, keeping the newest [`LOG_LINES`].
+fn fold_log(lines: &mut Vec<LogLine>, batch: Vec<(u64, crate::log::LogRecord)>) {
+    lines.extend(batch.into_iter().map(|(id, record)| LogLine::from_record(id, record)));
+    let extra = lines.len().saturating_sub(LOG_LINES);
+    lines.drain(..extra);
 }
 
 async fn run() {
@@ -230,6 +257,8 @@ fn take(event: &CoreEvent, dirty: &mut Dirty) {
 }
 
 fn log_message(level: MessageLevel, text: String) {
+    // The log file gets it too (and the Log panel shows it from there).
+    notice(level, &text);
     let next = global::<NextMessageId>();
     let id = next.with_untracked(|n| n.0) + 1;
     next.update(|n| n.0 = id);
@@ -240,6 +269,17 @@ fn log_message(level: MessageLevel, text: String) {
     });
 }
 
+/// Records a message in the log, as `app`/`message`.
+fn notice(level: MessageLevel, text: &str) {
+    crate::log::notice(
+        match level {
+            MessageLevel::Error => crate::log::Level::Error,
+            MessageLevel::Warning => crate::log::Level::Warning,
+            MessageLevel::Info => crate::log::Level::Info,
+        },
+        text,
+    );
+}
 /// The state a [`Dirty`] set asks for, read in one core call.
 #[derive(Clone, Default)]
 struct Snapshot {
@@ -422,6 +462,30 @@ mod tests {
         d.add(&event(EventKind::TriggerChanged, 0));
         d.add(&event(EventKind::ViewChanged, 0));
         assert!(!d.sessions);
+    }
+    #[test]
+    fn log_batches_append_and_stay_bounded() {
+        use crate::log::{Level, LogRecord};
+        let record = |i: usize| LogRecord::new(Level::Info, "ui", Some("ops"), format!("m{i}"));
+        let mut lines = Vec::new();
+        fold_log(&mut lines, (1..=3).map(|i| (i as u64, record(i))).collect());
+        fold_log(&mut lines, vec![(4, record(4).with_fields(vec![("ok".into(), serde_json::json!(true))]))]);
+        assert_eq!(lines.len(), 4);
+        assert_eq!(lines[3].id, 4.0);
+        assert_eq!((lines[3].source.as_str(), lines[3].module.as_str(), lines[3].session), ("ui", "ops", -1));
+        assert_eq!((lines[3].fields[0].key.as_str(), lines[3].fields[0].value.as_str()), ("ok", "true"));
+        let burst = (5..5 + LOG_LINES + 10).map(|i| (i as u64, record(i))).collect();
+        fold_log(&mut lines, burst);
+        assert_eq!(lines.len(), LOG_LINES);
+        assert_eq!(lines[LOG_LINES - 1].id, (4 + LOG_LINES + 10) as f64);
+        assert_eq!(lines[0].id, 15.0);
+    }
+    #[test]
+    fn messages_reach_the_log_as_notices() {
+        let before = crate::log::last_seq();
+        notice(MessageLevel::Warning, "pump test notice");
+        let new = crate::log::since(before);
+        assert!(new.iter().any(|(_, r)| r.msg == "pump test notice" && r.level == crate::log::Level::Warning && r.module.as_deref() == Some("message")));
     }
     #[test]
     fn messages_are_not_state() {

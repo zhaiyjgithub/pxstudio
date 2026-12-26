@@ -5,26 +5,36 @@ import { Button, Checkbox, DataTable, type DataTableColumn, IconButton, Input, L
 import type { Core } from "../../store/core";
 import { t } from "../../i18n";
 import { LogFileOptions } from "./LogFileOptions";
-import { type LogLevel, logOf } from "./log";
+import { type LogLevel, levels, logOf } from "./log";
 interface Row {
   time: string;
   level: string;
+  source: string;
   text: string;
 }
 const columns = (): DataTableColumn[] => [
-  { key: "time", title: t("log.time"), width: 90 },
-  { key: "level", title: t("log.level"), width: 90 },
+  { key: "time", title: t("log.time"), width: 110 },
+  { key: "level", title: t("log.level"), width: 80 },
+  { key: "source", title: t("log.source"), width: 130 },
   { key: "text", title: t("log.message"), width: 480, grow: 1 },
 ];
-const titles = (): Record<LogLevel, string> => ({ error: t("log.error"), warning: t("log.warning"), info: t("log.info") });
+const titles = (): Record<LogLevel, string> => ({
+  error: t("log.error"),
+  warning: t("log.warning"),
+  info: t("log.info"),
+  debug: t("log.debug"),
+  detail: t("log.detail"),
+});
 const items = () => [
-  { value: "info", title: t("log.all") },
+  { value: "detail", title: t("log.all") },
+  { value: "debug", title: t("log.debugUp") },
+  { value: "info", title: t("log.infoUp") },
   { value: "warning", title: t("log.warnings") },
   { value: "error", title: t("log.errors") },
 ];
 export function LogPanel(props: { core: Core }) {
   const log = logOf(props.core);
-  const rows = (): Row[] => log.shown().map((e) => ({ time: e.time, level: titles()[e.level], text: e.text }));
+  const rows = (): Row[] => log.shown().map((e) => ({ time: e.time, level: titles()[e.level], source: e.origin, text: e.text }));
   // Only a search has matches; without one every row is shown and none is "a match".
   const matches = () => (log.query().trim() === "" ? 0 : log.shown().length);
   const position = () => (matches() === 0 ? "" : t("log.position", { current: log.current() + 1, total: matches() }));
@@ -38,7 +48,8 @@ export function LogPanel(props: { core: Core }) {
           items={items()}
           value={log.level()}
           onValueChange={({ value }) => {
-            if (value === "error" || value === "warning" || value === "info") log.setLevel(value);
+            const next = levels.find((l) => l === value);
+            if (next) log.setLevel(next);
           }}
         />
         <Input

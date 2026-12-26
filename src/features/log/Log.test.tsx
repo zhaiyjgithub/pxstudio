@@ -1,5 +1,6 @@
 // The Log panel: lists what arrives, narrows by level and search, clears, and
-// keeps its level. The messages are the fixture's (see testing/Fixture.tsx).
+// keeps its level. The log lines are the fixture's (see testing/Fixture.tsx); the
+// real core's are in LogReal.test.tsx.
 import { expect, open, test } from "nsh/test";
 import { App as CoreApp } from "pxstudio-core";
 import { fileStorageKey, parseFileSettings, parseLevel } from "./log";
@@ -122,10 +123,11 @@ test("a saved level is read back", async () => {
   expect(app.texts()).not.toContain("Capture started");
 }, 180000);
 test("a bad saved level falls back to all", () => {
-  expect(parseLevel(null)).toBe("info");
-  expect(parseLevel("not json")).toBe("info");
-  expect(parseLevel(JSON.stringify({ level: "verbose" }))).toBe("info");
+  expect(parseLevel(null)).toBe("detail");
+  expect(parseLevel("not json")).toBe("detail");
+  expect(parseLevel(JSON.stringify({ level: "verbose" }))).toBe("detail");
   expect(parseLevel(JSON.stringify({ level: "warning" }))).toBe("warning");
+  expect(parseLevel(JSON.stringify({ level: "debug" }))).toBe("debug");
 });
 
 // ---- the log file options ----
