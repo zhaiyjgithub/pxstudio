@@ -503,7 +503,7 @@ PXTOOL reference: `pv/dialogs/decoderoptionsdlg.*` (the options dialog) and `pv/
 PXTOOL reference: `pv/toolbars/filebar.cpp`, `mainwindow.cpp` (`on_load_file`, `on_save`, `on_export`, `confirm_to_store_data`), `storesession.cpp`, `dialogs/storeprogress.cpp`.
 
 - `FilesHost` (`src/features/files/FilesHost.tsx`) is mounted once in the shell root, after the Toaster: it draws the Open, Save and Export dialogs, the "Save captured data?" alert and the progress card.
-- File menu: Open… (`mod+o`), Open Recent, Save Data… (`mod+s`), Export Data… (`mod+e`). The toolbar's File group (open, save, export) has priority 0, so it is the first to collapse into More.
+- File menu: Open… (`mod+o`), Open Recent, Import (Import Other Formats… and one item per format), Save Data… (`mod+s`), Export Data… (`mod+e`). The toolbar's File group (open, save, export) has priority 0, so it is the first to collapse into More.
 - Save and export use the native save dialog (`pickSavePath`) or a typed path. Open has a path field and the recent files only: NSH 0.10's `Picker.pickFiles` returns bytes, not a path, and the core opens by path.
 
 ### What NSH 0.10 gives
@@ -521,6 +521,78 @@ PXTOOL reference: `pv/toolbars/filebar.cpp`, `mainwindow.cpp` (`on_load_file`, `
 - `nsh.json` has no `capabilities` key, so every API is open. If the orchestrator adds `capabilities`, the
   files feature needs `fs` (read and write on the user's folders) and nothing else (`pickSavePath` needs
   `picker` according to its doc comment; add `"picker": true`). No change to `nsh.json` is made here.
+
+### Import other formats
+PXTOOL reference: `pv/mainwindow.cpp` (`on_import_format_triggered`, `on_import_file`), `pv/toolbars/filebar.cpp`, `pv/data/inputimporter.cpp`, `pv/dialogs/inputoutputoptioneditor.cpp`.
+
+#### What was built
+
+- `src/features/import/formats.ts`: the 13 format ids in the core's order (`binary`, `chronovu-la8`, `csv`,
+  `isf`, `logicport`, `null`, `protocoldata`, `raw_analog`, `saleae`, `stf`, `trace32_ad`, `vcd`, `wav`),
+  their names (`import.format.<id>`), the picker filters, `resolveImportFormat` (PXTOOL's order: the id, then
+  the file's extension) and the failure texts (`import:<reason>` from the core to `import.reason.<reason>`).
+- `src/features/import/import.ts`: `importOf(core, files)`. `begin(formatId?)` opens the native open dialog
+  (`pickOpenPath`) in the Open folder with the format's filters (Import Other Formats: all supported files, then
+  one filter per format), resolves the format, calls `App.importPlan` (DSView CSV detection), then shows the
+  options step when the format has options, or imports at once. `submit()` calls `App.importFile`; a success
+  toasts `Imported <name>` and the core has made and activated the new tab (named after the file's base name).
+  A failure keeps the dialog up with the translated reason; no tab is made.
+- `src/features/import/ImportDialog.tsx`, mounted by `src/features/files/FilesHost.tsx`. It reuses the Export
+  dialog's `OptionField` (now exported from `ExportOptionsFields.tsx`, with `values`/`onChange` props instead
+  of the files controller).
+- `Files` gained `openDir()` and `rememberOpenDir(path)`: Open and Import share one folder, as
+  `userHistory.openDir` does in PXTOOL.
+- Commands `file.import` (Import Other Formats…) and `file.import.<id>` (13), enabled with `files.canOpen`;
+  File > Import submenu after Open Recent. The per-format commands, like the recent-file slots, cannot be given
+  keys in Settings (`isBindable`).
+
+#### Parity table
+
+| PXTOOL function | State | Note |
+| --- | --- | --- |
+| File > Import > Import DSL Data | done | Open… (existing); not repeated in the Import submenu |
+| Import Other Formats… (one dialog, format by filter or extension) | redesigned | One native picker with "All supported files" first and a filter per format; the format comes from the file's extension (`resolveImportFormat`). NSH's `pickOpenPath` does not report the chosen filter, so the filter step of `resolveImportFormatSelection` is not used; the per-format items cover it |
+| 13 per-format menu items ("Import <desc>…") | done | File > Import, names translated |
+| Native file dialog filtered by the module's extensions, any file when it has none | done | `formatFilters`; binary and null pick any file |
+| "Unsupported import format." when no format matches | done | Toast `import.unsupported`, before the core reads anything |
+| Remember the last folder (shared with Open) | done | `Files.openDir` / `rememberOpenDir` |
+| DSView CSV export detected and switched to csv with preset options | done | `App.importPlan`; the options step says so (`import.detectedCsv`) |
+| Per-format options dialog (combo, checkbox, spin box, strict 64-bit text) | redesigned | Options step of the Import dialog, kinds as in PXTOOL; long option lists scroll |
+| Invalid number → "Invalid Option" warning, dialog stays | redesigned | Inline field error under the field and Import disabled until it is fixed |
+| Cancel in the options dialog aborts silently | done | |
+| Opens in a new session tab, named after the file, activated | done | `App.importFile` (core) |
+| Two-pass import, csv sample rate/limit applied | done | core `InputImporter` + bridge (FEAT-001) |
+| Failure "Failed to import "<file>" as <format>.\n<reason>", nothing created | redesigned | The dialog shows the translated reason inline and stays, so the options can be changed and Import pressed again; no tab is made |
+| Import progress | not done | PXTOOL has none (modal block); the dialog shows a spinner and "Importing…" while the core reads |
+| Option names and descriptions | as PXTOOL | The core's English names from the libsigrok modules, as PXTOOL shows them and as the Export dialog does for options it has no translation for |
+
+#### Redesigns and reasons
+
+- **Options step after the native picker, not a second modal.** PXTOOL opens a file dialog, then a separate
+  options dialog. Here the native picker is still first (it is the only way to get a path), and the options
+  appear in one app dialog that also carries the failure reason. The user fixes an option and presses Import
+  again instead of starting over from the menu.
+- **Inline errors instead of message boxes.** "Invalid Option" and "Failed to import" were modal message boxes.
+  A bad number now shows under its field and disables Import; a failed import shows its reason in the dialog.
+  Unsupported format is a toast, because no dialog is up yet at that point.
+- **Formats without options import at once.** The dialog appears for them only if the import fails, so isf and
+  wav behave like PXTOOL (no options dialog) and the failure still has a place to be read.
+- **No Import DSL Data item.** Open… already opens `.dsl` (DESIGN.md renamed it); the submenu holds only the
+  other formats.
+
+#### Motion inventory: Import dialog
+
+| Change | Motion | Reduced motion |
+| --- | --- | --- |
+| Import dialog opens (options step) and closes (Import succeeded, Cancel, Escape) | nsh-shadcn Dialog open and close (fade and scale) as shipped | nsh-shadcn Dialog default |
+| Dialog appears for a format without options after a failure | same Dialog open | same |
+| DSView CSV note, failure reason, field error appear | appear and leave without a transition (`If`) | none |
+| Options list scrolls | ScrollArea scrolling, no animation added | none |
+| Busy: spinner and "Importing…" in the footer | nsh-shadcn Spinner rotation | Spinner's own |
+| File > Import submenu | system menu (macOS) or `AppMenuBar` popups as shipped | as shipped |
+| Toasts (imported, unsupported) | nsh-shadcn Toaster | library default |
+
+There is no step change animation: the native picker is the first step and the dialog the second.
 
 ### Motion inventory: files
 
@@ -551,7 +623,7 @@ PXTOOL reference: `pv/toolbars/filebar.cpp`, `mainwindow.cpp` (`on_load_file`, `
 | Export "Original data" / "Compressed data" (CSV) | needs core | No option in `ExportOptions`. |
 | Per-format export options (`InputOutputOptionsDlg`, `sr_output_options_get`) | needs core | The bridge does not list a format's options or take them. |
 | Cancel a running save or export | needs core | `Session.save`/`export` return a promise and a progress callback only. |
-| File > Import > Import Other Formats (CSV and other `sr_input` modules) | needs core | No import API: `App.openFile` takes `.dsl` only. |
+| File > Import > Import Other Formats (CSV and other `sr_input` modules) | done (see Import other formats) | No import API: `App.openFile` takes `.dsl` only. |
 | File > Config > Load / Store / Default session (`.dsc`) | needs core | The bridge has `loadDecoders(json)` only; device and view settings are not a session file. |
 | File > Capture (screenshot to png/jpeg) | not done | No window capture in the NSH 0.10 API (`.nsh/types`). |
 | Mixed-signal (MSO) save, "multiple data types" error | needs core | The core decides; its error is shown. Not tested here. |
