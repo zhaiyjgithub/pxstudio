@@ -246,7 +246,15 @@ export function Waveform(props: WaveformProps) {
         // Only the time view sets the session's viewport width.
         if (view() === "time") void props.session.setViewWidth(w);
       }}
-      onPress={(e) => view() === "spectrum" && e.clickCount === 2 && void props.session.fftZoomFit().catch(() => {})}
+      onPress={(e) => {
+        if (e.clickCount !== 2) return;
+        if (view() === "spectrum") void props.session.fftZoomFit().catch(() => {});
+        // PXTOOL: a double click on the time ruler puts a cursor there.
+        else if (view() === "time" && e.position.y < (props.ruler ?? 24)) {
+          const hit = props.session.hitTest(e.position.x, e.position.y, pointerLanes());
+          void props.session.addCursor(hit.sample);
+        }
+      }}
       onWheel={(e) => (view() === "time" ? timeWheel(e) : view() === "spectrum" ? spectrumWheel(e) : undefined)}
       onMouseMove={(e) => {
         hoverX.set(e.position.x);

@@ -9,3 +9,6 @@ export const listedDecoder = signal<string | null>(null);
 export const markedAnnotation = signal<{ decoder: string; start: number; end: number } | null>(null);
 /** The keyword the protocol list's search field holds (not saved; cleared when the list shows another decoder). */
 export const annotationKeyword = signal("");
+/** A request to scroll the waveform's lanes to a decoder's row (the protocol list's selected annotation); `n` makes
+ * a repeated request for the same row a new value. `null` for none. */
+export const revealLane = signal<{ decoder: string; row: number; n: number } | null>(null);

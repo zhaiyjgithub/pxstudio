@@ -1,13 +1,13 @@
 // The waveform in the dock's center: the `Waveform` view over the session,
 // its lane layout from the traces and decoders, and its context menu.
 import { Menu } from "nsh/desktop";
-import { signal, View } from "nsh";
+import { effect, signal, untracked, View } from "nsh";
 import { act } from "../../store/act";
 import type { Core } from "../../store/core";
 import { t } from "../../i18n";
 import { cursorRegion, selectCursor, selectYCursor, zoomRegion } from "../measure/cursors";
 import { hoverMeasureEnabled, timeOriginOf } from "../measure/state";
-import { markedAnnotation } from "../decoder/selection";
+import { markedAnnotation, revealLane } from "../decoder/selection";
 import { searchHit } from "../search/state";
 import { defaultLaneSizes, layoutLanes } from "../../waveform/lanes";
 import { HANDLE, RowResizeHandle } from "../../waveform/RowResizeHandle";
@@ -43,6 +43,18 @@ export function WaveformPanel(props: { core: Core }) {
   const maxScrollY = () => Math.max(0, laneEnd() - viewHeight());
   const scrollY = () => Math.min(scrollTop(), maxScrollY());
   const scrollBy = (dy: number) => scrollTop.set(Math.min(maxScrollY(), Math.max(0, scrollY() + dy)));
+  // The protocol list picked an annotation: scroll the lanes until its decode lane is in view.
+  effect(() => {
+    const want = revealLane();
+    if (!want) return;
+    untracked(() => {
+      const lane = lanes().find((l) => l.kind === "decode" && l.decoder === want.decoder && l.row === want.row);
+      if (!lane) return;
+      const top = scrollY();
+      if (lane.y < top + ruler) scrollTop.set(Math.max(0, Math.min(maxScrollY(), lane.y - ruler)));
+      else if (lane.y + lane.height > top + viewHeight()) scrollTop.set(Math.min(maxScrollY(), lane.y + lane.height - viewHeight()));
+    });
+  });
   // The pulse under the mouse over a logic lane: arrows and a reading card (PXTOOL's hover measure).
   const hover = createPulseHover({
     core,

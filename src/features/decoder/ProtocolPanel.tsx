@@ -19,7 +19,8 @@ import { t } from "../../i18n";
 import { act } from "../../store/act";
 import type { Core } from "../../store/core";
 import { ProtocolExport } from "./ProtocolExport";
-import { annotationKeyword, listedDecoder, markedAnnotation } from "./selection";
+import { markSearchHit } from "../search/state";
+import { annotationKeyword, listedDecoder, markedAnnotation, revealLane } from "./selection";
 import { formatSample, formatTime, plain, total } from "./spec";
 const ALL = "all";
 /** The formats `DecoderState.format` takes, with the text each shows as. */
@@ -203,6 +204,9 @@ export function ProtocolPanel(props: { core: Core }) {
   const showAnnotation = (a: Annotation) => {
     const id = decoder()?.instanceId;
     markedAnnotation.set(id ? { decoder: id, start: a.start, end: a.end } : null);
+    // PXTOOL draws a dashed line at the annotation's start; the lane scrolls into view when it is out of sight.
+    markSearchHit(core, a.start);
+    if (id) revealLane.set({ decoder: id, row: a.row, n: (revealLane()?.n ?? 0) + 1 });
     const pad = Math.max((a.end - a.start) * 0.25, 4);
     act(core.session()?.showRegion(Math.max(0, a.start - pad), a.end + pad));
   };

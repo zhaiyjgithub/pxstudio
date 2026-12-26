@@ -451,7 +451,13 @@ pub fn build(input: &Input<'_>, source: &dyn Source, cache: &mut LaneCache) -> S
     if let Some(sample) = input.marker {
         let x = x_of(sample);
         if x >= -line && x <= w + line {
-            push(&mut scene.rects, x, ruler, line, h - ruler, p.cursor.alpha(MARKER_ALPHA));
+            // Dashes of four line widths with three between, as PXTOOL draws it.
+            let (dash, gap) = (4.0 * line, 3.0 * line);
+            let mut y = ruler;
+            while y < h {
+                push(&mut scene.rects, x, y, line, dash.min(h - y), p.cursor.alpha(MARKER_ALPHA));
+                y += dash + gap;
+            }
             if ruler > 0.0 {
                 let rows = MARKER_ROWS;
                 for i in 0..rows {
