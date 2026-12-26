@@ -8,7 +8,7 @@ import { Checkbox, Field, FieldDescription, FieldError, FieldLabel, Input, Numbe
 import { t } from "../../i18n";
 import type { Core } from "../../store/core";
 import { formatSample } from "../decoder/spec";
-import { EDGE, channelsError, choiceTitle, currentValue, optionHelp, optionName, rangeError } from "./exportChoices";
+import { EDGE, type OptionValues, channelsError, choiceTitle, currentValue, optionHelp, optionName, rangeError } from "./exportChoices";
 import type { Files } from "./files";
 /** The range ends the Select lists: the capture's edge and each cursor. */
 export function rangeItems(core: Core, edge: string) {
@@ -21,9 +21,19 @@ export function rangeItems(core: Core, edge: string) {
     })) ?? [],
   ];
 }
-function OptionField(props: { files: Files; option: ExportOption }) {
+/** One format option as the Export and Import dialogs edit it: `values` are the user's, `onChange` takes the new one. */
+export function OptionField(props: {
+  option: ExportOption;
+  values: OptionValues;
+  onChange: (option: ExportOption, value: { bool?: boolean; number?: number; text?: string }) => void;
+  /** The test id prefix of the control. */
+  testPrefix?: string;
+  /** What is wrong with a text option's value (a number that is not one); shown under the field. */
+  error?: string | null;
+}) {
   const o = () => props.option;
-  const value = () => currentValue(o(), props.files.draft().choices.values);
+  const prefix = () => props.testPrefix ?? "files:option";
+  const value = () => currentValue(o(), props.values);
   return (
     <>
       <If when={o().kind === "bool"}>
@@ -32,9 +42,9 @@ function OptionField(props: { files: Files; option: ExportOption }) {
           <Switch
             size="sm"
             accessibilityLabel={optionName(o())}
-            testID={`files:option:${o().id}`}
+            testID={`${prefix()}:${o().id}`}
             checked={value().bool}
-            onCheckedChange={({ checked }) => props.files.setOption(o(), { bool: checked })}
+            onCheckedChange={({ checked }) => props.onChange(o(), { bool: checked })}
           />
         </View>
       </If>
@@ -43,11 +53,11 @@ function OptionField(props: { files: Files; option: ExportOption }) {
           <FieldLabel label={optionName(o())} />
           <NumberInput
             accessibilityLabel={optionName(o())}
-            testID={`files:option:${o().id}`}
+            testID={`${prefix()}:${o().id}`}
             class="w-full"
             step={1}
             value={value().number}
-            onChange={({ value: v }) => v !== null && props.files.setOption(o(), { number: v })}
+            onChange={({ value: v }) => v !== null && props.onChange(o(), { number: v })}
           />
         </Field>
       </If>
@@ -56,24 +66,26 @@ function OptionField(props: { files: Files; option: ExportOption }) {
           <FieldLabel label={optionName(o())} />
           <Select
             accessibilityLabel={optionName(o())}
-            testID={`files:option:${o().id}`}
+            testID={`${prefix()}:${o().id}`}
             class="w-full"
             items={o().choices.map((c) => ({ value: c, title: choiceTitle(o(), c) }))}
             value={value().text}
-            onValueChange={({ value: v }) => v && props.files.setOption(o(), { text: v })}
+            onValueChange={({ value: v }) => v && props.onChange(o(), { text: v })}
           />
         </Field>
       </If>
       <If when={o().kind === "text"}>
-        <Field>
+        <Field invalid={!!props.error}>
           <FieldLabel label={optionName(o())} />
           <Input
             accessibilityLabel={optionName(o())}
-            testID={`files:option:${o().id}`}
+            testID={`${prefix()}:${o().id}`}
             class="w-full"
             value={value().text}
-            onChange={({ value: v }) => props.files.setOption(o(), { text: v })}
+            invalid={!!props.error}
+            onChange={({ value: v }) => props.onChange(o(), { text: v })}
           />
+          <If when={props.error}>{(message) => <FieldError errors={[message()]} />}</If>
         </Field>
       </If>
       <If when={optionHelp(o())}>
@@ -158,7 +170,7 @@ export function ExportOptionsFields(props: { core: Core; files: Files; format: E
       <If when={(props.format?.options.length ?? 0) > 0}>
         <View class="gap-2" testID="files:format-options">
           <Each of={props.format?.options ?? []} key={(o) => o.id}>
-            {(o) => <OptionField files={files} option={o()} />}
+            {(o) => <OptionField option={o()} values={files.draft().choices.values} onChange={files.setOption} />}
           </Each>
         </View>
       </If>

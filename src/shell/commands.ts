@@ -11,6 +11,8 @@ import { aboutOf } from "../features/about/about";
 import { exportBlockedReason, requestExportOpen } from "../features/decoder/exportRequest";
 import { filesOf } from "../features/files/files";
 import { labelsOf } from "../features/files/names";
+import { formatLabel, importFormatIds } from "../features/import/formats";
+import { importOf } from "../features/import/import";
 import { settingsOf } from "../features/settings/settings";
 import type { Appearance } from "../store/prefs";
 import { addAtCentre, cursorRegion, hasActiveCursor, jumpToStart, jumpToTrigger, navCursor, page, removeActive, zoomRegion } from "../features/measure/cursors";
@@ -74,7 +76,7 @@ export const describe = (c: Command) => (c.hint ? `${c.label}: ${c.hint}` : c.la
 /** The bare key that shows each sidebar panel (PXTOOL's T, D, M, R, O). */
 const sidebarLetters: Record<string, string> = { device: "o", trigger: "t", measure: "m", decoders: "d", search: "r" };
 /** Whether the user can give the command other keys: all but the recent-file slots. */
-export const isBindable = (id: string) => !id.startsWith("file.recent.") && id !== "file.clearRecent";
+export const isBindable = (id: string) => !id.startsWith("file.recent.") && !id.startsWith("file.import.") && id !== "file.clearRecent";
 
 const isFunctionKey = (key: string) => /^f\d+$/.test(key);
 /** A key with no modifier that is not an F-key: typing it must reach a text field. */
@@ -123,6 +125,7 @@ type Def = Omit<Command, "label"> & { label?: string };
 export function createCommands(core: Core, shell: ShellActions): Record<string, Command> {
   const ready = () => core.session() !== undefined;
   const files = filesOf(core);
+  const importer = importOf(core, files);
   const settings = settingsOf(core);
   const about = aboutOf(core);
   // The file named on the command line of this launch, and of later ones.
@@ -179,6 +182,16 @@ export function createCommands(core: Core, shell: ShellActions): Record<string, 
       },
     })),
     { id: "file.clearRecent", enabled: () => files.recent().length > 0, run: files.clearRecent },
+    // File > Import: Import Other Formats (the format comes from the file) and one item per format.
+    { id: "file.import", icon: "file-up", enabled: files.canOpen, run: () => void importer.begin() },
+    ...importFormatIds.map((id): Command => ({
+      id: `file.import.${id}`,
+      get label() {
+        return `${formatLabel(id)}…`;
+      },
+      enabled: files.canOpen,
+      run: () => void importer.begin(id),
+    })),
     { id: "app.settings", shortcut: "mod+,", icon: "settings", run: settings.show },
     { id: "app.manual", run: () => helpDeps.openLink(helpLinks.manual()) },
     { id: "app.bugReport", run: () => helpDeps.openLink(helpLinks.issues) },

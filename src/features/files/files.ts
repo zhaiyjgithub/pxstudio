@@ -150,6 +150,10 @@ export interface Files {
   canOpen: Accessor<boolean>;
   /** A capture ended since the last save or open. */
   unsaved: Accessor<boolean>;
+  /** The folder the Open dialog and Import start in: the last one a file was taken from, else the home folder. */
+  openDir: () => string;
+  /** Remembers the folder of `path` as the Open and Import folder. */
+  rememberOpenDir: (path: string) => void;
   /** The Open dialog. The file opens in a session of its own, so no capture is replaced. */
   showOpen: () => void;
   /** Opens `path` in a session of its own; from the menu's recent files and the system. */
@@ -369,6 +373,8 @@ export function createFiles(core: Core, deps: FilesDeps): Files {
     canConfig,
     unsaved,
 
+    openDir: () => startDir("open"),
+    rememberOpenDir: (path) => rememberDir("open", path),
     showOpen: () => {
       if (!canOpen()) return;
       openError.set(null);

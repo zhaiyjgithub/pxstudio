@@ -3,6 +3,7 @@
 // Windows and Linux draw it in the title bar (`AppMenuBar`).
 import { platform } from "nsh";
 import type { MenuItem } from "nsh/desktop";
+import { importFormatIds } from "../features/import/formats";
 import { type Command, describe, menuKeyOf, recentSlots, type ShellActions } from "./commands";
 import { panelSpecs, sidebarSpecs } from "./panels";
 import type { Appearance } from "../store/prefs";
@@ -33,6 +34,11 @@ export function buildMenu(commands: Record<string, Command>, shell: ShellActions
             { type: "separator" },
             item(c["file.clearRecent"]),
           ],
+        },
+        {
+          label: t("menu.import"),
+          disabled: !(c["file.import"].enabled?.() ?? true),
+          submenu: [item(c["file.import"]), { type: "separator" }, ...importFormatIds.map((id) => item(c[`file.import.${id}`]))],
         },
         { type: "separator" },
         item(c["file.save"]),
