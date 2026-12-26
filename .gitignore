@@ -3,3 +3,6 @@ target/
 core/build/
 .agents/
 .worktrees/
+.kiro/
+.DS_Store
+.vscode/settings.json
