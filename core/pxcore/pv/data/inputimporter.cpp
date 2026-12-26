@@ -560,22 +560,26 @@ ImportResult InputImporter::importFile(SigSession &session,
 
     if (formatId.empty()) {
         result.error = std::string("Import format is empty.");
+        result.reason = "emptyFormat";
         return result;
     }
     if (fileName.empty()) {
         result.error = std::string("Import file name is empty.");
+        result.reason = "emptyFile";
         return result;
     }
 
     const sr_input_module *module = sr_input_find(formatId.c_str());
     if (!module) {
         result.error = pv::util::arg("Unsupported import format: %1", formatId);
+        result.reason = "unsupportedFormat";
         return result;
     }
 
     std::ifstream file(pv::util::path_from_utf8(fileName), std::ios::binary);
     if (!file) {
         result.error = pv::util::arg("Failed to open %1 for import.", fileName);
+        result.reason = "openFailed";
         return result;
     }
 
@@ -611,6 +615,7 @@ ImportResult InputImporter::importFile(SigSession &session,
             if (got <= 0) {
                 if (file.bad()) {
                     result.error = pv::util::arg("Failed to read %1 during import.", fileName);
+                    result.reason = "readFailed";
                                     return false;
                 }
                 break;
@@ -620,6 +625,7 @@ ImportResult InputImporter::importFile(SigSession &session,
             g_string_free(buffer, TRUE);
             if (rc != SR_OK) {
                 result.error = pv::util::arg("Failed while parsing %1.", fileName);
+                result.reason = "parseFailed";
                 return false;
             }
         }
@@ -633,12 +639,14 @@ ImportResult InputImporter::importFile(SigSession &session,
             g_string_free(flush, TRUE);
             if (rc != SR_OK) {
                 result.error = pv::util::arg("Failed while flushing %1.", fileName);
+                result.reason = "flushFailed";
                 return false;
             }
         }
 
         if (sr_input_end(input) != SR_OK) {
             result.error = pv::util::arg("Failed to finish importing %1.", fileName);
+            result.reason = "finishFailed";
             return false;
         }
 
@@ -648,6 +656,7 @@ ImportResult InputImporter::importFile(SigSession &session,
     sr_input *probe_input = make_input();
     if (!probe_input) {
         result.error = pv::util::arg("Failed to initialize import format %1.", formatId);
+        result.reason = "initFailed";
         return result;
     }
 
@@ -668,6 +677,7 @@ ImportResult InputImporter::importFile(SigSession &session,
         sr_input_free(probe_input);
         ds_set_datafeed_callback(SigSession::data_feed_callback);
         result.error = pv::util::arg("Import format %1 did not produce a usable device.", formatId);
+        result.reason = "noDevice";
         return result;
     }
 
@@ -677,6 +687,7 @@ ImportResult InputImporter::importFile(SigSession &session,
 
     if (!ownedDevice) {
         result.error = pv::util::arg("Failed to preserve imported device state for %1.", fileName);
+        result.reason = "cloneFailed";
         return result;
     }
 
@@ -701,6 +712,7 @@ ImportResult InputImporter::importFile(SigSession &session,
     sr_input *real_input = make_input();
     if (!real_input) {
         result.error = pv::util::arg("Failed to initialize import format %1.", formatId);
+        result.reason = "initFailed";
         return result;
     }
 

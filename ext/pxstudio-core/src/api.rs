@@ -715,6 +715,29 @@ pub async fn export_formats() -> Result<Vec<ExportFormat>, PxError> {
     core::call(|| ffi::export_formats().into_iter().map(Into::into).collect()).await
 }
 
+/// The formats files are imported from, in libsigrok's order.
+pub async fn import_formats() -> Result<Vec<ImportFormat>, PxError> {
+    core::call(|| ffi::import_formats().into_iter().map(Into::into).collect()).await
+}
+/// How `path` is imported as `format`: a CSV that DSView exported switches
+/// to `csv` with its sample rate and channels preset. Reads only the file's
+/// head; nothing changes.
+pub async fn import_plan(path: String, format: String) -> Result<ImportPlan, PxError> {
+    core::try_call(move || cxx(ffi::import_plan(&path, &format)).map(Into::into)).await
+}
+/// Imports `path` with `format` into a new session and makes it the active
+/// one; returns its id. Options left out take the format's defaults. A bad
+/// value is `invalidRequest`; a file that cannot be imported is
+/// `loadFailed` with the message `import:<reason>`, and nothing is created.
+pub async fn import_file(path: String, format: String, options: Vec<ExportOptionValue>) -> Result<i32, PxError> {
+    let (file, id) = (path.clone(), format.clone());
+    let r = match options.iter().map(ExportOptionValue::to_raw).collect::<Result<Vec<_>, _>>() {
+        Ok(values) => core::try_call(move || cxx(ffi::import_file(&path, &format, &values))).await,
+        Err(e) => Err(e),
+    };
+    log_op!("import_file", r, "path" => file, "format" => id, "session" => r.as_ref().ok().copied());
+    r
+}
 /// Saves (`save`) or exports to `path`; resolves when the file is written,
 /// calling `progress` (0..1) about every 100 ms meanwhile. The writing runs
 /// on StoreSession's thread and a helper thread waits for it, so neither

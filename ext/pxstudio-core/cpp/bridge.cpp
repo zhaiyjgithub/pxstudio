@@ -69,6 +69,8 @@
 #include "pv/data/mathstack.h"
 #include "pv/data/spectrumstack.h"
 #include "pv/data/formatcapability.h"
+#include "pv/data/inputimporter.h"
+#include "pv/data/iooptions.h"
 #include "pv/model/decodetrace.h"
 #include "pv/model/analogsignal.h"
 #include "pv/model/dial.h"
@@ -990,7 +992,8 @@ SessionRaw slot_raw(Slot &slot)
     const std::string name = present ? dev->name() : std::string();
     r.device_name = rust::String(name);
     r.path = rust::String(file ? dev->path() : std::string());
-    std::string title = file ? pv::util::file_name(dev->path()) : name;
+    // PXTOOL names an imported file's tab by its base name (no extension).
+    std::string title = file && dev->driver_name() != "input" ? pv::util::file_name(dev->path()) : name;
     if (title.empty())
         title = name;
     r.title = rust::String(title);
@@ -4836,6 +4839,74 @@ bool format_has_user_options(const std::string &id)
 {
     return id == "analog" || id == "ascii" || id == "bits" || id == "hex" || id == "wav";
 }
+/* The decimal text of an integer GVariant, or its string. */
+std::string variant_text(GVariant *v)
+{
+    switch (*g_variant_get_type_string(v)) {
+    case 'y': return std::to_string(g_variant_get_byte(v));
+    case 'n': return std::to_string(g_variant_get_int16(v));
+    case 'q': return std::to_string(g_variant_get_uint16(v));
+    case 'i': return std::to_string(g_variant_get_int32(v));
+    case 'u': return std::to_string(g_variant_get_uint32(v));
+    case 'x': return std::to_string(g_variant_get_int64(v));
+    case 't': return std::to_string(g_variant_get_uint64(v));
+    case 's': return std::string(g_variant_get_string(v, nullptr));
+    default: return std::string();
+    }
+}
+/* `o` as the UI edits it; false for a type it cannot edit. An output module
+ * keeps its numbers numbers; an input module's options are edited as
+ * PXTOOL's InputOutputOptionsDlg does: any listed values are a choice, and a
+ * 64-bit integer is decimal text (a double cannot hold 2^64-1). */
+bool option_raw(const sr_option *o, bool input, ExportOptionRaw &r)
+{
+    if (!o->id || !o->def)
+        return false;
+    r.id = rust::String(o->id);
+    r.name = rust::String(o->name ? o->name : o->id);
+    r.description = rust::String(o->desc ? o->desc : "");
+    r.kind = 3;
+    r.bool_default = false;
+    r.number_default = 0;
+    const char t = *g_variant_get_type_string(o->def);
+    if (input && o->values && t != 'b') {
+        r.kind = 1;
+        r.text_default = rust::String(variant_text(o->def));
+        for (const GSList *v = o->values; v; v = v->next)
+            r.choice_ids.push_back(rust::String(variant_text(static_cast<GVariant *>(v->data))));
+        return true;
+    }
+    if (t == 'b') {
+        r.kind = 0;
+        r.bool_default = g_variant_get_boolean(o->def) != FALSE;
+    } else if (t == 's') {
+        r.text_default = rust::String(g_variant_get_string(o->def, nullptr));
+        if (o->values) {
+            r.kind = 1;
+            for (const GSList *v = o->values; v; v = v->next)
+                r.choice_ids.push_back(rust::String(
+                    g_variant_get_string(static_cast<GVariant *>(v->data), nullptr)));
+        }
+    } else if (t == 'd') {
+        r.kind = 2;
+        r.number_default = g_variant_get_double(o->def);
+    } else if (input && (t == 'x' || t == 't')) {
+        r.text_default = rust::String(variant_text(o->def));
+    } else {
+        r.kind = 2;
+        switch (t) {
+        case 'y': r.number_default = g_variant_get_byte(o->def); break;
+        case 'n': r.number_default = g_variant_get_int16(o->def); break;
+        case 'q': r.number_default = g_variant_get_uint16(o->def); break;
+        case 'i': r.number_default = g_variant_get_int32(o->def); break;
+        case 'u': r.number_default = g_variant_get_uint32(o->def); break;
+        case 'x': r.number_default = static_cast<double>(g_variant_get_int64(o->def)); break;
+        case 't': r.number_default = static_cast<double>(g_variant_get_uint64(o->def)); break;
+        default: return false;
+        }
+    }
+    return true;
+}
 rust::Vec<ExportOptionRaw> format_options(const std::string &id)
 {
     rust::Vec<ExportOptionRaw> out;
@@ -4845,45 +4916,9 @@ rust::Vec<ExportOptionRaw> format_options(const std::string &id)
     const sr_output_module *module = sr_output_find(key.data());
     const sr_option **options = module ? sr_output_options_get(module) : nullptr;
     for (int i = 0; options && options[i]; i++) {
-        const sr_option *o = options[i];
-        if (!o->id || !o->def)
-            continue;
         ExportOptionRaw r;
-        r.id = rust::String(o->id);
-        r.name = rust::String(o->name ? o->name : o->id);
-        r.description = rust::String(o->desc ? o->desc : "");
-        r.kind = 3;
-        r.bool_default = false;
-        r.number_default = 0;
-        if (g_variant_is_of_type(o->def, G_VARIANT_TYPE_BOOLEAN)) {
-            r.kind = 0;
-            r.bool_default = g_variant_get_boolean(o->def) != FALSE;
-        } else if (g_variant_is_of_type(o->def, G_VARIANT_TYPE_STRING)) {
-            r.text_default = rust::String(g_variant_get_string(o->def, nullptr));
-            if (o->values) {
-                r.kind = 1;
-                for (const GSList *v = o->values; v; v = v->next)
-                    r.choice_ids.push_back(rust::String(
-                        g_variant_get_string(static_cast<GVariant *>(v->data), nullptr)));
-            }
-        } else if (g_variant_is_of_type(o->def, G_VARIANT_TYPE_DOUBLE)) {
-            r.kind = 2;
-            r.number_default = g_variant_get_double(o->def);
-        } else {
-            r.kind = 2;
-            const char t = *g_variant_get_type_string(o->def);
-            switch (t) {
-            case 'y': r.number_default = g_variant_get_byte(o->def); break;
-            case 'n': r.number_default = g_variant_get_int16(o->def); break;
-            case 'q': r.number_default = g_variant_get_uint16(o->def); break;
-            case 'i': r.number_default = g_variant_get_int32(o->def); break;
-            case 'u': r.number_default = g_variant_get_uint32(o->def); break;
-            case 'x': r.number_default = static_cast<double>(g_variant_get_int64(o->def)); break;
-            case 't': r.number_default = static_cast<double>(g_variant_get_uint64(o->def)); break;
-            default: continue;
-            }
-        }
-        out.push_back(std::move(r));
+        if (option_raw(options[i], false, r))
+            out.push_back(std::move(r));
     }
     if (options)
         sr_output_options_free(options);
@@ -4940,6 +4975,231 @@ rust::Vec<ExportFormatRaw> export_formats()
         out.push_back(std::move(r));
     }
     return out;
+}
+// ===========================================================================
+// Import (libsigrok input modules)
+// ===========================================================================
+namespace {
+struct InputOptionsDeleter {
+    void operator()(const sr_option **o) const { sr_input_options_free(o); }
+};
+using InputOptions = std::unique_ptr<const sr_option *, InputOptionsDeleter>;
+InputOptions input_options(const sr_input_module *module)
+{
+    return InputOptions(sr_input_options_get(module));
+}
+const sr_input_module *find_input(const std::string &format)
+{
+    if (format.empty())
+        fail(ErrorCode::LoadFailed, "import:emptyFormat");
+    const sr_input_module *module = sr_input_find(format.c_str());
+    if (!module)
+        fail(ErrorCode::LoadFailed, "import:unsupportedFormat");
+    return module;
+}
+/* PXTOOL's isStrictDecimal: digits only (a leading '-' when signed), no
+ * blanks, in range. */
+bool strict_decimal(const std::string &text, bool is_signed, uint64_t &magnitude, bool &negative)
+{
+    size_t at = 0;
+    negative = false;
+    if (is_signed && !text.empty() && text[0] == '-') {
+        negative = true;
+        at = 1;
+    }
+    if (at >= text.size())
+        return false;
+    uint64_t value = 0;
+    for (; at < text.size(); at++) {
+        const char c = text[at];
+        if (c < '0' || c > '9')
+            return false;
+        const uint64_t digit = static_cast<uint64_t>(c - '0');
+        if (value > (UINT64_MAX - digit) / 10)
+            return false;
+        value = value * 10 + digit;
+    }
+    magnitude = value;
+    return true;
+}
+/* Decimal text as the integer type `t`, or a refusal. */
+pv::util::Value integer_text(const std::string &name, char t, const std::string &text)
+{
+    uint64_t m = 0;
+    bool negative = false;
+    const bool is_signed = t == 'n' || t == 'i' || t == 'x';
+    if (!strict_decimal(text, is_signed, m, negative))
+        fail(ErrorCode::InvalidRequest, name + " takes a decimal whole number");
+    auto in = [&](uint64_t max_positive, uint64_t max_negative) {
+        if ((negative && m > max_negative) || (!negative && m > max_positive))
+            fail(ErrorCode::InvalidRequest, name + " takes a whole number in range");
+    };
+    switch (t) {
+    case 'y': in(UINT8_MAX, 0); return pv::util::Value(static_cast<uint8_t>(m));
+    case 'q': in(UINT16_MAX, 0); return pv::util::Value(static_cast<uint16_t>(m));
+    case 'u': in(UINT32_MAX, 0); return pv::util::Value(static_cast<uint32_t>(m));
+    case 't': return pv::util::Value(static_cast<uint64_t>(m));
+    case 'n': in(32767, 32768); return pv::util::Value(static_cast<int16_t>(negative ? -static_cast<int64_t>(m) : static_cast<int64_t>(m)));
+    case 'i': in(2147483647ULL, 2147483648ULL); return pv::util::Value(static_cast<int32_t>(negative ? -static_cast<int64_t>(m) : static_cast<int64_t>(m)));
+    case 'x':
+        in(static_cast<uint64_t>(INT64_MAX), static_cast<uint64_t>(INT64_MAX) + 1);
+        return pv::util::Value(negative ? static_cast<int64_t>(0 - m) : static_cast<int64_t>(m));
+    default:
+        fail(ErrorCode::InvalidRequest, name + " has a type that cannot be set");
+    }
+    return pv::util::Value();
+}
+/* `v` as the value input option `o` takes: what option_raw(o, true) offers
+ * (a numeric choice and a 64-bit integer come as decimal text). */
+pv::util::Value import_option_value(const sr_option *o, const ExportOptionValueRaw &v)
+{
+    const std::string id(o->id);
+    const char t = *g_variant_get_type_string(o->def);
+    const bool integer = std::strchr("ynqiuxt", t) != nullptr;
+    if (integer && v.kind == 3 && (o->values || t == 'x' || t == 't'))
+        return integer_text("option " + id, t, std::string(v.text_value));
+    return export_option_value(id, g_variant_get_type_string(o->def), v);
+}
+/* An option's value as option_raw(o, true) describes it. */
+ExportOptionValueRaw import_value_raw(const sr_option *o, const pv::util::Value &value)
+{
+    ExportOptionValueRaw r;
+    r.id = rust::String(o->id);
+    r.kind = 3;
+    r.bool_value = false;
+    r.number_value = 0;
+    const char t = *g_variant_get_type_string(o->def);
+    if (t == 'b') {
+        r.kind = 0;
+        r.bool_value = value.to_bool();
+    } else if (t == 's' || o->values || t == 'x' || t == 't') {
+        r.text_value = rust::String(value.to_string());
+    } else {
+        r.kind = 2;
+        r.number_value = value.to_double();
+    }
+    return r;
+}
+/* The module's defaults with `values` set over them. */
+pv::data::IoOptions import_options(const sr_option *const *defs, const rust::Vec<ExportOptionValueRaw> &values)
+{
+    pv::data::IoOptions options(defs);
+    for (const ExportOptionValueRaw &v : values) {
+        const std::string id(v.id);
+        const sr_option *def = nullptr;
+        for (int i = 0; defs && defs[i]; i++)
+            if (defs[i]->id && id == defs[i]->id)
+                def = defs[i];
+        if (!def || !def->def)
+            fail(ErrorCode::InvalidRequest, "the format has no option " + id);
+        const pv::util::Value value = import_option_value(def, v);
+        try {
+            options.set(id, value);
+        } catch (const std::invalid_argument &) {
+            fail(ErrorCode::InvalidRequest, "option " + id + " takes one of its values");
+        }
+    }
+    return options;
+}
+} // namespace
+rust::Vec<ImportFormatRaw> import_formats()
+{
+    rust::Vec<ImportFormatRaw> out;
+    for (auto &f : pv::data::importFormats()) {
+        ImportFormatRaw r;
+        r.id = rust::String(f.id);
+        r.description = rust::String(f.description);
+        for (auto &e : f.extensions)
+            r.extensions.push_back(rust::String(e));
+        const sr_input_module *module = sr_input_find(f.id.c_str());
+        InputOptions defs = input_options(module);
+        for (int i = 0; defs && defs.get()[i]; i++) {
+            ExportOptionRaw o;
+            if (option_raw(defs.get()[i], true, o))
+                r.options.push_back(std::move(o));
+        }
+        out.push_back(std::move(r));
+    }
+    return out;
+}
+ImportPlanRaw import_plan(rust::Str path, rust::Str format)
+{
+    ImportPlanRaw out;
+    std::string format_id(format);
+    find_input(format_id);
+    // PXTOOL's on_import_file: a CSV that DSView wrote is read as csv, with
+    // the sample rate and channels of its header.
+    pv::data::CsvImportPlan plan;
+    if (!pv::data::estimateDsViewCsvImportPlan(std::string(path), plan)) {
+        out.format_id = rust::String(format_id);
+        return out;
+    }
+    format_id = "csv";
+    out.format_id = rust::String(format_id);
+    InputOptions defs = input_options(find_input(format_id));
+    pv::data::IoOptions options(defs.get());
+    try {
+        pv::data::applyDsViewCsvImportPlan(options, plan);
+    } catch (const std::invalid_argument &) {
+        fail(ErrorCode::LoadFailed, "import:parseFailed");
+    }
+    for (int i = 0; defs && defs.get()[i]; i++) {
+        const sr_option *o = defs.get()[i];
+        if (!o->id || !o->def)
+            continue;
+        const pv::util::Value value = options.value(o->id);
+        if (value != pv::data::IoOptions(defs.get()).value(o->id))
+            out.options.push_back(import_value_raw(o, value));
+    }
+    return out;
+}
+int32_t import_file(rust::Str path, rust::Str format, const rust::Vec<ExportOptionValueRaw> &values)
+{
+    Core &c = core();
+    refuse_when_storing();
+    const std::string file(path);
+    const std::string format_id(format);
+    const sr_input_module *module = find_input(format_id);
+    if (file.empty())
+        fail(ErrorCode::LoadFailed, "import:emptyFile");
+    if (!pv::util::is_regular_file(file))
+        fail(ErrorCode::LoadFailed, "import:openFailed");
+    InputOptions defs = input_options(module);
+    const pv::data::IoOptions options = import_options(defs.get(), values);
+    if (c.session->is_working())
+        c.session->stop_capture();
+    Slot *previous = c.active;
+    Slot *slot = add_slot(c);
+    c.session->set_as_current();
+    try {
+        activate_slot(slot);
+        const pv::data::ImportResult result =
+            pv::data::InputImporter::importFile(*slot->session, format_id, file, options);
+        if (!result.ok)
+            fail(ErrorCode::LoadFailed, "import:" + (result.reason.empty() ? std::string("parseFailed") : result.reason));
+        DeviceAgent *dev = slot->session->get_device();
+        if (format_id == "csv") {
+            if (result.sampleRate > 0)
+                dev->set_config_uint64(SR_CONF_SAMPLERATE, result.sampleRate);
+            if (result.sampleLimit > 0)
+                dev->set_config_uint64(SR_CONF_LIMIT_SAMPLES, result.sampleLimit);
+        }
+        // PXTOOL fits the imported data to the view and starts at its left.
+        if (slot->session->have_view_data()) {
+            pv::model::ViewState *vs = slot->session->view_state();
+            vs->auto_set_max_scale();
+            vs->set_scale_offset(vs->scale(), 0);
+        }
+        trigger_file_opened();
+    } catch (...) {
+        if (c.active != previous)
+            activate_slot(previous);
+        destroy_slot(slot);
+        throw;
+    }
+    push(EventKind::TriggerChanged);
+    push(EventKind::SessionsChanged);
+    return slot->id;
 }
 
 void store_start(bool save, rust::Str path, rust::Str format, const ExportRequestRaw &request)

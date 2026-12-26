@@ -254,6 +254,32 @@ impl App {
     pub async fn set_display_options(options: DisplayOptions) -> Result<(), JsError> {
         Ok(api::set_display_options(options).await?)
     }
+    /// The formats files are imported from (libsigrok's input modules), in
+    /// PXTOOL's menu order.
+    pub async fn import_formats() -> Result<Vec<ImportFormat>, JsError> {
+        Ok(api::import_formats().await?)
+    }
+    /// How `path` is imported as `formatId`: a CSV that DSView exported
+    /// switches to `"csv"` with its sample rate and channels preset in
+    /// `options`; otherwise the format as given, no presets. Reads only the
+    /// file's head. Rejects with `loadFailed` (`import:unsupportedFormat`)
+    /// for an unknown format.
+    pub async fn import_plan(path: String, format_id: String) -> Result<ImportPlan, JsError> {
+        Ok(api::import_plan(path, format_id).await?)
+    }
+    /// Imports `path` with format `formatId` into a session of its own and
+    /// makes it the active one. `options` are set over the format's
+    /// defaults (a 64-bit or numeric-choice option as decimal `textValue`).
+    /// Rejects with `invalidRequest` for a bad option value, and with
+    /// `loadFailed`, message `import:<reason>` (`openFailed`, `parseFailed`,
+    /// `noDevice`, ...), when the file cannot be imported; nothing is created
+    /// then and the previous session stays active.
+    pub async fn import_file(path: String, format_id: String, options: Vec<ExportOptionValue>) -> Result<Session, JsError> {
+        api::import_file(path, format_id, options).await?;
+        global::<LastLoad>().set(LastLoad(Vec::new()));
+        settle(DEVICE_CHANGE).await?;
+        Ok(Session {})
+    }
     /// The formats the session exports to.
     pub async fn export_formats() -> Result<Vec<ExportFormat>, JsError> {
         Ok(api::export_formats().await?)

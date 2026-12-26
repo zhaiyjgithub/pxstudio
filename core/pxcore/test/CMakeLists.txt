@@ -80,6 +80,14 @@ foreach(mode save load)
         COMMAND pxcore_file_compat_test ${PROJECT_SOURCE_DIR}/resources ${PXCORE_OUTPUT_DIR} ${mode})
     set_tests_properties(pxcore_file_compat_${mode} PROPERTIES TIMEOUT 120)
 endforeach()
+# InputImporter: formats the other tests only scan, and the failure reason codes.
+add_executable(pxcore_import_test test_import.cpp)
+target_link_libraries(pxcore_import_test PRIVATE pxcore)
+set_target_properties(pxcore_import_test PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/tests
+    BUILD_RPATH ${PXCORE_OUTPUT_DIR})
+add_test(NAME pxcore_import COMMAND pxcore_import_test)
+set_tests_properties(pxcore_import PROPERTIES TIMEOUT 120)
 # pxcore must not link Qt, ICU or libpython.
 add_test(NAME pxcore_no_qt
     COMMAND ${CMAKE_COMMAND} -DBINARIES=$<TARGET_FILE:pxcore_unit_tests>$<SEMICOLON>$<TARGET_FILE:pxcore_session_test>$<SEMICOLON>$<TARGET_FILE:pxcore_file_compat_test>

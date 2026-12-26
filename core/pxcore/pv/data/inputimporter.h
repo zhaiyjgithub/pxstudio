@@ -44,6 +44,7 @@ namespace data {
 struct ImportResult {
     bool ok = false;
     std::string error;
+    std::string reason;
     uint64_t sampleRate = 0;
     uint64_t sampleLimit = 0;
 };

@@ -84,7 +84,8 @@ pub struct SessionInfo {
     /// Its id, for `App.activateSession` and `App.closeSession`; never
     /// reused while the app runs.
     pub id: i32,
-    /// The tab's name: the file's name, else the device's.
+    /// The tab's name: the file's name (an imported file's without its
+    /// extension, as PXTOOL), else the device's.
     pub title: String,
     /// `"device"` or `"file"`.
     pub kind: String,
@@ -1714,7 +1715,7 @@ pub struct ExportOptionValue {
 }
 
 impl ExportOptionValue {
-    fn to_raw(&self) -> Result<ffi::ExportOptionValueRaw, PxError> {
+    pub(crate) fn to_raw(&self) -> Result<ffi::ExportOptionValueRaw, PxError> {
         let set = [self.bool_value.is_some(), self.number_value.is_some(), self.text_value.is_some()];
         if set.iter().filter(|s| **s).count() != 1 {
             return Err(PxError::invalid("an export option value has exactly one of boolValue, numberValue and textValue"));
@@ -1729,6 +1730,56 @@ impl ExportOptionValue {
     }
 }
 
+impl From<ffi::ExportOptionValueRaw> for ExportOptionValue {
+    fn from(v: ffi::ExportOptionValueRaw) -> Self {
+        Self {
+            id: v.id,
+            bool_value: (v.kind == 0).then_some(v.bool_value),
+            number_value: (v.kind == 2).then_some(v.number_value),
+            text_value: (v.kind == 3).then_some(v.text_value),
+        }
+    }
+}
+/// A format files are imported from (a libsigrok input module), in
+/// PXTOOL's order.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct ImportFormat {
+    /// Its id (`"csv"`), for `App.importPlan` and `App.importFile`.
+    pub id: String,
+    /// The module's description.
+    pub description: String,
+    /// Its file extensions; empty when it takes any file.
+    pub extensions: Vec<String>,
+    /// Its options, edited as in PXTOOL: listed values are a choice (a
+    /// numeric one as decimal text), a 64-bit integer is decimal `text`.
+    /// Empty when it has none.
+    pub options: Vec<ExportOption>,
+}
+impl From<ffi::ImportFormatRaw> for ImportFormat {
+    fn from(f: ffi::ImportFormatRaw) -> Self {
+        Self {
+            id: f.id,
+            description: f.description,
+            extensions: f.extensions,
+            options: f.options.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+/// How a file is to be imported: the format, switched to `"csv"` for a CSV
+/// that DSView exported, and the option values that go with it.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct ImportPlan {
+    /// The format to import with.
+    pub format_id: String,
+    /// Values preset over the format's defaults (DSView CSV: its sample
+    /// rate and channels); empty otherwise.
+    pub options: Vec<ExportOptionValue>,
+}
+impl From<ffi::ImportPlanRaw> for ImportPlan {
+    fn from(p: ffi::ImportPlanRaw) -> Self {
+        Self { format_id: p.format_id, options: p.options.into_iter().map(Into::into).collect() }
+    }
+}
 /// The file type of a protocol list export; both are written alike.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum)]
 pub enum ProtocolExportFormat {

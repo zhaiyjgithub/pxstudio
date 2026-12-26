@@ -534,6 +534,21 @@ pub mod ffi {
         analog: bool,
         options: Vec<ExportOptionRaw>,
     }
+    /// An input module (`sr_input_module`) and its options, edited as
+    /// PXTOOL does: listed values are a choice, a 64-bit integer is text.
+    #[derive(Debug, Clone)]
+    struct ImportFormatRaw {
+        id: String,
+        description: String,
+        extensions: Vec<String>,
+        options: Vec<ExportOptionRaw>,
+    }
+    /// The format a file is read as and the option values preset for it.
+    #[derive(Debug, Clone)]
+    struct ImportPlanRaw {
+        format_id: String,
+        options: Vec<ExportOptionValueRaw>,
+    }
     /// A value for one export option; the field of its `kind` is read.
     #[derive(Debug, Clone)]
     struct ExportOptionValueRaw {
@@ -980,6 +995,13 @@ pub mod ffi {
 
         // ---- files ----
         fn export_formats() -> Vec<ExportFormatRaw>;
+        fn import_formats() -> Vec<ImportFormatRaw>;
+        /// A DSView CSV export switches to `csv` with its header's values.
+        fn import_plan(path: &str, format: &str) -> Result<ImportPlanRaw>;
+        /// Reads `path` with input module `format` into a new session and
+        /// makes it the active one; returns its id. Nothing is created on
+        /// failure (`loadFailed`, `import:<reason>`).
+        fn import_file(path: &str, format: &str, values: &Vec<ExportOptionValueRaw>) -> Result<i32>;
         /// Starts saving (`save`) or exporting; the work runs on a thread
         /// of StoreSession's.
         fn store_start(save: bool, path: &str, format: &str, request: &ExportRequestRaw) -> Result<()>;
