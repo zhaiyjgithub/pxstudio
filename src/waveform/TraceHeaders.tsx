@@ -24,6 +24,7 @@ import { t } from "../i18n";
 import { ColorPicker, hint, IconToggle, type IconName, Input } from "../ui";
 import { headerOptions, traceHeaderWidth } from "./headers";
 import type { WaveLane } from "./lanes";
+import { RowResizeHandle } from "./RowResizeHandle";
 import { heightChoices, heightLabel, type RowHeights } from "./rows";
 
 export interface TraceHeadersProps {
@@ -367,6 +368,7 @@ function ChannelHeader(props: TraceHeadersProps & { lane: WaveLane }) {
         </If>
       </If>
       <TraceBadge text={String(channel())} color={props.lane.color} testID={`trace-header:${channel()}:badge`} />
+      <RowResizeHandle lane={props.lane} heights={props.heights} testID={`trace-header:${channel()}:resize`} style={{ bottom: -4 }} />
     </View>
   );
 }

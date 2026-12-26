@@ -7,8 +7,16 @@ import type { DecoderState, TraceInfo } from "pxstudio-core";
 import { t } from "../i18n";
 import { type ChannelHeights, defaultLaneSizes, type LaneSizes, shownRows } from "./lanes";
 
-export type HeightChoice = "auto" | 1 | 2 | 4 | 8;
+/** Auto, or a multiplier of the lane's base size: the menu's 1X..8X, or any value between `minScale` and `maxScale` that a drag on the lane's edge sets. */
+export type HeightChoice = "auto" | number;
 export const heightChoices: readonly HeightChoice[] = ["auto", 1, 2, 4, 8];
+export const minScale = 0.5;
+export const maxScale = 8;
+/** The multiplier for a lane dragged to `height` points: its base size `base`, clamped and rounded to 0.01. */
+export const scaleFor = (height: number, base: number) => Math.round(Math.min(maxScale, Math.max(minScale, height / base)) * 100) / 100;
+/** A lane's base size: what 1X is. */
+export const baseHeight = (kind: "logic" | "decode" | "analog" | "dso" | "math", sizes: LaneSizes = defaultLaneSizes) =>
+  kind === "logic" ? sizes.logic : sizes.analog;
 export const heightLabel = (c: HeightChoice) => (c === "auto" ? t("wave.heightAuto") : `${c}X`);
 
 const storageKey = "waveform.rowHeights";
@@ -22,7 +30,7 @@ export function parseChoices(text: string | null): HeightChoices {
     if (!raw || typeof raw !== "object") return {};
     const out: Record<number, HeightChoice> = {};
     for (const [k, v] of Object.entries(raw)) {
-      if (heightChoices.includes(v as HeightChoice) && v !== "auto" && Number.isInteger(Number(k))) out[Number(k)] = v as HeightChoice;
+      if (typeof v === "number" && v >= minScale && v <= maxScale && Number.isInteger(Number(k))) out[Number(k)] = v;
     }
     return out;
   } catch {
@@ -54,7 +62,7 @@ export function channelHeights(
     const c = choices[t.index] ?? "auto";
     if (c === "auto") auto.push(t);
     else {
-      out[t.index] = base(t) * c;
+      out[t.index] = Math.round(base(t) * c);
       free -= out[t.index];
     }
   }
@@ -67,6 +75,10 @@ export interface RowHeights {
   choices: Accessor<HeightChoices>;
   choiceOf: (channel: number) => HeightChoice;
   set: (channel: number, choice: HeightChoice) => void;
+  /** Sets a multiplier; `save` false keeps it in memory only (while a drag runs). */
+  setScale: (channel: number, scale: number, save?: boolean) => void;
+  /** Writes the current choices to storage (the end of a drag). */
+  persist: () => void;
   reset: (channel: number) => void;
   resetAll: () => void;
 }
@@ -92,6 +104,15 @@ export function createRowHeights(): RowHeights {
       else next[channel] = choice;
       save(next);
     },
+    setScale: (channel, scale, persist = true) => {
+      const next = { ...choices(), [channel]: scale };
+      if (persist) save(next);
+      else {
+        touched = true;
+        choices.set(next);
+      }
+    },
+    persist: () => save(choices()),
     reset: (channel) => {
       if (choices()[channel] === undefined) return;
       const next = { ...choices() };

@@ -5,7 +5,7 @@ import { expect, open, test } from "nsh/test";
 import { App, type DecoderState, type TraceInfo } from "pxstudio-core";
 import { parseHex } from "../ui";
 import { defaultLaneSizes, layoutLanes } from "./lanes";
-import { channelHeights, parseChoices } from "./rows";
+import { channelHeights, parseChoices, scaleFor } from "./rows";
 import { headerWidths, parseVisible } from "./headers";
 import { channelList, decoderChannels } from "./TraceHeaders";
 
@@ -72,7 +72,7 @@ test("a math lane is a fixed analog-size lane after the traces", () => {
   expect(channelHeights(traces, [], {}, 24 + 96 + 2 * 50, defaultLaneSizes, true)).toEqual({ 0: 50, 1: 50 });
 });
 test("stored heights and hex colors are parsed strictly", () => {
-  expect(parseChoices('{"heights":{"0":2,"3":8,"5":"auto","6":3}}')).toEqual({ 0: 2, 3: 8 });
+  expect(parseChoices('{"heights":{"0":2,"3":8,"5":"auto","6":3.5,"7":99,"8":0.1}}')).toEqual({ 0: 2, 3: 8, 6: 3.5 });
   expect(parseChoices("nonsense")).toEqual({});
   expect(parseChoices(null)).toEqual({});
   expect(parseHex("#E5484D")).toBe("#e5484d");

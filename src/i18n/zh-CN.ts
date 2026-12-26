@@ -627,6 +627,7 @@ export const zhCN: Record<keyof typeof en, string> = {
   "wave.heightAuto": "自动",
   "wave.resetHeight": "重置高度",
   "wave.resetAllHeights": "重置所有高度",
+  "wave.resizeHeight": "调整 {name} 的高度",
   "wave.perDiv": "%{value}/格",
   "wave.addXCursor": "添加 X 光标",
   "wave.addYCursor": "添加 Y 光标",

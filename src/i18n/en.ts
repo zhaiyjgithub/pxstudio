@@ -627,6 +627,7 @@ export const en = {
   "wave.heightAuto": "Auto",
   "wave.resetHeight": "Reset Height",
   "wave.resetAllHeights": "Reset All Heights",
+  "wave.resizeHeight": "Resize height of {name}",
   "wave.perDiv": "%{value}/div",
   "wave.addXCursor": "Add X Cursor",
   "wave.addYCursor": "Add Y Cursor",

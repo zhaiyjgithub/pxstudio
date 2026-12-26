@@ -10,6 +10,7 @@ import { hoverMeasureEnabled, timeOriginOf } from "../measure/state";
 import { markedAnnotation } from "../decoder/selection";
 import { searchHit } from "../search/state";
 import { defaultLaneSizes, layoutLanes } from "../../waveform/lanes";
+import { HANDLE, RowResizeHandle } from "../../waveform/RowResizeHandle";
 import { channelHeights, rowHeights } from "../../waveform/rows";
 import { headerColumnWidth, TraceHeaders } from "../../waveform/TraceHeaders";
 import { type WaveContextMenu, Waveform } from "../../waveform/Waveform";
@@ -108,6 +109,16 @@ export function WaveformPanel(props: { core: Core }) {
               >
                 <EdgeNav core={core} session={s()} lanes={lanes()} scrollY={scrollY()} ruler={ruler} pointer={pointer()} />
                 <hover.Card />
+                <Each of={lanes().filter((l) => l.channel !== undefined && (l.kind === "logic" || l.kind === "analog" || l.kind === "dso"))} key={(l) => l.channel!}>
+                  {(lane) => (
+                    <RowResizeHandle
+                      lane={lane()}
+                      heights={rowHeights}
+                      testID={`lane-resize:${lane().channel}`}
+                      style={{ top: lane().y + lane().height - scrollY() - HANDLE / 2 }}
+                    />
+                  )}
+                </Each>
               </Waveform>
               <View class="shrink-0">
                 <View style={{ height: ruler }} />
