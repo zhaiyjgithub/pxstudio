@@ -310,7 +310,7 @@ test("each sampling Select has its caption on its left, PXTOOL's DEVICE, SAMPLE 
     // On the same line: the caption's middle is inside the Select's height.
     expect(Math.abs(c!.y + c!.height / 2 - (s!.y + s!.height / 2))).toBeLessThan(4);
   }
-  // Every Select keeps its chevron inside its box; "Demo Device" is cut short to fit the Device Select.
+  // Every Select keeps its chevron inside its box; the Device Select grows to the device name (up to max-w-56).
   for (const id of ["capture:device", "capture:mode", "capture:rate", "capture:depth", "capture:collect"]) chevronInside(app, id);
   // The eye is the toolbar's first control.
   const eye = app.layout("id:capture:triggers-visible")!;

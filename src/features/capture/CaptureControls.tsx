@@ -80,7 +80,7 @@ export function CaptureControls(props: { core: Core }) {
         <Select
           accessibilityLabel={t("capture.device")}
           testID="capture:device"
-          class="w-28"
+          class="w-fit min-w-28 max-w-56"
           items={deviceItems()}
           value={core.device()?.id ?? null}
           disabled={locked()}

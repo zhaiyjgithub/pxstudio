@@ -3103,6 +3103,7 @@ Workflow `p6-demo-parity`. Reference: `DSView/PXTOOL/pv/toolbars/samplingbar.cpp
 |---|---|---|
 | The Buffer combo lists durations (`1 ms`, `10 ms`, …) | Each row is the depth in samples, K/M/G in steps of 1024 (`128K`, `1M`, `16M`; up to 3 significant digits otherwise, `1.91M`), then the duration at the current rate in muted text (`128K · 5.243 ms`, the Measure panel's time format). The closed Select shows the depth only | The core stores a count, and the list stays the same when the rate changes; the duration answers PXTOOL's question on the same row. `128K · 5.243 ms` needs about 150pt; the Buffer Select is 96pt so that File and View fit at 1280pt, so the closed form is the compact depth |
 | Combo text clipped by Qt's elision | `src/ui` `Select`: the title shrinks and is cut short with one line, the chevron keeps its size, so it always sits inside the box (the Device Select drew "Demo Device" and its chevron past its border) | The fix is in the shared control, so every Select gets it |
+| A fixed-width Device combo | The toolbar's Device Select is as wide as the device's name (`w-fit min-w-28 max-w-56`); only a name past 224pt is cut short | "Demo D…" hid the open device's name; the name is what the control is for. Work mode stays 128pt so File and View still fit at 1280pt |
 
 ### Motion inventory
 
