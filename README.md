@@ -1,7 +1,7 @@
 <p align="center">
-  <img src="assets/pxstudio-logo.png" alt="PXStudio" height="96">
+  <img src="assets/pxstudio-logo.png" alt="PXStudio" height="84" valign="middle">
   &nbsp;&nbsp;<b>×</b>&nbsp;&nbsp;
-  <img src="assets/nsh-logo.svg" alt="NSH" height="96">
+  <img src="assets/nsh-logo.svg" alt="NSH" height="96" valign="middle">
 </p>
 
 <h1 align="center">PXStudio</h1>
