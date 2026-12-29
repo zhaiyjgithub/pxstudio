@@ -3,7 +3,9 @@ target/
 core/build/
 .agents/
 .worktrees/
-.kiro/
+.kiro/*
+# Project skills are shared; the rest of .kiro stays local.
+!.kiro/skills/
 .DS_Store
 .vscode/settings.json
 vcpkg_installed/
