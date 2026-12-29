@@ -1,6 +1,6 @@
 # Packaging PXStudio
 
-Status: macOS is built and verified (P6). Windows and Linux are not built yet ([gaps](#windows-and-linux)).
+Status: macOS and Windows are built and verified ([Windows](#windows)). Linux is not built yet ([gaps](#linux)).
 Design reference: `docs/nsh-ui-rewrite-design.md` §5.4–5.5 in the DSView repository.
 
 ## Build and post-process (macOS)
@@ -115,14 +115,67 @@ Not feasible on this machine: only `aarch64-apple-darwin` is installed in rustup
 architectures, and `lipo` on every bundled library and plugin. `PXSTUDIO_ARCH=x86_64` or `universal` is passed through to
 `nsh package` but the library step handles this Mac's architecture only.
 
-## Windows and Linux
+## Windows
+
+Needs what building on Windows needs (README, Windows build: Visual Studio's C++ tools, LLVM, `vcpkg install`), plus
+[Inno Setup 6](https://jrsoftware.org/isinfo.php) for the installer (`winget install JRSoftware.InnoSetup`).
+
+```powershell
+scripts\package-windows.ps1     # -> .nsh\out\PXStudio\, PXStudio.zip, PXStudio-setup.exe
+scripts\verify-windows.ps1      # checks the folder and runs a copy's self-test
+```
+
+`scripts\package-windows.ps1` (`-SkipPackage` reuses the last `nsh package`):
+
+1. `nsh package App.tsx --target windows`: the executable, `nsh\` (the compiled TSX), the zip and `PXStudio.iss`.
+2. Copies the C decoder plugins (`*_c.dll`, 215) from the release runner's core build
+   (`<CARGO_TARGET_DIR or target>\runner\build\pxstudio-core\<hash>\out\build\lib\c_decoders`, or `PXSTUDIO_DECODER_DIR`)
+   into `c_decoders\`.
+3. Copies `core\resources\{demo,res}` into `resources\`.
+4. Copies the DLLs the executable and the plugins import from vcpkg (`vcpkg_installed\x64-windows\bin`), and theirs,
+   next to the executable: glib, intl, iconv, pcre2, libusb, zlib and fftw3. Windows looks for a program's DLLs
+   in its own folder first; a plugin loaded by path finds them there too.
+5. Adds `c_decoders` and `resources` to the script's `[InstallDelete]`, so an upgrade replaces them, and compiles
+   `PXStudio-setup.exe` and `PXStudio.zip` again with everything in them.
+
+`src/paths.rs` looks for `c_decoders\` and `resources\demo` next to the executable before the development paths.
+
+The installer is nsh's: no administrator rights, installs for the current user into `%LOCALAPPDATA%\Programs\PXStudio`,
+a Start menu entry, an entry in Installed apps that uninstalls it, and the next version's installer upgrades in place.
+The package is 91 MB unpacked (the plugins are 6 MB of it, the DLLs next to the executable 26 MB); the installer is 26 MB
+and the zip 37 MB.
+
+`scripts\verify-windows.ps1 [-Package <folder>]` checks:
+
+- the parts (`PXStudio.exe`, `c_decoders\`, `resources\demo`, `resources\res`, `nsh\bundle.nshc`);
+- that every DLL the executable, the bundled DLLs and the plugins import (`llvm-readobj --coff-imports`) is in the
+  package or in Windows;
+- a copy of the package in a new `%TEMP%\pxstudio-verify-*` folder, run with `PATH` set to Windows' folders only and
+  `--pxstudio-selftest` (as on macOS): its `PXSTUDIO-SELFTEST` line, read from the app's log
+  (`%APPDATA%\com.pxlogic.pxstudio\logs\app.log`; a packaged app logs there, not to the console), must be `"ok":true`,
+  and every module the process loads must be the copy's or Windows'. Quit PXStudio first: `singleInstance` would
+  hand the launch to the running one.
+
+Checked here: the folder, and an installation by `PXStudio-setup.exe /VERYSILENT /CURRENTUSER /DIR=...` (281 files),
+pass every check (demo device capture, 215 plugins, `uart_c` and `i2c_c` decode); the silent uninstaller removes the
+folder and the Installed apps entry.
+
+Not done:
+
+- **USB driver.** The DSLogic, DSCope and PXLogic are opened through libusb, which needs Windows' WinUSB driver bound to
+  the device. Windows does that by itself only when the device's firmware reports a WinUSB compatible ID (Microsoft OS
+  descriptors); otherwise the device shows as an unknown device until a driver package (an `.inf` and a signed `.cat`
+  naming its VID/PID) is installed, as DSView's installer does. nsh's installer installs no drivers. Whether these
+  devices need one is not checked yet; on a PC where DSView or PXTOOL installed it, PXStudio uses it as is, and for
+  testing [Zadig](https://zadig.akeo.ie/) can bind WinUSB to the device. The demo device needs nothing.
+- **Signing.** The executable and the installer are not signed, so SmartScreen warns on the first run ("More info",
+  "Run anyway"). Sign both with `signtool` and a code-signing certificate for distribution.
+- **ARM64.** Only x64 is built (`vcpkg_installed\x64-windows`).
+
+## Linux
 
 Not built here. Next steps:
 
-- **Windows**: `nsh package App.tsx --target windows` (Inno Setup installer). Bundle the core's DLLs (glib, intl, libusb,
-  fftw3) next to the executable, the plugins as `c_decoders\*.dll` and `resources\{demo,res}`;
-  add the lookup for those folders to `src/paths.rs` (only the macOS bundle layout exists) with a test; install the
-  WinUSB driver for the DSLogic/DSCope as DSView does; sign with signtool.
 - **Linux**: `nsh package App.tsx --target linux` (directory and `.tar.gz`). Bundle the shared objects with an `$ORIGIN`
   rpath (`patchelf`), plugins as `c_decoders/*.so`, resources next to the binary, and install `DreamSourceLab.rules`
   (already in `core/resources`) into udev; decide between a bundled glibc-compatible build and an AppImage.

@@ -70,7 +70,9 @@ PXTOOL(基于 DSView)的界面由 Qt Widgets + QSS 构成。PXStudio 保留它�
 
 ## 性能对比
 
-在同一台机器上对比 PXStudio(NSH)与 PXTOOL(Qt)的 macOS 版本。
+在同一台机器上对比 PXStudio(NSH)与 PXTOOL(Qt)的发布包,按平台分别测量。数字来自一台机器上的少量运行,仅作量级参考;用各平台的脚本在你的机器上复现。
+
+### macOS
 
 > 测试环境:Apple M4,macOS 27.2.1,PXStudio 为 `nsh package` 的 release 包,PXTOOL 为 `/Applications/PXTOOL.app`。
 > 启动时间为从进程启动到出现第一个窗口,5 次取中位数;内存为启动 6 秒后空闲(未采集)的 RSS,取 2~3 次。
@@ -101,7 +103,43 @@ scripts/bench-macos.sh                          # 默认比较 .nsh/out/PXStudio
 scripts/bench-macos.sh path/to/A.app path/to/B.app
 ```
 
-尚未测量的项目(欢迎补充):大数据量波形滚动帧率、百万行协议列表滚动、100 MB `.dsl` 文件打开耗时、解码吞吐、Windows / Linux 体积。
+### Windows
+
+> 测试环境:Intel Core i5-1340P,32 GB 内存,NVMe SSD,Windows 11(build 26300)。PXStudio 为 `scripts\package-windows.ps1` 生成的 `.nsh\out\PXStudio`,PXTOOL 为它的发布包 `PXTOOL-1.0.0-win64.zip` 解压后的文件夹。
+> 两者都只用 Windows 自己的目录作为 `PATH` 启动。首窗口时间为从进程启动到出现顶层窗口,先丢弃 1 次预热运行(新可执行文件第一次启动时 Defender 会扫描),再取 5 次的中位数;内存为启动 6 秒后空闲(未采集)的工作集(working set,相当于 RSS)和私有内存,取 5 次中位数。
+> 另一轮测量中首窗口中位数为 PXTOOL 4.59 s、PXStudio 0.36 s:数字会有波动,量级不变。
+
+| 指标 | PXTOOL (Qt) | PXStudio (NSH) | 变化 |
+| --- | --- | --- | --- |
+| 下载体积 | 80 MB(`.zip`) | **26 MB**(安装程序)/ 37 MB(`.zip`) | `.zip` −54% |
+| 解压后体积 | 201 MB | **91 MB** | −55% |
+| 其中 DLL | 158 MB(274 个) | 32 MB(223 个) | −80% |
+| 其中主程序 | 8.1 MB | 49 MB | 包含 UI 运行时与 Rust 代码 |
+| 首窗口时间(中位数) | 3.51 s | **0.30 s** | 约 12× 更快 |
+| 首窗口时间(范围) | 3.33 – 3.73 s | 0.28 – 0.51 s | |
+| 空闲内存(工作集) | ≈ 203 MB | **≈ 186 MB** | −9% |
+| 空闲内存(私有) | ≈ 163 MB | ≈ 147 MB | −10% |
+
+PXStudio 的 223 个 DLL 中,215 个是 C 解码器插件(共 5.9 MB),`dxcompiler.dll`(21 MB,wgpu 在 DirectX 12 上编译着色器用)是最大的一个,其余是 glib、libusb、fftw3 等 7 个依赖库(4 MB)。
+
+```text
+解压后体积 (MB)    PXTOOL   ████████████████████████████████████████ 201
+                   PXStudio ██████████████████▏                      91
+
+首窗口 (s)         PXTOOL   ████████████████████████████████████████ 3.51
+                   PXStudio ███▍                                     0.30
+
+空闲内存 (MB)      PXTOOL   ████████████████████████████████████████ 203
+                   PXStudio ████████████████████████████████████▌    186
+```
+
+```powershell
+scripts\package-windows.ps1                    # 先打包
+scripts\bench-windows.ps1                      # 默认比较 .nsh\out\PXStudio 与 ..\DSView\PXTOOL-1.0.0-win64.zip
+scripts\bench-windows.ps1 -PXStudio <文件夹> -PXTool <文件夹或 .zip> -Runs 5
+```
+
+尚未测量的项目(欢迎补充):大数据量波形滚动帧率、百万行协议列表滚动、100 MB `.dsl` 文件打开耗时、解码吞吐、Linux 体积与启动。
 
 ## 架构
 
@@ -141,22 +179,18 @@ C/C++ 内核在 Windows 上用 clang-cl + Ninja 编译(MSVC 的 cl 不支持解�
 
 前置条件:
 
-- Visual Studio 2022 Build Tools(C++ 工作负载 + Windows SDK,自带 CMake)
-- LLVM(`clang-cl`,默认装在 `C:\Program Files\LLVM`)和 Ninja
-- [vcpkg](https://github.com/microsoft/vcpkg):`vcpkg install glib libusb zlib fftw3 pkgconf nlohmann-json boost-optional --triplet x64-windows`
+- Visual Studio 2022 Build Tools:C++ 工作负载、Windows SDK,以及其中的“用于 Windows 的 C++ CMake 工具”(自带 CMake 和 Ninja)
+- [LLVM](https://github.com/llvm/llvm-project/releases)(提供 `clang-cl`,默认装在 `C:\Program Files\LLVM`)
+- [vcpkg](https://github.com/microsoft/vcpkg)(完整 clone,不要 `--depth 1`:`vcpkg.json` 用 `builtin-baseline` 固定版本)
 
-在 PowerShell 里设置好环境再运行 `nsh`(`$vp` 是 vcpkg 的 `installed\x64-windows`):
+在仓库根目录装一次依赖库(按 `vcpkg.json`,装到 `vcpkg_installed/`),之后和 macOS 一样直接用 `nsh`:
 
 ```powershell
-# 先进入 VS 的 x64 开发环境(vcvars64.bat),再:
-$vp = "$env:USERPROFILE\vcpkg\installed\x64-windows"
-$env:Path = "C:\Program Files\LLVM\bin;$vp\tools\pkgconf;$vp\bin;$env:Path"   # 另需 cmake、ninja 在 PATH 上
-$env:CMAKE_GENERATOR = "Ninja"; $env:CC = "clang-cl"; $env:CXX = "clang-cl"
-$env:LIBCLANG_PATH = "C:\Program Files\LLVM\bin"
-$env:PKG_CONFIG_PATH = "$vp\lib\pkgconfig"; $env:PKG_CONFIG_EXECUTABLE = "$vp\tools\pkgconf\pkgconf.exe"
-$env:CMAKE_PREFIX_PATH = $vp
+vcpkg install --triplet x64-windows
 nsh run
 ```
+
+不需要提前配置环境:`ext/pxstudio-core/build.rs` 会自己找到 vcpkg 的库和 pkgconf、`clang-cl`、CMake 与 Ninja(先找 `PATH`,再找 Visual Studio 自带的),并把 vcpkg 的 DLL 复制到生成的程序旁边。要换用别的位置,设置这些工具自己的变量:`VCPKG_INSTALLED_DIR` 或 `VCPKG_ROOT`、`VCPKG_TARGET_TRIPLET`、`PKG_CONFIG`、`CC`/`CXX`、`CMAKE`、`CMAKE_GENERATOR`。
 
 ## 命令速查
 
@@ -177,7 +211,10 @@ nsh add --path ext/<name>    # 添加新的 Rust nshm(先 cargo new --lib ext/<n
 | --- | --- |
 | `scripts/package-macos.sh` | 打包 macOS `.app`:加入 C 解码器、资源、依赖库并签名 |
 | `scripts/verify-macos.sh` | 校验包内无外部引用、签名有效、自检能采集并解码 |
-| `scripts/bench-macos.sh` | 体积 / 启动 / 内存对比 |
+| `scripts/package-windows.ps1` | 打包 Windows:文件夹、`.zip` 和安装程序,加入 C 解码器、资源和 DLL |
+| `scripts/verify-windows.ps1` | 校验依赖都在包内或系统中,在副本上自检能采集并解码 |
+| `scripts/bench-macos.sh` | macOS:体积 / 启动 / 内存对比 |
+| `scripts/bench-windows.ps1` | Windows:体积 / 启动 / 内存对比 |
 | `scripts/mcp-smoke.sh` | MCP 服务器冒烟测试 |
 
 ## 打包
@@ -187,7 +224,14 @@ scripts/package-macos.sh     # -> .nsh/out/PXStudio.app
 scripts/verify-macos.sh      # 在副本上启动并检查
 ```
 
-细节与 Windows / Linux 的缺口见 [docs/packaging.md](docs/packaging.md)。
+Windows(另需 Inno Setup 6:`winget install JRSoftware.InnoSetup`):
+
+```powershell
+scripts\package-windows.ps1  # -> .nsh\out\PXStudio\、PXStudio.zip、PXStudio-setup.exe
+scripts\verify-windows.ps1   # 在副本上启动并检查
+```
+
+安装程序不需要管理员权限,装在当前用户的 `%LOCALAPPDATA%\Programs\PXStudio`。目前没有签名,也不带 USB 驱动。细节与 Linux 的缺口见 [docs/packaging.md](docs/packaging.md)。
 
 ## 项目结构
 
