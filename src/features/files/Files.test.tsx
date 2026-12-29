@@ -1,18 +1,19 @@
 // Open, save and export on the demo device, with the real core: the dialogs,
 // the menu's shortcuts, the progress card and the errors. Headless tests cannot
-// drive the native save dialog (the test stands in for `pickSavePath`, which
+// drive the native save dialog (the test stands in for `FileDialog.saveFile`, which
 // records what it was asked) and cannot read the disk (no `fs` grant), so a
 // saved `.dsl` is checked by opening it again; an export's content is checked by
 // the core's own test (ext/pxstudio-core/tests/chain.rs). The files go to
-// /tmp, named with this run's id.
+// the temporary folder, named with this run's id.
 import { expect, open, test } from "nsh/test";
 import { App } from "pxstudio-core";
+import { baseName } from "./names";
 import { formatSample } from "../decoder/spec";
-import { fixtureHome } from "./testing/constants";
+import { fixtureHome, tempPath } from "./testing/constants";
 
 const run = Date.now().toString(36);
-const tmp = (name: string) => `/tmp/pxstudio-files-${run}-${name}`;
-const stamped = (ext: string) => `${fixtureHome}/Demo-Device-la-240102-030405.${ext}`;
+const tmp = (name: string) => tempPath(`pxstudio-files-${run}-${name}`);
+const stamped = (ext: string) => tempPath(`Demo-Device-la-240102-030405.${ext}`);
 
 interface Asked {
   title?: string | null;
@@ -32,7 +33,7 @@ const fixture = async (options: { answer?: string | null; storage?: Record<strin
     storage: options.storage ?? {},
     modules: {
       "nsh/desktop": {
-        pickSavePath: async (o: Asked) => {
+        "FileDialog.saveFile": async (o: Asked) => {
           asked.push(o);
           return options.answer ?? null;
         },
@@ -93,7 +94,7 @@ test("Open shows a path field and rejects what is not a data file", async () => 
   await app.press("label:Open…");
   await app.waitFor("label:File path");
   // The field starts in the last folder; the button waits for a path.
-  await app.waitFor(`Open field: ${fixtureHome}/`);
+  await app.waitFor(`Open field: ${tempPath("")}`);
   await app.clear("label:File path");
   await app.waitFor("Open field: ");
   expect(app.accessibility("role:button[Open]")?.disabled).toBe(true);
@@ -150,7 +151,7 @@ test("Save writes a .dsl the core reopens, and the Open dialog lists it as recen
   await app.waitFor(`Draft: ${stamped("dsl")}`);
   await typeInto(app, "label:Destination path", path);
   await app.press("role:button[Save]");
-  await app.waitFor("Saved " + path.split("/").pop(), { timeout: 30000 });
+  await app.waitFor("Saved " + baseName(path), { timeout: 30000 });
   await closed(app, "label:Destination path");
   await app.waitFor("Unsaved: no");
   // Open it again: the file opens in a tab of its own, and the Open dialog lists it.
@@ -160,14 +161,14 @@ test("Save writes a .dsl the core reopens, and the Open dialog lists it as recen
   await app.waitFor("label:File path");
   await typeInto(app, "label:File path", path);
   await app.press("role:button[Open]");
-  await app.waitFor("Opened " + path.split("/").pop(), { timeout: 30000 });
+  await app.waitFor("Opened " + baseName(path), { timeout: 30000 });
   const device = await App.device();
   await app.waitUntil(() => device()?.isFile === true, { timeout: 10000 });
   expect(device()?.path).toBe(path);
   await app.waitFor("Sessions: 2");
   await app.waitUntil(() => sessions().length === 2, { timeout: 10000 });
   expect(sessions()[1].active).toBe(true);
-  expect(app.accessibility(`id:session-tab:${sessions()[1].id}`)?.name).toBe(path.split("/").pop());
+  expect(app.accessibility(`id:session-tab:${sessions()[1].id}`)?.name).toBe(baseName(path));
   // The first tab kept its capture.
   await App.activateSession(first);
   const status = await (await App.session()).capture();
@@ -191,7 +192,7 @@ test("a path without .dsl gets it", async () => {
   await app.waitFor("label:Destination path");
   await typeInto(app, "label:Destination path", base);
   await app.press("role:button[Save]");
-  await app.waitFor("Saved " + base.split("/").pop() + ".dsl", { timeout: 30000 });
+  await app.waitFor("Saved " + baseName(base) + ".dsl", { timeout: 30000 });
 }, 180000);
 
 test("Export suggests CSV, and the format select changes the extension", async () => {
@@ -216,7 +217,7 @@ test("Export suggests CSV, and the format select changes the extension", async (
   const path = tmp("export.csv");
   await typeInto(app, "label:Destination path", path);
   await app.press("role:button[Export]");
-  await app.waitFor("Exported " + path.split("/").pop(), { timeout: 30000 });
+  await app.waitFor("Exported " + baseName(path), { timeout: 30000 });
   await closed(app, "label:Destination path");
 }, 240000);
 
@@ -228,11 +229,11 @@ test("an existing file asks for a second press, labelled Replace", async () => {
   await app.waitFor("label:Destination path");
   await typeInto(app, "label:Destination path", path);
   await app.press("role:button[Export]");
-  await app.waitFor(`${path.split("/").pop()} exists. Press Replace to overwrite it.`);
+  await app.waitFor(`${baseName(path)} exists. Press Replace to overwrite it.`);
   expect(app.count("label:Destination path")).toBe(1);
   expect(app.accessibility("role:button[Replace]")).not.toBeNull();
   await app.press("role:button[Replace]");
-  await app.waitFor("Exported " + path.split("/").pop(), { timeout: 30000 });
+  await app.waitFor("Exported " + baseName(path), { timeout: 30000 });
   await closed(app, "label:Destination path");
 }, 240000);
 
@@ -253,7 +254,7 @@ test("Browse takes the native save dialog's path and asks for the format's files
   expect(asked[0].filters).toEqual([{ name: csv.description, extensions: csv.extensions }]);
   // The native dialog confirmed any replace, so the next press writes.
   await app.press("role:button[Export]");
-  await app.waitFor("Exported " + picked.split("/").pop(), { timeout: 30000 });
+  await app.waitFor("Exported " + baseName(picked), { timeout: 30000 });
 }, 240000);
 
 test("Browse in the Save dialog asks for .dsl files; cancelling keeps the path", async () => {
@@ -335,7 +336,7 @@ test("Save… in the question writes the file, then closes the tab", async () =>
   expect(list().length).toBe(2);
   await typeInto(app, "label:Destination path", path);
   await app.press("role:button[Save]");
-  await app.waitFor("Saved " + path.split("/").pop(), { timeout: 30000 });
+  await app.waitFor("Saved " + baseName(path), { timeout: 30000 });
   await app.waitFor("Sessions: 1");
   await app.waitUntil(() => list().length === 1 && list()[0].id !== first, { timeout: 10000 });
   await backToFirstTab();
@@ -366,7 +367,7 @@ test("opening a file adds a tab and keeps the first tab's capture", async () => 
   await app.waitFor("label:File path");
   await typeInto(app, "label:File path", path);
   await app.press("role:button[Open]");
-  await app.waitFor("Opened " + path.split("/").pop(), { timeout: 30000 });
+  await app.waitFor("Opened " + baseName(path), { timeout: 30000 });
   await app.waitFor("Sessions: 2");
   expect(app.count("Save captured data?")).toBe(0);
   // The first tab still has its data and its flag; the file's tab is the saved one.
@@ -487,7 +488,7 @@ test("the rows and a format's own option are set in the dialog", async () => {
   const out = tmp("ascii.txt");
   await typeInto(app, "label:Destination path", out);
   await app.press("role:button[Export]");
-  await app.waitFor("Exported " + out.split("/").pop(), { timeout: 30000 });
+  await app.waitFor("Exported " + baseName(out), { timeout: 30000 });
 }, 240000);
 /** Shows the dialog on `format` (its description and extensions are the Select's item). */
 const pickFormat = async (app: App, format: { description: string; extensions: string[] }) => {
@@ -536,7 +537,7 @@ test("a text option is typed, kept and sent with the export", async () => {
   const out = tmp("charset.txt");
   await typeInto(app, "label:Destination path", out);
   await app.press("role:button[Export]");
-  await app.waitFor("Exported " + out.split("/").pop(), { timeout: 30000 });
+  await app.waitFor("Exported " + baseName(out), { timeout: 30000 });
 }, 240000);
 test("a value the core refuses fails the export with the core's error and writes nothing", async () => {
   const { app } = await fixture();
@@ -552,7 +553,7 @@ test("a value the core refuses fails the export with the core's error and writes
   const out = tmp("badwidth.txt");
   await typeInto(app, "label:Destination path", out);
   await app.press("role:button[Export]");
-  await app.waitFor("Could not export " + out.split("/").pop(), { timeout: 30000 });
+  await app.waitFor("Could not export " + baseName(out), { timeout: 30000 });
   expect(app.texts().some((t) => t.startsWith("Exported "))).toBe(false);
 }, 240000);
 test("a choice option lists the core's choices and sends the one picked", async () => {
@@ -628,7 +629,7 @@ test("cursors give the range, and two at one sample are an error", async () => {
     const out = tmp("range.csv");
     await typeInto(app, "label:Destination path", out);
     await app.press("role:button[Export]");
-    await app.waitFor("Exported " + out.split("/").pop(), { timeout: 30000 });
+    await app.waitFor("Exported " + baseName(out), { timeout: 30000 });
     // Both ends at the same cursor: an error and no export.
     await app.press("label:Export Data…");
     await app.waitFor("label:Export from");

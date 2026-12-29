@@ -1981,10 +1981,10 @@ pub struct PickOpenPathOptions {
     /// The file types offered (none: any).
     pub filters: Option<Vec<PathFilter>>,
 }
-/// The native dialog for `options`: one file, no folders.
-pub fn open_dialog_from(options: &PickOpenPathOptions) -> nsh_core::file_dialog::OpenDialog {
-    use nsh_core::file_dialog::{FileFilter, OpenDialog};
-    let mut dialog = OpenDialog::files().multiple(false);
+/// The native dialog for `options`; `open_file()` shows it for one file.
+pub fn open_dialog_from(options: &PickOpenPathOptions) -> nsh_core::file_dialog::FileDialog {
+    use nsh_core::file_dialog::{FileDialog, FileFilter};
+    let mut dialog = FileDialog::new();
     if let Some(title) = options.title.as_deref().filter(|t| !t.is_empty()) {
         dialog = dialog.title(title);
     }
@@ -2015,7 +2015,6 @@ mod tests {
         assert_eq!(d.directory.as_deref(), Some(std::path::Path::new("/tmp")));
         assert_eq!(d.filters.len(), 1);
         assert_eq!(d.filters[0].name, "PXStudio data");
-        assert!(d.picks_files() && !d.picks_folders());
         let bare = open_dialog_from(&PickOpenPathOptions::default());
         assert!(bare.title.is_none() && bare.directory.is_none() && bare.filters.is_empty());
     }

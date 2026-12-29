@@ -2,7 +2,7 @@
 // the options step, the DSView CSV detection, failures shown inline and the
 // new session tab. Headless tests may not write files (no `fs` grant), so the
 // core writes the fixtures: an instant capture of the demo device exported as
-// a DSView CSV and as ASCII text (a file no import format reads), under /tmp,
+// a DSView CSV and as ASCII text (a file no import format reads), under the temporary folder,
 // named with this run's id. The native open dialog is replaced by the test
 // (Storage `fake.open`). The core is one per process: the tests share it, and
 // each closes the tabs it opened.
@@ -10,10 +10,11 @@ import { expect, open, test } from "nsh/test";
 import { App } from "pxstudio-core";
 import { en } from "../../i18n/en";
 import { zhCN } from "../../i18n/zh-CN";
+import { fixtureHome, tempPath } from "../files/testing/constants";
 import { importFormatIds } from "./formats";
 
 const run = Date.now().toString(36);
-const tmp = (name: string) => `/tmp/pxstudio-import-${run}-${name}`;
+const tmp = (name: string) => tempPath(`pxstudio-import-${run}-${name}`);
 const csvPath = tmp("capture.csv");
 const textPath = tmp("capture.txt");
 const csvTitle = `pxstudio-import-${run}-capture`;
@@ -81,7 +82,7 @@ test("Import Other Formats picks the format from the extension and asks for its 
   await toSampleRate(app);
   // The file dialog offered every format's types and started in the Open folder.
   expect(asked(app).title).toBe("Import Other Formats");
-  expect(asked(app).directory).toBe("/tmp");
+  expect(asked(app).directory).toBe(fixtureHome);
   expect(asked(app).filters[0].name).toBe("All supported files");
   // Chosen by its extension, the CSV is not a switch of format.
   expect(app.count(`text:${en["import.detectedCsv"]}`)).toBe(0);

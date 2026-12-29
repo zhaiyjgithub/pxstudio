@@ -4,6 +4,8 @@
 // what they change.
 import { expect, open, test } from "nsh/test";
 import { App } from "pxstudio-core";
+import { baseName } from "../files/names";
+import { tempPath } from "../files/testing/constants";
 import { defaultRows, protocolFileName } from "./ProtocolExport";
 import { formatSample, plain } from "./spec";
 // A removal made here is not an event the app's own copy of the decoder list hears (the app is one realm, and its
@@ -597,14 +599,14 @@ test("Export in the Protocol panel writes the chosen rows through the save dialo
     // No core yet.
   }
   const asked: { title?: string | null; fileName?: string | null; filters?: unknown }[] = [];
-  const out = `/tmp/pxstudio-protocol-${Date.now().toString(36)}`;
+  const out = tempPath(`pxstudio-protocol-${Date.now().toString(36)}`);
   const app = await open("../../../App.tsx", {
     platform: "macos",
     width: 1280,
     height: 800,
     modules: {
       "nsh/desktop": {
-        pickSavePath: async (o: { title?: string | null; fileName?: string | null; filters?: unknown }) => {
+        "FileDialog.saveFile": async (o: { title?: string | null; fileName?: string | null; filters?: unknown }) => {
           asked.push(o);
           return out;
         },
@@ -631,7 +633,7 @@ test("Export in the Protocol panel writes the chosen rows through the save dialo
     await app.press("label:Protocol export format");
     await app.press("role:option[Text (.txt)]");
     await app.press("id:protocol:export-run");
-    await app.waitFor("Exported " + out.split("/").pop() + ".txt", { timeout: 30000 });
+    await app.waitFor("Exported " + baseName(out) + ".txt", { timeout: 30000 });
     expect(asked).toHaveLength(1);
     expect(asked[0].title).toBe("Export Protocol List");
     expect(asked[0].fileName).toMatch(/^decoder-\d{6}-\d{6}\.txt$/);

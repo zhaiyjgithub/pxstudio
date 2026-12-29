@@ -275,8 +275,9 @@ mod tests {
     fn csv_targets_follow_pxtools_names() {
         let dir = Path::new("/out");
         let t = targets(dir, "csv", true, &[0, 3], &[]);
-        let names: Vec<_> = t.iter().map(|t| t.path.to_str().unwrap().to_string()).collect();
-        assert_eq!(names, ["/out/channel_0.csv", "/out/channel_3.csv"]);
+        // Paths compare by component, so the separator Windows joins with (`\`) matches too.
+        let names: Vec<_> = t.iter().map(|t| t.path.clone()).collect();
+        assert_eq!(names, [Path::new("/out/channel_0.csv"), Path::new("/out/channel_3.csv")]);
         assert_eq!(t[1].channels, Some(vec![3]));
         let t = targets(dir, "csv", true, &[1], &[2]);
         assert_eq!(t.len(), 2);

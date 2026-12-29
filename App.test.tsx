@@ -34,8 +34,10 @@ test("the core lists the demo device and captures from it", async () => {
 }, 180000);
 
 test("the waveform zooms, pans, moves a cursor and opens its menu", async () => {
-  // A desktop, where a mouse wheel and a secondary button exist.
-  const app = await open("./App.tsx", { platform: "macos", width: 1200, height: 800 });
+  // A desktop, where a mouse wheel and a secondary button exist. Wide enough that the
+  // toolbar's View group (Zoom Out, Zoom to Fit) stays out of More with any host's fonts:
+  // at 1200 Windows' wider text folds it away (overflow is src/ui/Toolbar.test.tsx's).
+  const app = await open("./App.tsx", { platform: "macos", width: 1700, height: 800 });
   await app.waitFor("id:status-bar", { timeout: 150000 });
   await app.waitFor("id:waveform");
   const session = await App.session();

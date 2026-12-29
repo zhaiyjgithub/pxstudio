@@ -18,6 +18,36 @@ use pxstudio_core::{
 
 const TIMEOUT: u64 = 60_000;
 
+/// The bytes of entry `name` of the zip at `path` (a .dsl).
+fn read_entry(path: &std::path::Path, name: &str) -> Vec<u8> {
+    use std::io::Read;
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
+    let mut bytes = Vec::new();
+    archive.by_name(name).unwrap().read_to_end(&mut bytes).unwrap();
+    bytes
+}
+
+/// Rewrites the zip at `path` with entry `name` removed, or replaced by `bytes`;
+/// every other entry is copied as it is.
+fn rewrite_entry(path: &std::path::Path, name: &str, bytes: Option<&[u8]>) {
+    use std::io::Write;
+    let source = std::fs::read(path).unwrap();
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(source)).unwrap();
+    let mut out = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+    for i in 0..archive.len() {
+        let entry = archive.by_index_raw(i).unwrap();
+        if entry.name() != name {
+            out.raw_copy_file(entry).unwrap();
+        }
+    }
+    if let Some(bytes) = bytes {
+        let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        out.start_file(name, options).unwrap();
+        out.write_all(bytes).unwrap();
+    }
+    out.finish().unwrap();
+}
+
 unsafe extern "C" {
     fn ds_trigger_get_en() -> u16;
 }
@@ -221,13 +251,7 @@ fn demo_trigger_configuration_and_status() {
         // The same file without the key (an older .dsl) shows the defaults.
         let old = dir.join("old.dsl");
         std::fs::copy(&path, &old).unwrap();
-        let session = std::process::Command::new("zip")
-            .args(["-q", "-d"])
-            .arg(&old)
-            .arg("session")
-            .status()
-            .expect("zip");
-        assert!(session.success());
+        rewrite_entry(&old, "session", None);
         api::open_file(old.to_string_lossy().into_owned()).await.expect("a file without a trigger opens");
         api::wait_for_capture(TIMEOUT).await.expect("the file is read");
         let state = api::trigger_state().await.unwrap();
@@ -251,9 +275,8 @@ fn demo_trigger_configuration_and_status() {
         // set one, so the saved file's trigger entry is rewritten as a device with it saves it.
         let advanced_file = dir.join("advanced.dsl");
         std::fs::copy(&path, &advanced_file).unwrap();
-        let session = std::process::Command::new("unzip").arg("-p").arg(&advanced_file).arg("session").output().expect("unzip");
-        assert!(session.status.success());
-        let mut session: serde_json::Value = serde_json::from_slice(&session.stdout).expect("the session entry");
+        let mut session: serde_json::Value =
+            serde_json::from_slice(&read_entry(&advanced_file, "session")).expect("the session entry");
         let stages: Vec<serde_json::Value> = advanced
             .stages
             .iter()
@@ -271,14 +294,7 @@ fn demo_trigger_configuration_and_status() {
         logic["position"] = advanced.position.into();
         logic["enabled"] = advanced.enabled.into();
         logic["stages"] = stages.into();
-        let entry = dir.join("session");
-        std::fs::write(&entry, serde_json::to_vec(&session).unwrap()).unwrap();
-        let zipped = std::process::Command::new("zip")
-            .current_dir(&dir)
-            .args(["-q", "advanced.dsl", "session"])
-            .status()
-            .expect("zip");
-        assert!(zipped.success());
+        rewrite_entry(&advanced_file, "session", Some(&serde_json::to_vec(&session).unwrap()));
         api::open_file(advanced_file.to_string_lossy().into_owned()).await.expect("open the advanced file");
         api::wait_for_capture(TIMEOUT).await.expect("the file is read");
         let state = api::trigger_state().await.unwrap();

@@ -3,6 +3,7 @@
 // what they change (the trigger, the work mode, the collect mode).
 import { expect, open, test } from "nsh/test";
 import { App, type LogicTrigger } from "pxstudio-core";
+import { tempPath } from "../files/testing/constants";
 import { clampPosition, parseHex, showHex } from "./pattern";
 
 type Session = Awaited<ReturnType<typeof App.session>>;
@@ -304,7 +305,7 @@ test("a file shows the trigger saved with it, locked, and the demo's defaults co
   const app = await shell();
   const { session, trigger } = await ready(app);
   await openTrigger(app);
-  const path = "/tmp/pxstudio-trigger-test.dsl";
+  const path = tempPath("pxstudio-trigger-test.dsl");
   const saved: LogicTrigger = { ...trigger().logic, enabled: true, position: 30, simple: `R${"X".repeat(2)}1${"X".repeat(trigger().logic.simple.length - 4)}` };
   await session.setLogicTrigger(saved);
   await app.waitUntil(() => trigger().logic.position === 30, { timeout: 5000 });

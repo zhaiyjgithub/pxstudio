@@ -12,6 +12,7 @@ import { ShellTitleBar } from "../../../shell/TitleBar";
 import { Toaster } from "../../../ui";
 import { filesOf, realDeps } from "../../files/files";
 import { FilesHost } from "../../files/FilesHost";
+import { fixtureHome } from "../../files/testing/constants";
 import { importOf } from "../import";
 const shell: ShellActions = {
   panelVisible: () => true,
@@ -30,7 +31,7 @@ function Body() {
   void loadLanguage();
   const core = createCore();
   const asked = signal("none");
-  const files = filesOf(core, { ...realDeps, homeDir: () => "/tmp" });
+  const files = filesOf(core, { ...realDeps, homeDir: () => fixtureHome });
   const importer = importOf(core, files, {
     pickOpenPath: async (options) => {
       asked.set(JSON.stringify(options));

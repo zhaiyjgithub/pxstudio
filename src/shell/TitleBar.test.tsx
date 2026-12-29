@@ -5,6 +5,8 @@
 // tests share its sessions and each one puts them back.
 import { expect, open, test } from "nsh/test";
 import { App } from "pxstudio-core";
+import { baseName } from "../features/files/names";
+import { tempPath } from "../features/files/testing/constants";
 
 const fixture = () => open("./testing/Fixture.tsx", { platform: "macos", width: 1100, height: 400 });
 type Shell = Awaited<ReturnType<typeof fixture>>;
@@ -169,7 +171,7 @@ test("a file opens in a tab of its own and keeps the first tab's data", async ()
   const status = await session.capture();
   await session.start(true);
   await app.waitUntil(() => status().haveData && status().state === "stopped", { timeout: 30000 });
-  const path = `/tmp/pxstudio-tabs-${Date.now().toString(36)}.dsl`;
+  const path = tempPath(`pxstudio-tabs-${Date.now().toString(36)}.dsl`);
   await session.save(path, () => {});
   await App.openFileInNewTab(path);
   await app.waitFor("Sessions: 2");
@@ -177,7 +179,7 @@ test("a file opens in a tab of its own and keeps the first tab's data", async ()
   await app.waitFor("File: yes");
   const [, file] = sessions();
   expect(file.kind).toBe("file");
-  expect(app.accessibility(tab(file.id))?.name).toBe(path.split("/").pop());
+  expect(app.accessibility(tab(file.id))?.name).toBe(baseName(path));
   expect(app.accessibility(tab(file.id))?.selected).toBe(true);
   // The first tab still holds its capture.
   await app.press(tab(first));

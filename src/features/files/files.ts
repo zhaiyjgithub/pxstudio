@@ -6,7 +6,7 @@
 // One controller per core (`filesOf`), made by whichever of the commands
 // and the host asks first.
 import { cleanup, computed, effect, Storage, signal, untracked, type Accessor } from "nsh";
-import { Application, pickSavePath, type PickSavePathOptions } from "nsh/desktop";
+import { Application, FileDialog, type SaveFileOptions } from "nsh/desktop";
 import { exists } from "fs/promises";
 import { homedir } from "os";
 import { App, type ConfigLoadResult, type CurrentDevice, type ExportFormat, type ExportOption, type PickOpenPathOptions } from "pxstudio-core";
@@ -54,7 +54,7 @@ export const storageKeys = {
 /** What the controller reaches outside the core; tests replace it. */
 export interface FilesDeps {
   /** The native save dialog; `null` when the user cancels. */
-  pickSavePath: (options: PickSavePathOptions) => Promise<string | null>;
+  pickSavePath: (options: SaveFileOptions) => Promise<string | null>;
   /** The native open dialog; `null` when the user cancels. */
   pickOpenPath: (options: PickOpenPathOptions) => Promise<string | null>;
   exists: (path: string) => Promise<boolean>;
@@ -66,7 +66,7 @@ export interface FilesDeps {
 }
 
 export const realDeps: FilesDeps = {
-  pickSavePath,
+  pickSavePath: (options) => FileDialog.saveFile(options),
   pickOpenPath: (options) => App.pickOpenPath(options),
   // A path the app may not read is "unknown": the write goes on and the core replaces the file.
   exists: async (path) => {

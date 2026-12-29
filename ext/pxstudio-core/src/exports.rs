@@ -153,6 +153,15 @@ impl App {
         pump::ensure();
         global::<Vec<LogLine>>()
     }
+    /// The system's folder for temporary files, without a trailing
+    /// separator: `$TMPDIR` (else `/tmp`) on macOS and Linux, `%TEMP%` on
+    /// Windows. Grants no file access.
+    pub fn temp_dir() -> String {
+        let dir = std::env::temp_dir().to_string_lossy().into_owned();
+        let trimmed = dir.trim_end_matches(['/', '\\']);
+        // Keep a root ("/", "C:\") whole.
+        if trimmed.is_empty() || trimmed.ends_with(':') { dir } else { trimmed.to_owned() }
+    }
     /// The active session, once the core has started.
     pub async fn session() -> Result<Session, JsError> {
         settle(DEVICE_CHANGE).await?;
@@ -217,9 +226,8 @@ impl App {
     /// `invalidState` when the dialog cannot show.
     pub async fn pick_open_path(options: Option<PickOpenPathOptions>) -> Result<Option<String>, JsError> {
         let dialog = open_dialog_from(&options.unwrap_or_default());
-        match pick_paths(dialog).await {
-            Ok(Some(paths)) => Ok(paths.into_iter().next().map(|p| p.to_string_lossy().into_owned())),
-            Ok(None) => Ok(None),
+        match dialog.open_file().await {
+            Ok(path) => Ok(path.map(|p| p.to_string_lossy().into_owned())),
             Err(text) => Err(PxError::new(crate::error::PxErrorCode::InvalidState, text).into()),
         }
     }

@@ -8,7 +8,7 @@ links = "pxcore"
 [workspace]
 
 [dependencies]
-nsh-core = "0.10.0"
+nsh-core = "0.11.1"
 cxx = "1"
 futures-channel = "0.3"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
@@ -17,6 +17,9 @@ serde_json = "1"
 tiny_http = "0.12"
 futures-executor = "0.3"
 
+[dev-dependencies]
+# tests/trigger.rs edits a saved .dsl (a zip) without the zip/unzip programs, which Windows lacks.
+zip = { version = "2", default-features = false, features = ["deflate"] }
 [build-dependencies]
 cxx-build = "1"
 cmake = "0.1"

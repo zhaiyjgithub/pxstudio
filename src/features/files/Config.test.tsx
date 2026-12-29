@@ -3,15 +3,16 @@
 // buttons stand in for the commands, which the app wires as config.load, config.store, config.default). The native
 // dialogs are replaced by the test: the save dialog answers `answer` and records
 // what it was asked, the open dialog answers from Storage `fake.open`. The core
-// writes and reads the files (headless tests have no `fs` grant), under /tmp.
+// writes and reads the files (headless tests have no `fs` grant), under the temporary folder.
 // The session is shared by every test of the run: each puts back what it changed.
 import { expect, open, test } from "nsh/test";
 import { App } from "pxstudio-core";
-import { fixtureHome } from "./testing/constants";
+import { baseName } from "./names";
+import { fixtureHome, tempPath } from "./testing/constants";
 
 const run = Date.now().toString(36);
-const tmp = (name: string) => `/tmp/pxstudio-config-${run}-${name}`;
-const base = (path: string) => path.split("/").pop()!;
+const tmp = (name: string) => tempPath(`pxstudio-config-${run}-${name}`);
+const base = (path: string) => baseName(path);
 
 interface Asked {
   title?: string | null;
@@ -31,7 +32,7 @@ const fixture = async (options: { answer?: string | null; load?: string } = {}) 
     storage: options.load ? { "fake.open": JSON.stringify({ path: options.load }) } : {},
     modules: {
       "nsh/desktop": {
-        pickSavePath: async (o: Asked) => {
+        "FileDialog.saveFile": async (o: Asked) => {
           asked.push(o);
           return options.answer ?? null;
         },
