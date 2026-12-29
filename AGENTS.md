@@ -38,10 +38,14 @@ analyzer and oscilloscope capture, waveform viewing, measurement and protocol de
   free to present them differently.
 - State ownership: device, session, capture, traces, viewport and cursors live in Rust;
   TSX reads them through accessors and changes them through Rust methods.
-- Look NSH APIs up in `.nsh/types`, the nsh crate sources at the pinned version (0.10) and the
+- Look NSH APIs up in `.nsh/types`, the nsh crate sources at the pinned version (0.11) and the
   docs snapshot in `docs/nsh/` (start from `docs/nsh/llms.txt`); never write an API by analogy
   with another framework. Don't use WebFetch for nsh.dev (its domain check fails) or the
-  `nsh-preview` MCP docs tool (it serves NSH 0.8, not 0.10).
+  `nsh-preview` MCP docs tool (it serves NSH 0.8, not 0.11). Build with the `nsh` CLI of the
+  same version (0.11.1): an older CLI links a second, newer `nsh-core` (nsh #7410, fixed in 0.11.0).
+- Windows: the core builds with clang-cl and Ninja against vcpkg's libraries; `core/compat/msvc/`
+  supplies the POSIX headers the MSVC C runtime lacks. Keep new core code to POSIX calls those
+  headers (or `_WIN32` branches) cover, and tests to paths from `App.tempDir()`, never `/tmp`.
 
 ## Commands
 

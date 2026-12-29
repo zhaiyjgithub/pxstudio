@@ -504,7 +504,7 @@ PXTOOL reference: `pv/toolbars/filebar.cpp`, `mainwindow.cpp` (`on_load_file`, `
 
 - `FilesHost` (`src/features/files/FilesHost.tsx`) is mounted once in the shell root, after the Toaster: it draws the Open, Save and Export dialogs, the "Save captured data?" alert and the progress card.
 - File menu: Open… (`mod+o`), Open Recent, Import (Import Other Formats… and one item per format), Save Data… (`mod+s`), Export Data… (`mod+e`). The toolbar's File group (open, save, export) has priority 0, so it is the first to collapse into More.
-- Save and export use the native save dialog (`pickSavePath`) or a typed path. Open has a path field and the recent files only: NSH 0.10's `Picker.pickFiles` returns bytes, not a path, and the core opens by path.
+- Save and export use the native save dialog (`FileDialog.saveFile` since NSH 0.11; `pickSavePath` before) or a typed path. Open has a path field and the recent files only: NSH 0.10's `Picker.pickFiles` returns bytes, not a path, and the core opens by path.
 
 ### What NSH 0.10 gives
 

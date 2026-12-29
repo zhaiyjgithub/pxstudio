@@ -152,10 +152,13 @@ import type {
   DiffFile,
   DiffHunk,
   DiffLineRange,
+  DiffRevealOptions,
   DiffSeparator,
   DiffStats,
   DiffViewProps,
   DiffViewRef,
+  DiffVisibleLines,
+  DiffVisibleRange,
   DockAreaLayout,
   DockNode,
   DockRegion,
@@ -270,6 +273,7 @@ walkthroughs, see the [Navigation guide](https://nsh.dev/docs/navigation.md) and
 | [`Collapsible`](https://nsh.dev/elements/collapsible.md) | `collapsible()` | A region whose content expands and collapses; the app owns `open` and its trigger. |
 | [`Accordion`](https://nsh.dev/elements/accordion.md), [`AccordionItem`](https://nsh.dev/elements/accordion.md), [`AccordionHeader`](https://nsh.dev/elements/accordion.md), [`AccordionTrigger`](https://nsh.dev/elements/accordion.md), [`AccordionPanel`](https://nsh.dev/elements/accordion.md) | `accordion()`, `accordion_item()`, `accordion_header()`, `accordion_trigger()`, `accordion_panel()` | Stacked sections that expand and collapse under their headings, one at a time or several (`multiple`); the app owns `value`, the open items. |
 | [`OtpInput`](https://nsh.dev/elements/otp-input.md) | `otp_input()` | A one-time code in cells the app styles; the app owns `value`, `onComplete` tells when it is full. |
+| [`ShortcutInput`](https://nsh.dev/elements/shortcut-input.md) | `shortcut_input()` | Records a keyboard shortcut as the keystroke text `keymap` takes; the app owns `value`. |
 | [`Pagination`](https://nsh.dev/elements/pagination.md) | `pagination()` | The pages of a set: Previous, the pages around the current one with ellipses, the app's children and Next; the app owns `page`. |
 | [`Command`](https://nsh.dev/elements/command.md) | `command()` | A command palette: a search field over the app's commands, filtered natively by label and keywords, in a virtualized list; Return or a press chooses (`onSelect`), in a `Dialog` for a Cmd+K palette. |
 | [`Tree`](https://nsh.dev/elements/tree.md) | `tree()` | Items that hold items, virtualized: expanded and collapsed, one selected, one stop of the keyboard focus; the app owns `expanded` and `selected` or the tree keeps its own. |

@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <img alt="NSH" src="https://img.shields.io/badge/NSH-0.10-2fbe0f">
+  <img alt="NSH" src="https://img.shields.io/badge/NSH-0.11-2fbe0f">
   <img alt="UI" src="https://img.shields.io/badge/UI-TSX%20%2B%20nsh--shadcn-blue">
   <img alt="Core" src="https://img.shields.io/badge/core-Rust%20%2B%20C%2FC%2B%2B-orange">
   <img alt="License" src="https://img.shields.io/badge/license-GPL-lightgrey">
@@ -122,9 +122,10 @@ scripts/bench-macos.sh path/to/A.app path/to/B.app
 
 前置条件:
 
-- [NSH](https://nsh.dev) CLI(版本 0.10,与 `nsh.json` 一致)
+- [NSH](https://nsh.dev) CLI 0.11.1(与 `ext/*/Cargo.toml` 的 `nsh-core` 版本一致;更旧的 CLI 会链接两个 `nsh-core`,见 nsh #7410)
 - Rust 工具链(stock rustup + cargo)
 - macOS 需要 Xcode Command Line Tools;打包还需要 `codesign`、`otool`
+- Windows 见下方 [Windows 构建](#windows-构建)
 
 ```sh
 git clone https://github.com/zhaiyjgithub/pxstudio.git
@@ -133,6 +134,29 @@ nsh run          # 构建并启动,用 Demo Device 即可体验全部功能
 ```
 
 启动后在工具栏选择 **Demo Device**,点击 **Start** 采集,波形和解码结果会立刻出现。TSX 修改是热更新,Rust 修改会自动重建并重启。
+
+### Windows 构建
+
+C/C++ 内核在 Windows 上用 clang-cl + Ninja 编译(MSVC 的 cl 不支持解码器里的 GNU 语法),依赖库来自 vcpkg。`core/compat/msvc/` 补齐 MSVC C 运行时缺少的 POSIX 头文件。
+
+前置条件:
+
+- Visual Studio 2022 Build Tools(C++ 工作负载 + Windows SDK,自带 CMake)
+- LLVM(`clang-cl`,默认装在 `C:\Program Files\LLVM`)和 Ninja
+- [vcpkg](https://github.com/microsoft/vcpkg):`vcpkg install glib libusb zlib fftw3 pkgconf nlohmann-json boost-optional --triplet x64-windows`
+
+在 PowerShell 里设置好环境再运行 `nsh`(`$vp` 是 vcpkg 的 `installed\x64-windows`):
+
+```powershell
+# 先进入 VS 的 x64 开发环境(vcvars64.bat),再:
+$vp = "$env:USERPROFILE\vcpkg\installed\x64-windows"
+$env:Path = "C:\Program Files\LLVM\bin;$vp\tools\pkgconf;$vp\bin;$env:Path"   # 另需 cmake、ninja 在 PATH 上
+$env:CMAKE_GENERATOR = "Ninja"; $env:CC = "clang-cl"; $env:CXX = "clang-cl"
+$env:LIBCLANG_PATH = "C:\Program Files\LLVM\bin"
+$env:PKG_CONFIG_PATH = "$vp\lib\pkgconfig"; $env:PKG_CONFIG_EXECUTABLE = "$vp\tools\pkgconf\pkgconf.exe"
+$env:CMAKE_PREFIX_PATH = $vp
+nsh run
+```
 
 ## 命令速查
 
@@ -183,7 +207,7 @@ scripts/verify-macos.sh      # 在副本上启动并检查
 - [docs/parity-matrix.md](docs/parity-matrix.md):与 PXTOOL 的功能对照矩阵
 - [docs/packaging.md](docs/packaging.md):打包流程
 - [docs/hardware-verification.md](docs/hardware-verification.md):真机验证记录
-- [docs/nsh/](docs/nsh/llms.txt):NSH 0.10 文档快照
+- [docs/nsh/](docs/nsh/llms.txt):NSH 0.11 文档快照
 
 ## 开发约定
 
@@ -191,7 +215,7 @@ scripts/verify-macos.sh      # 在副本上启动并检查
 - 图标统一来自 `nsh-icon-lucide`,在 `src/ui/icons.ts` 登记,通过 `Icon` 使用。
 - 仓库内不使用 Python:libsigrokdecode 只运行 C 解码器插件。
 - 导入上游 libsigrok 源码时,把文件头换成 DSView/PXTOOL 的版权与 GPL 声明。
-- 查 NSH API 请看 `.nsh/types`、NSH 0.10 源码和 `docs/nsh/`,不要凭其它框架类比。
+- 查 NSH API 请看 `.nsh/types`、NSH 0.11 源码和 `docs/nsh/`,不要凭其它框架类比。
 - 详见 [AGENTS.md](AGENTS.md)。
 
 ## 致谢

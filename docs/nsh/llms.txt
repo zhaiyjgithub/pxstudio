@@ -7,20 +7,14 @@ Apps are written in Rust (compiled to native code) or TSX (run by QuickJS, and b
 ## Docs — Start here
 
 - [Introduction](https://nsh.dev/docs.md): What Native Shell is: a Rust-first native UI framework for iOS, Android, macOS, Windows, Linux and the web, with each platform's own UI and interaction. Apps are written in TSX and extended with Rust where they need it.
+- [Installation](https://nsh.dev/docs/installation.md): Install the nsh CLI, set up platform SDKs for iOS, Android, macOS, Windows and Linux, and manage optional runtime components.
+- [Getting started](https://nsh.dev/docs/getting-started.md): Create your first Native Shell app, run it natively, edit it with hot reload, and verify it with headless tests.
+- [Project structure](https://nsh.dev/docs/project-structure.md): The files of an NSH app in TSX or Rust, every key of nsh.json, the TypeScript setup in .nsh/types, assets, and how modules and packages are imported.
 - [Goals and design principles](https://nsh.dev/docs/goals.md): Native Shell's goals: native views and interaction, app-owned design, shared components, and TSX and Rust on one engine.
 - [Comparing approaches](https://nsh.dev/docs/comparison.md): For Electron, Tauri, React Native, Flutter, GPUI, Qt and Slint teams: where Native Shell comes from, how it compares in capabilities and measured numbers, what moving gains and costs, how to run a pilot, and how it compares with web views and server-driven UI for UI delivered after release.
-- [Installation](https://nsh.dev/docs/installation.md): Get the NSH command, from a prebuilt distribution or a source checkout, and the tools each platform needs - iOS, Android, macOS, Windows and Linux.
-- [Getting started](https://nsh.dev/docs/getting-started.md): Create an app in TSX with nsh init, extend it with Rust where needed, run it on iOS, Android, macOS, Windows, Linux or the web, host TSX modules in your app and ship them as signed packages, or package the app on its own.
-- [Project structure](https://nsh.dev/docs/project-structure.md): The files of an NSH app in TSX or Rust, every key of nsh.json, the TypeScript setup in .nsh/types, assets, and how modules and packages are imported.
-- [nshm](https://nsh.dev/docs/nshm.md): nshm (NSH modules): packages of components, modules and classes that any Native Shell app installs with nsh add, as Rust crates or pure TSX; versions, the lock file, the shared installation, platform nshm, and how to write and publish one.
-- [nshpkg](https://nsh.dev/docs/nshpkg.md): An nshpkg is a JS/TSX module built into one file that an installed app can load: to replace the module it shipped with, or to add features beside it. It never carries Rust. What it can and cannot carry, and where it fits, with a closed-source Pro edition as an example.
-- [Building with Rust](https://nsh.dev/docs/rust.md): When a Native Shell app adds Rust to its TSX through nshm, and when it is written entirely in Rust, with no QuickJS on any platform; how Rust apps are built, themed and tested, and how they take TSX screens.
-- [CLI](https://nsh.dev/docs/cli.md): Every NSH subcommand and flag - init, build, test, check, dev, run, package, and the signing commands keygen, certify, publish, verify, symbolicate and revoke.
 
 ## Docs — Building UI
 
-- [Design Guides](https://nsh.dev/docs/design-guides.md): Product and interaction design guidance for apps built with Native Shell: hierarchy, color and tokens, spacing, density, components, interaction states, overlays, motion, data-heavy views, interface copy, and platform fit.
-- [Coding Guides](https://nsh.dev/docs/coding-guides.md): Architecture and coding conventions for maintainable Native Shell apps and component libraries, in TSX and Rust.
 - [JSX and components](https://nsh.dev/docs/jsx-and-components.md): How NSH describes UI in TSX and in Rust - elements, components, props, children, control flow, refs and spreads - and how the JSX compiler and Rust's builders make the same native elements.
 - [Reactivity](https://nsh.dev/docs/reactivity.md): Signals, computed and linked values, effects, resources, loading boundaries, batch, untracked, cleanup and context in TSX and Rust - how NSH updates exactly what changed, and the mistakes to avoid.
 - [Styling](https://nsh.dev/docs/styling.md): Typed style methods in Rust and the style prop in TSX - flexbox, grid and CSS effects - colors, borders, corners, shadows, gradients, filters, transforms and transitions, with platform differences.
@@ -29,6 +23,11 @@ Apps are written in Rust (compiled to native code) or TSX (run by QuickJS, and b
 - [Text](https://nsh.dev/docs/text.md): Showing text with the text element in TSX and Rust - nested spans and links, inline views, fonts and decorations, truncation, system text size, selection and onTextLayout.
 - [Images and assets](https://nsh.dev/docs/images-and-assets.md): Showing images in TSX and Rust - the app's assets and @2x files, SVG images, remote URLs, resize modes, placeholders, blur, tint, load events, and reading an image's size or prefetching it.
 - [Fonts](https://nsh.dev/docs/fonts.md): The system font and generic families, fallback lists, shipping .ttf, .otf, .woff and .woff2 files from a Rust crate's assets or TSX imports, registering fonts while the app runs, families with several weights and italics, and fonts in typed styles and Tailwind classes.
+- [Design Guides](https://nsh.dev/docs/design-guides.md): Product and interaction design guidance for apps built with Native Shell: hierarchy, color and tokens, spacing, density, components, interaction states, overlays, motion, data-heavy views, interface copy, and platform fit.
+- [Coding Guides](https://nsh.dev/docs/coding-guides.md): Architecture and coding conventions for maintainable Native Shell apps and component libraries, in TSX and Rust.
+
+## Docs — Interaction and data
+
 - [Touch and gestures](https://nsh.dev/docs/touch-and-gestures.md): Presses and press feedback, hit areas, pointer events, raw touches, the responder system, PanResponder, and native pan, pinch and rotation gestures.
 - [Scrolling](https://nsh.dev/docs/scrolling.md): Scroll views in TSX and Rust - paging and snapping, zooming, pull to refresh, scroll events, scroll-linked effects with scrollValue, the keyboard in scroll views, and scrolling from code.
 - [Lists](https://nsh.dev/docs/lists.md): Long and endless lists in TSX and Rust - recycling, row identity, columns, sticky headers, inverted chat lists, horizontal lists, lists in a page, loading more, viewability and scrolling to an item.
@@ -42,6 +41,12 @@ Apps are written in Rust (compiled to native code) or TSX (run by QuickJS, and b
 - [I18n](https://nsh.dev/docs/i18n.md): Translating an app into every language its users speak, switching languages at run time, and formatting numbers and dates for each one.
 - [Accessibility](https://nsh.dev/docs/accessibility.md): Making apps work with VoiceOver and TalkBack - labels, roles, states, values, custom actions, grouping and hiding, announcements and focus, text size, and reduced motion.
 
+## Docs — Rust and native extensions
+
+- [Building with Rust](https://nsh.dev/docs/rust.md): When a Native Shell app adds Rust to its TSX through nshm, and when it is written entirely in Rust, with no QuickJS on any platform; how Rust apps are built, themed and tested, and how they take TSX screens.
+- [nshm](https://nsh.dev/docs/nshm.md): nshm (NSH modules): packages of components, modules and classes that any Native Shell app installs with nsh add, as Rust crates or pure TSX; versions, the lock file, the shared installation, platform nshm, and how to write and publish one.
+- [Native Components](https://nsh.dev/docs/native-components.md): Use views of the host app (maps, players, any UIView or Android View) inside an NSH app, with props, events, commands and sizing.
+
 ## Docs — Platforms
 
 - [Platform overview](https://nsh.dev/docs/platforms.md): Where NSH runs: iOS, Android, macOS, Windows, Linux, GPUI, the terminal and the web, each with its own backend; how to run, package and embed a TSX or Rust app on each, and what each needs.
@@ -51,32 +56,33 @@ Apps are written in Rust (compiled to native code) or TSX (run by QuickJS, and b
 - [macOS](https://nsh.dev/docs/macos.md): Run TSX and Rust NSH apps on macOS in AppKit windows, package them as .app bundles, embed them in a Mac app with AppView, and what differs on macOS.
 - [Windows](https://nsh.dev/docs/windows.md): Run TSX and Rust NSH apps on Windows in Win32 windows drawn with Direct2D, package them, embed them in a Win32 app with AppView, and what differs on Windows.
 - [Linux](https://nsh.dev/docs/linux.md): Run TSX and Rust NSH apps on Linux in GTK 4 windows, package them, embed them in a GTK app with AppView, and what differs on Linux.
-- [GPUI](https://nsh.dev/docs/gpui.md): Embed TSX and Rust NSH apps in a GPUI or GPUI Kit app with AppView, drawn by GPUI on macOS, Windows and Linux, try TSX apps in the GPUI development host, and what the GPUI backend does differently.
 - [Web](https://nsh.dev/docs/web.md): Build web apps in TSX or Rust with Native Shell components rendered as HTML and CSS, develop in the browser, and publish to any static host or CDN.
+- [GPUI](https://nsh.dev/docs/gpui.md): Embed TSX and Rust NSH apps in a GPUI or GPUI Kit app with AppView, drawn by GPUI on macOS, Windows and Linux, try TSX apps in the GPUI development host, and what the GPUI backend does differently.
 - [TUI](https://nsh.dev/docs/tui.md): Run TSX and Rust NSH apps in a terminal: the Cell layout, keyboard and mouse input, the terminal's colors, how components and popups look on the grid, detecting the terminal in app code, testing, and embedding AppView in a ratatui app.
-- [Building a platform](https://nsh.dev/docs/platform-extensions.md): Bring Native Shell apps to a platform of your own: the engine, mount batches, text and input a backend implements, the nsh command line's external targets, and the WeChat Mini Program platform as a worked example.
 - [Platform-specific code](https://nsh.dev/docs/platform-specific.md): Writing one app for phones, desktops and browsers - platform-only props in ios={{}} / android={{}} / macos={{}} / windows={{}} / desktop={{}} / web={{}}, the nsh/mobile and nsh/desktop modules, platform.os and platform.select, and platform Tailwind variants.
-- [Native Components](https://nsh.dev/docs/native-components.md): Use views of the host app (maps, players, any UIView or Android View) inside an NSH app, with props, events, commands and sizing.
+- [Building a platform](https://nsh.dev/docs/platform-extensions.md): Bring Native Shell apps to a platform of your own: the engine, mount batches, text and input a backend implements, the nsh command line's external targets, and the WeChat Mini Program platform as a worked example.
 
 ## Docs — Publishing
 
-- [Publishing](https://nsh.dev/docs/publish.md): Publishing an NSH app to app stores: App Store Connect and TestFlight for iOS, Google Play for Android, Flathub for Linux and the Microsoft Store for Windows, with identity and listing from nsh.json, store credentials and release CI.
 - [Packaging](https://nsh.dev/docs/packaging.md): Build installable TSX and Rust apps with nsh package for iOS devices, the iOS simulator, Android, macOS, Windows, Linux and the web, with app metadata, icons, signing and distribution outside the stores.
+- [Publishing](https://nsh.dev/docs/publish.md): Publishing an NSH app to app stores: App Store Connect and TestFlight for iOS, Google Play for Android, Flathub for Linux and the Microsoft Store for Windows, with identity and listing from nsh.json, store credentials and release CI.
 
 ## Docs — Delivery and security
 
+- [nshpkg](https://nsh.dev/docs/nshpkg.md): An nshpkg is a JS/TSX module built into one file that an installed app can load: to replace the module it shipped with, or to add features beside it. It never carries Rust. What it can and cannot carry, and where it fits, with a closed-source Pro edition as an example.
 - [Signed Packages](https://nsh.dev/docs/signed-packages.md): Ship app code that host apps download and verify: keys, certificates, nsh publish, signing again, verification, revocation and rollback protection.
-- [App Updates](https://nsh.dev/docs/app-updates.md): Let a packaged app update itself: from GitHub Releases or your own host, with signed manifests and verified downloads.
 - [OTA Updates](https://nsh.dev/docs/ota-updates.md): Deliver a packaged app's TSX as a signed package, to iOS and Android too, without a new app build: keys, releases from CI, the in-app flow, trial runs and rollback.
+- [App Updates](https://nsh.dev/docs/app-updates.md): Let a packaged app update itself: from GitHub Releases or your own host, with signed manifests and verified downloads.
 - [Extension Packages](https://nsh.dev/docs/extensions.md): Let separately delivered add-ons run on top of your installed app: declare an extension API, write an extension's activate, publish, ship and update it.
 - [Sandbox and Capabilities](https://nsh.dev/docs/sandbox-and-capabilities.md): The limits every NSH app runs under (memory, time, nodes), the language hardening of release builds, and capabilities declared in nsh.json and granted by host apps.
 - [Backward Compatibility](https://nsh.dev/docs/compatibility.md): How Native Shell keeps apps running across releases: what a compatible release promises, the record in nsh-compat that holds every change to it, the release flow, and how to add, rename or change an API.
 
 ## Docs — Tools and internals
 
-- [NSH MCP Server](https://nsh.dev/docs/mcp.md): The Native Shell MCP server at https://mcp.nsh.dev gives Claude, ChatGPT and coding agents the NSH docs of a release and renders the UI they write as a live, interactive NSH app in the chat, ready to download as an nsh project.
+- [CLI](https://nsh.dev/docs/cli.md): Every NSH subcommand and flag - init, build, test, check, dev, run, package, and the signing commands keygen, certify, publish, verify, symbolicate and revoke.
 - [Dev Server and Debugging](https://nsh.dev/docs/dev-server-and-debugging.md): Run TSX and Rust apps with nsh run and nsh dev, connect simulators, emulators and devices, and use rebuilds, hot module replacement, logs, the error overlay and source-mapped stacks.
 - [Testing](https://nsh.dev/docs/testing-and-trace.md): Test apps headless, in Rust with cargo test and nsh_testing or in TypeScript with nsh test - open the app, press, type, scroll and wait like a user, stub the network and storage - and read the native view operations and timings --trace prints; testID for UI tests.
+- [NSH MCP Server](https://nsh.dev/docs/mcp.md): The Native Shell MCP server at https://mcp.nsh.dev gives Claude, ChatGPT and coding agents the NSH docs of a release and renders the UI they write as a live, interactive NSH app in the chat, ready to download as an nsh project.
 - [Performance](https://nsh.dev/docs/performance.md): How NSH keeps apps fast (Rust apps, a native runtime, batched crossings, native animations, virtualized lists), what that means for your code, and how to measure headless and on screen.
 - [Performance report](https://nsh.dev/docs/performance-report.md): Measured numbers of NSH apps - commit and frame costs from NSH's baselines, start time, memory and size against a native AppKit window, engine benchmarks on macOS and Linux, the gallery's frame rate, CPU and memory page by page on Linux, macOS, Windows and iOS, and its frames, start time and memory on Android - with how to reproduce them.
 - [Architecture](https://nsh.dev/docs/architecture.md): How an NSH app runs: the build pipeline, the engine and main threads, the path from a signal change to native views, the native reactive graph, text layout and the crates.
@@ -126,7 +132,7 @@ Apps are written in Rust (compiled to native code) or TSX (run by QuickJS, and b
 - [HoverCard](https://nsh.dev/elements/hover-card.md): The HoverCard component: a preview of what its trigger points at, shown while the pointer rests on the trigger, styled by the app.
 - [Input](https://nsh.dev/elements/input.md): The native text field: controlled and uncontrolled text, keyboards, autofill, selection, multiline inputs and focus.
 - [Link](https://nsh.dev/elements/link.md): The Link component: content that goes somewhere when pressed, a page, a site or a route of the app, with presses, keyboard activation, the disabled state and the link role for screen readers, styled by the app.
-- [Menu](https://nsh.dev/elements/menu.md): Menu and ContextMenu with MenuItem, MenuSeparator and Submenu: a popup with cascading submenus on desktops and tablets in a regular width, a sheet with submenus in place on phones, styled by the app; MenuButton for the system's own menu, and ContextMenu's items for the system's context menu on iOS and Android.
+- [Menu](https://nsh.dev/elements/menu.md): Menu and ContextMenu with MenuItem, MenuSeparator and Submenu: a popup with cascading submenus on desktops, on tablets in a regular width and on a foldable iPhone's inner screen, a sheet with submenus in place on phones, styled by the app; MenuButton for the system's own menu, and ContextMenu's items for the system's context menu on iOS and Android.
 - [NavStack](https://nsh.dev/elements/nav-stack.md): Native navigation stacks: NavStack, NavPage and createNavStack, pushing and popping pages, header slots, leaving a page and how each platform shows a stack.
 - [NumberInput](https://nsh.dev/elements/number-input.md): The NumberInput component: a number typed in a field or stepped with buttons, the arrow keys and screen readers, kept to its step's decimals and to min and max, with a field, buttons and a controls column the app styles.
 - [OtpInput](https://nsh.dev/elements/otp-input.md): The OtpInput component: a fixed-length one-time code (digits, or letters and digits) typed, pasted or autofilled into one native field, shown in cells, groups and a caret the app styles.
@@ -140,6 +146,7 @@ Apps are written in Rust (compiled to native code) or TSX (run by QuickJS, and b
 - [Scrollbar](https://nsh.dev/elements/scrollbar.md): The Scrollbar component: a scroll bar of the app's own look for every scroll view and list (a theme set once) or for one, placed where the app wants it, whose thumb follows the content and whose drags and presses scroll it, shown while scrolling, on hover or always, fading in and out by the app's timing.
 - [Select](https://nsh.dev/elements/select.md): The Select component: one value chosen from a list of items, a popup at its trigger on desktops and a sheet on phones, with the keyboard, typeahead, search and sections, styled by the app.
 - [Sheet](https://nsh.dev/elements/sheet.md): The Sheet component: a panel at an edge of the screen over a backdrop, closed by the backdrop, Escape and back, resting at detents, styled by the app.
+- [ShortcutInput](https://nsh.dev/elements/shortcut-input.md): The ShortcutInput component: records a keyboard shortcut (a settings page's "press the keys for New Tab") as the keystroke text keymap takes, with no look of its own.
 - [Slider](https://nsh.dev/elements/slider.md): The Slider component: a value, or a range of two, picked along a track, with presses and drags on touch screens and with a mouse, WAI-ARIA's slider keys and a value for screen readers on each thumb, and a track, an indicator, a range and thumbs the app styles.
 - [SplitView](https://nsh.dev/elements/split-view.md): SplitView: two or three columns of navigation stacks side by side (a sidebar, an optional content column and the detail) that show one at a time where the room is compact. UISplitViewController on iOS and Mac Catalyst, columns the user resizes elsewhere; which columns show is the app's value.
 - [Switch](https://nsh.dev/elements/switch.md): The Switch component: an on / off control that owns presses, keyboard activation, the disabled state and its role and value for screen readers, with a track and a thumb the app styles.
@@ -178,20 +185,14 @@ Apps are written in Rust (compiled to native code) or TSX (run by QuickJS, and b
 ## 文档（中文） — 入门
 
 - [简介](https://nsh.dev/zh-CN/docs.md): Native Shell 是什么：Rust First 的全平台 Native UI 框架，覆盖 iOS、Android、macOS、Windows、Linux 和 Web，每个平台使用系统自己的界面与交互。应用用 TSX 编写，需要时用 Rust 扩展。
+- [安装](https://nsh.dev/zh-CN/docs/installation.md): 安装 nsh 命令行，配置 iOS、Android、macOS、Windows 与 Linux 的平台工具，以及管理可选运行时组件。
+- [快速开始](https://nsh.dev/zh-CN/docs/getting-started.md): 创建第一个 Native Shell 应用，在本地原生运行，体验热更新，并运行无头测试。
+- [项目结构](https://nsh.dev/zh-CN/docs/project-structure.md): 用 TSX 或 Rust 编写的 NSH 应用包含的文件、nsh.json 的每个键、.nsh/types 中的 TypeScript 配置、资源，以及模块和包的导入方式。
 - [目标与设计原则](https://nsh.dev/zh-CN/docs/goals.md): Native Shell 的目标：原生视图与交互、应用自主设计、共享组件，以及共用同一引擎的 TSX 与 Rust。
 - [方案对比](https://nsh.dev/zh-CN/docs/comparison.md): 写给 Electron、Tauri、React Native、Flutter、GPUI、Qt 和 Slint 团队：Native Shell 的来历、与各框架的能力对比和实测数字、迁移的得失与试点方法，以及与 WebView、服务端驱动 UI 等发布后下发界面方案的比较。
-- [安装](https://nsh.dev/zh-CN/docs/installation.md): 从预构建的发行包或源码仓库获取 NSH 命令，以及每个平台（iOS、Android、macOS、Windows 和 Linux）所需的工具。
-- [快速开始](https://nsh.dev/zh-CN/docs/getting-started.md): 用 nsh init 以 TSX 创建应用，需要时用 Rust 扩展，在 iOS、Android、macOS、Windows、Linux 或 Web 上运行；把 TSX 模块承载到你的应用里并以签名包下发，或者把应用单独打包。
-- [项目结构](https://nsh.dev/zh-CN/docs/project-structure.md): 用 TSX 或 Rust 编写的 NSH 应用包含的文件、nsh.json 的每个键、.nsh/types 中的 TypeScript 配置、资源，以及模块和包的导入方式。
-- [nshm](https://nsh.dev/zh-CN/docs/nshm.md): nshm（NSH 模块）：任何 Native Shell 应用都能用 nsh add 安装的组件、模块和类，可以是 Rust crate 或纯 TSX；版本、锁文件、共享安装、平台 nshm，以及如何编写和发布。
-- [nshpkg](https://nsh.dev/zh-CN/docs/nshpkg.md): nshpkg 是把 JS/TSX 模块构建成的一个文件，已安装的应用可以加载它：替换随应用发布的模块，或在旁边加上新功能。它不包含 Rust。包里能放什么、不能放什么、适合哪些场景，以及开源应用闭源 Pro 版的例子。
-- [用 Rust 开发](https://nsh.dev/zh-CN/docs/rust.md): Native Shell 应用何时通过 nshm 在 TSX 中加入 Rust，何时完全用 Rust 编写、在所有平台上都不带 QuickJS；Rust 应用如何构建、设置主题和测试，以及如何承载 TSX 页面。
-- [命令行](https://nsh.dev/zh-CN/docs/cli.md): NSH 的全部子命令与参数：init、build、test、check、dev、run、package，以及签名相关的 keygen、certify、publish、verify、symbolicate 和 revoke。
 
 ## 文档（中文） — 构建界面
 
-- [设计指南](https://nsh.dev/zh-CN/docs/design-guides.md): 面向 Native Shell 应用的产品、视觉与交互设计规范：层级、颜色与 token、间距、密度、组件、交互状态、浮层、动效、数据密集界面、界面用词与平台适配。
-- [编码指南](https://nsh.dev/zh-CN/docs/coding-guides.md): 构建可维护的 Native Shell 应用与组件库的架构、代码风格与命名规范，均附 TSX 与 Rust 示例。
 - [JSX 与组件](https://nsh.dev/zh-CN/docs/jsx-and-components.md): NSH 如何用 TSX 和 Rust 描述界面：元素、组件、props、children、控制流、ref 和展开，以及 JSX 编译器和 Rust 的构建方法如何生成同样的原生元素。
 - [响应式](https://nsh.dev/zh-CN/docs/reactivity.md): TSX 与 Rust 中的 signal、computed、linkedSignal、effect、resource、加载边界、batch、untracked、cleanup 和 context：NSH 如何只更新真正变化的部分，以及需要避开的常见错误。
 - [样式](https://nsh.dev/zh-CN/docs/styling.md): Rust 中的类型化样式方法与 TSX 中的 style 属性：flexbox、grid 和 CSS 效果，包括颜色、边框、圆角、阴影、渐变、滤镜、变换和过渡，以及各平台的差异。
@@ -200,6 +201,11 @@ Apps are written in Rust (compiled to native code) or TSX (run by QuickJS, and b
 - [文字](https://nsh.dev/zh-CN/docs/text.md): 用 TSX 和 Rust 的 text 元素显示文字：嵌套 span 与链接、行内视图、字体与装饰线、截断、系统字号、选择以及 onTextLayout。
 - [图片与资源](https://nsh.dev/zh-CN/docs/images-and-assets.md): 用 TSX 和 Rust 显示图片：应用的资源与 @2x 文件、SVG 图片、远程 URL、缩放模式、占位图、模糊、着色、加载事件，以及读取图片尺寸和预取图片。
 - [字体](https://nsh.dev/zh-CN/docs/fonts.md): 系统字体与通用字体族、回退列表、从 Rust crate 的资源或 TSX 导入发布 .ttf、.otf、.woff 和 .woff2 文件、在应用运行时注册字体、含多个字重和斜体的字体族，以及在类型化样式和 Tailwind 类中使用字体。
+- [设计指南](https://nsh.dev/zh-CN/docs/design-guides.md): 面向 Native Shell 应用的产品、视觉与交互设计规范：层级、颜色与 token、间距、密度、组件、交互状态、浮层、动效、数据密集界面、界面用词与平台适配。
+- [编码指南](https://nsh.dev/zh-CN/docs/coding-guides.md): 构建可维护的 Native Shell 应用与组件库的架构、代码风格与命名规范，均附 TSX 与 Rust 示例。
+
+## 文档（中文） — 交互与数据
+
 - [触摸与手势](https://nsh.dev/zh-CN/docs/touch-and-gestures.md): 按压与按压反馈、点击区域、pointerEvents、原始触摸事件、手势响应者系统、PanResponder，以及原生的拖动、捏合与旋转手势。
 - [滚动](https://nsh.dev/zh-CN/docs/scrolling.md): TSX 和 Rust 中的滚动视图：分页与吸附、缩放、下拉刷新、滚动事件、用 scrollValue 实现滚动联动效果、滚动视图中的键盘，以及从代码滚动。
 - [列表](https://nsh.dev/zh-CN/docs/lists.md): 用 TSX 和 Rust 渲染长列表和无限列表：复用、行标识、多列、吸顶标题、倒置的聊天列表、横向列表、页面中的列表、加载更多、可见性，以及滚动到指定条目。
@@ -213,6 +219,12 @@ Apps are written in Rust (compiled to native code) or TSX (run by QuickJS, and b
 - [I18n](https://nsh.dev/zh-CN/docs/i18n.md): 把应用翻译成用户使用的每一种语言，在运行时切换语言，并按每种语言格式化数字和日期。
 - [无障碍](https://nsh.dev/zh-CN/docs/accessibility.md): 让应用配合 VoiceOver 和 TalkBack 使用：标签、角色、状态、值、自定义操作、分组与隐藏、播报与焦点、文字大小以及减少动态效果。
 
+## 文档（中文） — Rust 与原生扩展
+
+- [用 Rust 开发](https://nsh.dev/zh-CN/docs/rust.md): Native Shell 应用何时通过 nshm 在 TSX 中加入 Rust，何时完全用 Rust 编写、在所有平台上都不带 QuickJS；Rust 应用如何构建、设置主题和测试，以及如何承载 TSX 页面。
+- [nshm](https://nsh.dev/zh-CN/docs/nshm.md): nshm（NSH 模块）：任何 Native Shell 应用都能用 nsh add 安装的组件、模块和类，可以是 Rust crate 或纯 TSX；版本、锁文件、共享安装、平台 nshm，以及如何编写和发布。
+- [原生组件](https://nsh.dev/zh-CN/docs/native-components.md): 在 NSH 应用中使用宿主应用的视图（地图、播放器、任意 UIView 或 Android View），支持 props、事件、命令和尺寸上报。
+
 ## 文档（中文） — 平台
 
 - [平台概览](https://nsh.dev/zh-CN/docs/platforms.md): NSH 在哪些平台上运行：iOS、Android、macOS、Windows、Linux、GPUI、终端和 Web，每个平台都有自己的后端；在各平台上如何运行、打包和嵌入 TSX 或 Rust 应用，以及各自需要什么。
@@ -222,32 +234,33 @@ Apps are written in Rust (compiled to native code) or TSX (run by QuickJS, and b
 - [macOS](https://nsh.dev/zh-CN/docs/macos.md): 在 macOS 上用 AppKit 窗口运行 TSX 和 Rust 编写的 NSH 应用、打包为 .app、用 AppView 嵌入 Mac 应用，以及 macOS 上的差异。
 - [Windows](https://nsh.dev/zh-CN/docs/windows.md): 在 Windows 上用 Direct2D 绘制的 Win32 窗口运行 TSX 和 Rust 编写的 NSH 应用、打包应用、用 AppView 嵌入 Win32 应用，以及 Windows 上的差异。
 - [Linux](https://nsh.dev/zh-CN/docs/linux.md): 在 Linux 上用 GTK 4 窗口运行 TSX 和 Rust 编写的 NSH 应用、打包应用、用 AppView 嵌入 GTK 应用，以及 Linux 上的差异。
-- [GPUI](https://nsh.dev/zh-CN/docs/gpui.md): 用 AppView 把 TSX 和 Rust 编写的 NSH 应用嵌入 GPUI 或 GPUI Kit 应用，在 macOS、Windows 和 Linux 上由 GPUI 绘制，在 GPUI 开发宿主中试用 TSX 应用，以及 GPUI 后端的不同之处。
 - [Web](https://nsh.dev/zh-CN/docs/web.md): 用 TSX 或 Rust 和 Native Shell 组件构建 HTML 和 CSS 界面，在浏览器里开发 Web 应用，并发布到任意静态托管服务或 CDN。
+- [GPUI](https://nsh.dev/zh-CN/docs/gpui.md): 用 AppView 把 TSX 和 Rust 编写的 NSH 应用嵌入 GPUI 或 GPUI Kit 应用，在 macOS、Windows 和 Linux 上由 GPUI 绘制，在 GPUI 开发宿主中试用 TSX 应用，以及 GPUI 后端的不同之处。
 - [TUI](https://nsh.dev/zh-CN/docs/tui.md): 在终端里运行 TSX 和 Rust 编写的 NSH 应用：Cell 布局、键盘与鼠标输入、终端的颜色、组件和弹出层在字符网格上的样子、在应用代码中识别终端、测试，以及在 ratatui 应用中嵌入 AppView。
-- [构建平台](https://nsh.dev/zh-CN/docs/platform-extensions.md): 把 Native Shell 应用带到你自己的平台：后端要实现的引擎、挂载批次、文本与输入，nsh 命令行的外部 target，以及作为完整案例的微信小程序平台。
 - [平台特定代码](https://nsh.dev/zh-CN/docs/platform-specific.md): 为手机、桌面和浏览器编写同一个应用：ios={{}} / android={{}} / macos={{}} / windows={{}} / desktop={{}} / web={{}} 中的平台专属属性，nsh/mobile 与 nsh/desktop 模块，platform.os 与 platform.select，以及平台相关的 Tailwind 变体。
-- [原生组件](https://nsh.dev/zh-CN/docs/native-components.md): 在 NSH 应用中使用宿主应用的视图（地图、播放器、任意 UIView 或 Android View），支持 props、事件、命令和尺寸上报。
+- [构建平台](https://nsh.dev/zh-CN/docs/platform-extensions.md): 把 Native Shell 应用带到你自己的平台：后端要实现的引擎、挂载批次、文本与输入，nsh 命令行的外部 target，以及作为完整案例的微信小程序平台。
 
 ## 文档（中文） — 发布
 
-- [发布](https://nsh.dev/zh-CN/docs/publish.md): 把 NSH 应用发布到应用商店：iOS 的 App Store Connect 和 TestFlight、Android 的 Google Play、Linux 的 Flathub 和 Windows 的 Microsoft Store，应用标识与商店文案来自 nsh.json，以及商店凭据与发布 CI。
 - [打包](https://nsh.dev/zh-CN/docs/packaging.md): 用 nsh package 为 iOS 真机、iOS 模拟器、Android、macOS、Windows、Linux 和 Web 构建可安装的 TSX 和 Rust 应用，包括应用元数据、图标和签名。
+- [发布](https://nsh.dev/zh-CN/docs/publish.md): 把 NSH 应用发布到应用商店：iOS 的 App Store Connect 和 TestFlight、Android 的 Google Play、Linux 的 Flathub 和 Windows 的 Microsoft Store，应用标识与商店文案来自 nsh.json，以及商店凭据与发布 CI。
 
 ## 文档（中文） — 下发与安全
 
+- [nshpkg](https://nsh.dev/zh-CN/docs/nshpkg.md): nshpkg 是把 JS/TSX 模块构建成的一个文件，已安装的应用可以加载它：替换随应用发布的模块，或在旁边加上新功能。它不包含 Rust。包里能放什么、不能放什么、适合哪些场景，以及开源应用闭源 Pro 版的例子。
 - [签名包](https://nsh.dev/zh-CN/docs/signed-packages.md): 发布由宿主应用下载并验证的应用代码：密钥、证书、nsh publish、重新签名、验证、吊销与回滚保护。
-- [应用更新](https://nsh.dev/zh-CN/docs/app-updates.md): 让打包后的应用自我更新：从 GitHub Releases 或自己的服务器，清单签名，下载校验。
 - [OTA 更新](https://nsh.dev/zh-CN/docs/ota-updates.md): 把打包应用的 TSX 作为签名包下发，iOS 和 Android 也适用，无需构建新应用：密钥、从 CI 发布、应用内流程、试运行与回滚。
+- [应用更新](https://nsh.dev/zh-CN/docs/app-updates.md): 让打包后的应用自我更新：从 GitHub Releases 或自己的服务器，清单签名，下载校验。
 - [扩展包](https://nsh.dev/zh-CN/docs/extensions.md): 让单独交付的附加功能运行在已安装的应用之上：声明扩展 API、编写扩展的 activate、发布、随应用分发和更新。
 - [沙箱与能力](https://nsh.dev/zh-CN/docs/sandbox-and-capabilities.md): 每个 NSH 应用运行时受到的限制（内存、时间、节点），release 构建的语言加固，以及在 nsh.json 中声明、由宿主应用授予的能力。
 - [向下兼容](https://nsh.dev/zh-CN/docs/compatibility.md): Native Shell 如何让应用跨版本持续运行：兼容版本的承诺、nsh-compat 中约束每次改动的记录、发版流程，以及如何新增、重命名或修改 API。
 
 ## 文档（中文） — 工具与原理
 
-- [NSH MCP 服务器](https://nsh.dev/zh-CN/docs/mcp.md): Native Shell 的 MCP 服务器 https://mcp.nsh.dev 为 Claude、ChatGPT 和编程智能体提供对应版本的 NSH 文档，并把它们写出的界面在对话里作为可交互的 NSH 应用运行起来，可直接下载为 nsh 项目。
+- [命令行](https://nsh.dev/zh-CN/docs/cli.md): NSH 的全部子命令与参数：init、build、test、check、dev、run、package，以及签名相关的 keygen、certify、publish、verify、symbolicate 和 revoke。
 - [开发服务器与调试](https://nsh.dev/zh-CN/docs/dev-server-and-debugging.md): 用 nsh run 和 nsh dev 运行 TSX 和 Rust 应用，连接模拟器、Android 模拟器和真机，并使用重新构建、模块热替换、日志、错误浮层和经 source map 映射的调用栈。
 - [测试](https://nsh.dev/zh-CN/docs/testing-and-trace.md): 无界面测试应用：用 Rust 配合 cargo test 和 nsh_testing，或用 TypeScript 配合 nsh test：像用户一样打开应用、点击、输入、滚动和等待，模拟网络和存储；读懂 --trace 打印的原生视图操作和耗时；以及用于 UI 测试的 testID。
+- [NSH MCP 服务器](https://nsh.dev/zh-CN/docs/mcp.md): Native Shell 的 MCP 服务器 https://mcp.nsh.dev 为 Claude、ChatGPT 和编程智能体提供对应版本的 NSH 文档，并把它们写出的界面在对话里作为可交互的 NSH 应用运行起来，可直接下载为 nsh 项目。
 - [性能](https://nsh.dev/zh-CN/docs/performance.md): NSH 如何让应用保持高速（Rust 应用、原生运行时、批量跨线程、原生动画、虚拟化列表），这对你的代码意味着什么，以及如何在无界面环境和屏幕上测量。
 - [性能报告](https://nsh.dev/zh-CN/docs/performance-report.md): NSH 应用的实测数据：NSH 基线中的提交与帧开销，与原生 AppKit 窗口对比的启动、内存和体积，macOS 与 Linux 的引擎基准，gallery 在 Linux、macOS、Windows 和 iOS 上逐页的帧率、CPU 和内存，以及它在 Android 上的帧、启动时间和内存，并附复现方法。
 - [架构](https://nsh.dev/zh-CN/docs/architecture.md): NSH 应用是如何运行的：构建流程、引擎线程与主线程、从 signal 变化到原生视图的路径、原生响应式图、文本布局以及各个 crate。
@@ -297,7 +310,7 @@ Apps are written in Rust (compiled to native code) or TSX (run by QuickJS, and b
 - [HoverCard](https://nsh.dev/zh-CN/elements/hover-card.md): HoverCard 组件：预览触发元素所指向的内容，在指针停留在触发元素上时显示，样式由应用决定。
 - [Input](https://nsh.dev/zh-CN/elements/input.md): 原生文本输入框：受控与非受控文本、键盘、自动填充、选区、多行输入和焦点。
 - [Link](https://nsh.dev/zh-CN/elements/link.md): Link 组件：按下后前往某处的内容（页面、网站或应用内的路由），负责按压、键盘激活、禁用状态以及屏幕阅读器的链接角色，样式由应用决定。
-- [Menu](https://nsh.dev/zh-CN/elements/menu.md): Menu 和 ContextMenu，配合 MenuItem、MenuSeparator 和 Submenu：桌面和常规宽度的平板上是带级联子菜单的弹出层，手机上是就地展开子菜单的 sheet，样式由应用决定；ContextMenu 的 items 在 iOS 和 Android 上显示系统的上下文菜单。
+- [Menu](https://nsh.dev/zh-CN/elements/menu.md): Menu 和 ContextMenu，配合 MenuItem、MenuSeparator 和 Submenu：桌面、常规宽度的平板和可折叠 iPhone 的内屏上是带级联子菜单的弹出层，手机上是就地展开子菜单的 sheet，样式由应用决定；ContextMenu 的 items 在 iOS 和 Android 上显示系统的上下文菜单。
 - [NavStack](https://nsh.dev/zh-CN/elements/nav-stack.md): 原生导航栈：NavStack、NavPage 与 createNavStack，页面的推入与弹出、标题栏插槽、离开页面，以及各平台如何呈现导航栈。
 - [NumberInput](https://nsh.dev/zh-CN/elements/number-input.md): NumberInput 组件：在输入框里输入、或用按钮、方向键和屏幕阅读器步进的数字，保留步长的小数位并止于 min 和 max；输入框、按钮和按钮列由应用设置样式。
 - [OtpInput](https://nsh.dev/zh-CN/elements/otp-input.md): OtpInput 组件：定长的数字一次性验证码，输入、粘贴或由系统自动填充到一个原生输入框中，显示在由应用设置样式的格子、分组和光标里。
@@ -311,6 +324,7 @@ Apps are written in Rust (compiled to native code) or TSX (run by QuickJS, and b
 - [Scrollbar](https://nsh.dev/zh-CN/elements/scrollbar.md): Scrollbar 组件：为所有滚动视图和列表（设置一次主题）或单个滚动视图提供应用自己外观的滚动条，也可放在应用想放的位置；滑块跟随内容，拖动和按压会滚动内容，可在滚动时、悬停时或始终显示，按应用给的时长淡入淡出。
 - [Select](https://nsh.dev/zh-CN/elements/select.md): Select 组件：从一组条目中选出一个值，桌面上是触发元素处的弹出层，手机上是 sheet，支持键盘、输入跳转、搜索和分组，样式由应用决定。
 - [Sheet](https://nsh.dev/zh-CN/elements/sheet.md): Sheet 组件：位于屏幕一侧边缘、覆盖在背景层之上的面板，点击背景层、Escape 和返回键会关闭它，可停靠在多个高度，样式由应用决定。
+- [ShortcutInput](https://nsh.dev/zh-CN/elements/shortcut-input.md): ShortcutInput 组件：录制一个键盘快捷键（设置页里“按下新建标签页的按键”），值是 keymap 接受的按键文本，本身没有外观。
 - [Slider](https://nsh.dev/zh-CN/elements/slider.md): Slider 组件：沿轨道选取一个值或两个值组成的范围；支持触摸屏和鼠标的按压与拖动、WAI-ARIA 的滑块按键，每个滑块向屏幕阅读器报告自己的数值；轨道、指示条、范围和滑块由应用设置样式。
 - [SplitView](https://nsh.dev/zh-CN/elements/split-view.md): SplitView：并排显示两到三栏导航栈（侧边栏、可选的内容栏和详情栏），空间紧凑时一次显示一栏。在 iOS 和 Mac Catalyst 上是 UISplitViewController，其他平台上是用户可拖动调整宽度的栏；显示哪些栏是应用持有的值。
 - [Switch](https://nsh.dev/zh-CN/elements/switch.md): Switch 组件：一个开 / 关控件，负责按压、键盘激活、禁用状态以及屏幕阅读器的角色和值，轨道和滑块由应用设置样式。
@@ -345,3 +359,13 @@ Apps are written in Rust (compiled to native code) or TSX (run by QuickJS, and b
 - [全局 API](https://nsh.dev/zh-CN/modules/globals.md): 每个 NSH 应用无需 import 就能使用的全局对象——fetch、流、URL、文本编码、Blob 与 FormData、事件与中止信号、Intl、定时器和 console——都用 Rust 原生实现。
 - [样式参考](https://nsh.dev/zh-CN/modules/style-reference.md): NSH 支持的全部样式属性，按 LayoutStyle、ViewStyle、TextStyle、InputStyle 和 ImageStyle 分组，列出类型与含义。
 - [Tailwind 参考](https://nsh.dev/zh-CN/modules/tailwind-reference.md): NSH 原生解析的全部 Tailwind 工具类与变体、任意值语法，以及如何在 nsh.json 中扩展主题。
+
+## Effects
+
+- [Emoji headline](https://nsh.dev/effects/emoji-headline.md): The letters of a headline turn into little things under the pointer, and the line makes room for them. Good for landing pages, launches and titles.
+- [Top up](https://nsh.dev/effects/top-up.md): Type an amount and swipe: the screen melts into color, and a black leather card springs out with the money on it. Good for wallets, gift cards and any payment that deserves a moment.
+- [Card pack](https://nsh.dev/effects/card-pack.md): A foil pack is torn open along its top, and the cards inside are dealt one by one. Good for collectibles, rewards and reveals.
+- [Glass voice recorder](https://nsh.dev/effects/glass-recorder.md): Press the glass and speak: light rises in it as loud as the voice, and the note stays there to be played. The voice is a recorded sample, not the microphone. Good for voice notes, assistants and messages.
+- [Test run](https://nsh.dev/effects/test-run.md): A run of tests as it happens: segments fill file by file, a line draws how fast, three fail, an agent mends them and only those run again. Good for builds, checks, imports and anything an agent does in many small steps.
+- [Focus timer](https://nsh.dev/effects/focus-timer.md): A ring of sixty dots counts an hour down round dot-matrix digits: each second a wave swells along it, and a finger on the ring sets the time. Good for focus sessions, kitchen timers, workouts and anything that ends at a set time.
+- [Kinetic grid](https://nsh.dev/effects/kinetic-grid.md): A mesh of fine lines behaves like cloth: it is drawn in around the pointer, lags behind a fast hand and swings back, and a press sends a wave through it. Good for opening screens, landing pages and empty states.

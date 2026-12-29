@@ -1,7 +1,7 @@
 # NSH documentation snapshot
 
-A local copy of the Native Shell docs from https://nsh.dev, taken on 2026-12-18 for NSH 0.10
-(the version pinned in `nsh.json`). Every page listed in `llms.txt` was downloaded as Markdown
+A local copy of the Native Shell docs from https://nsh.dev, taken on 2026-12-28 for NSH 0.11
+(the version the crates pin, `nsh-core = "0.11.1"`). Every page listed in `llms.txt` was downloaded as Markdown
 (`<url>.md`), keeping the site's paths: `docs/` (guides), `elements/`, `modules/`, and
 `zh-CN/` (Chinese translations). `llms-full.txt` is every page in one file.
 
