@@ -43,7 +43,9 @@ analyzer and oscilloscope capture, waveform viewing, measurement and protocol de
   with another framework. Don't use WebFetch for nsh.dev (its domain check fails) or the
   `nsh-preview` MCP docs tool (it serves NSH 0.8, not 0.11). Build with the `nsh` CLI of the
   same version (0.11.1): an older CLI links a second, newer `nsh-core` (nsh #7410, fixed in 0.11.0).
-- Windows: the core builds with clang-cl and Ninja against vcpkg's libraries; `core/compat/msvc/`
+- Windows: the core builds with clang-cl and Ninja against vcpkg's libraries (`vcpkg.json`,
+  installed into `vcpkg_installed/`); `ext/pxstudio-core/build.rs` finds the tools and copies
+  vcpkg's DLLs next to the programs, so no shell setup is needed. `core/compat/msvc/`
   supplies the POSIX headers the MSVC C runtime lacks. Keep new core code to POSIX calls those
   headers (or `_WIN32` branches) cover, and tests to paths from `App.tempDir()`, never `/tmp`.
 

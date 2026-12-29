@@ -6,3 +6,4 @@ core/build/
 .kiro/
 .DS_Store
 .vscode/settings.json
+vcpkg_installed/

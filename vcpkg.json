@@ -1,0 +1,17 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "name": "pxstudio",
+  "version-string": "1.0.0",
+  "description": "The C/C++ core's libraries on Windows (README, Windows build). macOS and Linux take them from the system.",
+  "supports": "windows",
+  "builtin-baseline": "d7d5eee2611cd25a114e65ac4d148738f206be81",
+  "dependencies": [
+    "glib",
+    "libusb",
+    "zlib",
+    "fftw3",
+    "nlohmann-json",
+    "boost-optional",
+    { "name": "pkgconf", "host": true }
+  ]
+}
