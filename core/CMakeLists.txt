@@ -67,6 +67,26 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${PXCORE_OUTPUT_DIR})
 find_package(PkgConfig REQUIRED)
 find_package(Threads REQUIRED)
 
+# The MSVC C runtime (cl or clang-cl) lacks the POSIX headers MinGW ships;
+# compat/msvc fills the subset the core uses. Unused on macOS, Linux, MinGW.
+#
+# pxcore_compat carries these settings to every core target (link_libraries)
+# and, through common's PUBLIC link, to consumers such as the Rust bridge.
+add_library(pxcore_compat INTERFACE)
+if(MSVC)
+    target_include_directories(pxcore_compat SYSTEM BEFORE INTERFACE
+        ${CMAKE_CURRENT_SOURCE_DIR}/compat/msvc)
+    target_compile_definitions(pxcore_compat INTERFACE WIN32_LEAN_AND_MEAN NOMINMAX
+        _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_WARNINGS)
+    # pxcore_msvc.h declares struct timeval (libusb.h uses it undeclared under
+    # MSVC) and fseeko/ftello ahead of every source.
+    target_compile_options(pxcore_compat INTERFACE
+        "/FI${CMAKE_CURRENT_SOURCE_DIR}/compat/msvc/pxcore_msvc.h"
+        # The cmake crate's CMAKE_CXX_FLAGS replace CMake's default /EHsc.
+        $<$<COMPILE_LANGUAGE:CXX>:/EHsc>)
+endif()
+link_libraries(pxcore_compat)
+
 pkg_check_modules(GLIB REQUIRED IMPORTED_TARGET glib-2.0)
 pkg_check_modules(LIBUSB REQUIRED IMPORTED_TARGET libusb-1.0)
 pkg_check_modules(ZLIB REQUIRED IMPORTED_TARGET zlib)
@@ -87,7 +107,7 @@ add_library(common STATIC
     common/log/xlog.c
 )
 target_include_directories(common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/common)
-target_link_libraries(common PUBLIC PkgConfig::GLIB PkgConfig::ZLIB Threads::Threads)
+target_link_libraries(common PUBLIC pxcore_compat PkgConfig::GLIB PkgConfig::ZLIB Threads::Threads)
 
 #===============================================================================
 #= libsigrok

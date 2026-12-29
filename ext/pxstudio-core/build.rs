@@ -60,8 +60,15 @@ fn main() {
     let core_dir = crate_dir.join("../../core").canonicalize().expect(
         "core/ is two levels above ext/pxstudio-core (the pxstudio repository layout)",
     );
+    // On Windows canonicalize() returns a `\\?\` verbatim path, which CMake's file(GLOB)
+    // cannot match; hand CMake the plain drive path.
+    let core_dir = match core_dir.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
+        Some(plain) => std::path::PathBuf::from(plain),
+        None => core_dir,
+    };
     let cpp_dir = crate_dir.join("cpp");
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
+    let msvc = env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
 
     println!("cargo:rerun-if-changed={}", crate_dir.join("src/ffi.rs").display());
     println!("cargo:rerun-if-env-changed=CMAKE_PREFIX_PATH");
@@ -79,6 +86,9 @@ fn main() {
     // 1. The cxx bridge: generates `pxstudio-core/src/ffi.rs.h` and
     //    `rust/cxx.h` under OUT_DIR/cxxbridge/include, which the adapter
     //    (built by CMake below) includes.
+    //    cxx reads `src/ffi.rs` from the working directory, which Cargo sets to the
+    //    generated manifest's folder in a retargeted build; work from the crate.
+    env::set_current_dir(&crate_dir).expect("enter the crate folder");
     let mut glue = cxx_build::bridge("src/ffi.rs");
     let cxx_include = out_dir.join("cxxbridge/include");
 
@@ -102,8 +112,12 @@ fn main() {
     //    so single-pass linkers (GNU ld) resolve glue -> adapter -> core.
     glue.include(&cpp_dir)
         .std("c++17")
-        .flag_if_supported("-Wno-unused-parameter")
-        .compile("pxstudio-core-cxx");
+        .flag_if_supported("-Wno-unused-parameter");
+    if msvc {
+        // cxx's glue needs C++ exceptions; cc does not turn them on for clang-cl.
+        glue.flag("/EHsc");
+    }
+    glue.compile("pxstudio-core-cxx");
 
     // 4. The core's static archives, dependents first.
     println!("cargo:rustc-link-search=native={}", lib_dir.display());

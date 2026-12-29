@@ -10,6 +10,15 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* winbase.h (Windows) defines these as macros; the enum below needs the names. */
+#ifdef _WIN32
+#undef PARITY_NONE
+#undef PARITY_ODD
+#undef PARITY_EVEN
+#undef PARITY_MARK
+#undef PARITY_SPACE
+#endif
+
 #define RX 0
 #define TX 1
 
